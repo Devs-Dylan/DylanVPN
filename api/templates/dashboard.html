@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block head %}
+<style>
+  .xbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-bottom:18px;font-size:12.5px}
+  .xbar .pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .xpill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--mut)}
+  .xpill b{color:var(--txt)}.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .gauge-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;align-items:center;gap:16px}
+  .donut{position:relative;width:72px;height:72px;flex:none}
+  .donut svg{width:72px;height:72px;transform:rotate(-90deg)}
+  .donut circle.bg{fill:none;stroke:var(--card2);stroke-width:8}
+  .donut circle.fg{fill:none;stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .5s ease}
+  .donut span{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:13.5px}
+  .gmeta small{color:var(--mut);text-transform:uppercase;letter-spacing:1px;font-size:10.5px;font-weight:700;display:block}
+  .gmeta b{font-size:21px;display:block;margin:2px 0}.gmeta em{font-style:normal;color:var(--mut);font-size:12px}
+  .chart-box{width:100%;height:185px}.chart-box svg{width:100%;height:100%;overflow:visible}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:13px}.srow:last-child{margin-bottom:0}
+  .sbar{flex:1;height:8px;border-radius:8px;background:var(--card2);overflow:hidden}.sbar i{display:block;height:100%;border-radius:8px}
+</style>
+{% endblock %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Tableau de bord</h1>
+    <p class="sub" style="margin:0">Supervision VPN temps réel · {{ BRAND_NAME }}</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <a class="btn sec" href="{{ url_for('configs') }}">+ Nouveau code</a>
+    <button type="button" class="btn" onclick="refreshStats(true)">Actualiser</button>
+  </div>
+</div>
+
+<div class="xbar">
+  <div class="pills">
+    <span class="xpill"><span class="dot"></span>API Mobile <b>En ligne</b></span>
+    <span class="xpill">Base <b id="sys-db">{{ st.system.db_engine }}</b></span>
+    <span class="xpill">Latence DB <b id="sys-ms">{{ st.system.db_ms }} ms</b></span>
+    <span class="xpill">Uptime <b id="sys-up">{{ st.system.uptime }}</b></span>
+    <span class="xpill">Version <b>v{{ st.system.version }}</b></span>
+  </div>
+  <span class="m">Auto-refresh 15s</span>
+</div>
+
+{% if low %}
+<div class="warn-box">
+  <span>⚠️</span>
+  <div>Quota critique : {{ low|length }} client(s) sous les 10 % — {% for d in low %}{{ d.hwid }} ({{ '%.1f'|format(d.p) }} %){{ ', ' if not loop.last }}{% endfor %}</div>
+</div>
+{% endif %}
+
+{% set c = st.counts %}
+{% set q = st.quota %}
+{% set on_p = ((100 * c.online / c.actif)|round|int) if c.actif else 0 %}
+{% set srv_p = ((100 * c.servers_active / c.servers_total)|round|int) if c.servers_total else 0 %}
+{% set code_p = ((100 * c.actif / c.clients)|round|int) if c.clients else 0 %}
+
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="gauge-card">
+    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-quota-c" class="fg" cx="40" cy="40" r="32" stroke="var(--ac)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * q.pct / 100) }}"/></svg><span id="g-quota-t">{{ q.pct }}%</span></div>
+    <div class="gmeta"><small>Trafic Global</small><b id="g-quota-b">{{ q.used_fmt }}</b><em id="g-quota-e">sur {{ q.alloc_fmt }}</em></div>
+  </div>
+  <div class="gauge-card">
+    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-on-c" class="fg" cx="40" cy="40" r="32" stroke="var(--ok)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * on_p / 100) }}"/></svg><span id="g-on-t">{{ on_p }}%</span></div>
+    <div class="gmeta"><small>En ligne</small><b id="g-on-b">{{ c.online }}</b><em id="g-on-e">sur {{ c.actif }} actif(s)</em></div>
+  </div>
+  <div class="gauge-card">
+    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-srv-c" class="fg" cx="40" cy="40" r="32" stroke="var(--ac2)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * srv_p / 100) }}"/></svg><span id="g-srv-t">{{ srv_p }}%</span></div>
+    <div class="gmeta"><small>Serveurs</small><b id="g-srv-b">{{ c.servers_active }}/{{ c.servers_total }}</b><em>actifs</em></div>
+  </div>
+  <div class="gauge-card">
+    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-code-c" class="fg" cx="40" cy="40" r="32" stroke="var(--blue)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * code_p / 100) }}"/></svg><span id="g-code-t">{{ code_p }}%</span></div>
+    <div class="gmeta"><small>Codes Valides</small><b id="g-code-b">{{ c.actif }}/{{ c.clients }}</b><em id="g-code-e">{{ c.devices }} appareils</em></div>
+  </div>
+</div>
+
+<div class="grid g2" style="margin-bottom:18px">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h2 style="margin:0">Trafic des dernières 24h</h2><span class="m mono" id="h24-tot">0 o</span>
+    </div>
+    <div class="chart-box" id="chart-24h"></div>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h2 style="margin:0">Trafic sur 7 jours</h2><span class="m mono" id="d7-tot">0 o</span>
+    </div>
+    <div class="chart-box" id="chart-7d"></div>
+  </div>
+</div>
+
+<div class="grid g2" style="margin-bottom:18px">
+  <div class="card">
+    <h2>Top Serveurs (consommation)</h2>
+    <div id="top-srv" style="margin-bottom:18px"></div>
+    <h2>Répartition des codes</h2>
+    <div id="status-bars"></div>
+  </div>
+  <div class="card">
+    <h2>Derniers appareils vus</h2>
+    <div id="live-devs" style="margin-bottom:18px"></div>
+    <h2>Journal d'audit</h2>
+    <div id="audit-list"></div>
+  </div>
+</div>
+
+<div class="card" style="padding:0">
+  <h2 style="padding:18px 20px 6px">Derniers clients</h2>
+  <table>
+    <thead><tr><th>Client</th><th>HWID</th><th>Consommation</th><th>État</th><th></th></tr></thead>
+    <tbody>
+      {% for r in recent %}
+      <tr>
+        <td><b>{{ r.client or 'Client' }}</b></td>
+        <td class="m mono">{{ r.hwid or 'Partagé' }}</td>
+        <td>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</td>
+        <td>{% set s = cstatus(r) %}<span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[s] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[s] }}</span></td>
+        <td><div class="act">{% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Copier</button>{% endif %}</div></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">Aucun code généré pour le moment.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var INIT_STATS = {{ st_json|safe }};
+function fmtBytes(b){
+  if(b>=1073741824) return (b/1073741824).toFixed(2)+' Go';
+  if(b>=1048576) return (b/1048576).toFixed(1)+' Mo';
+  if(b>=1024) return (b/1024).toFixed(1)+' Ko';
+  return b+' o';
+}
+function setGauge(p, pct, bTxt, eTxt){
+  var off = 201 - (201 * Math.min(100, Math.max(0, pct)) / 100);
+  document.getElementById(p+'-c').setAttribute('stroke-dashoffset', off);
+  document.getElementById(p+'-t').textContent = pct + '%';
+  if(bTxt!==undefined) document.getElementById(p+'-b').textContent = bTxt;
+  if(eTxt!==undefined) document.getElementById(p+'-e').textContent = eTxt;
+}
+function drawAreaChart(elId, totId, data, color){
+  var el=document.getElementById(elId), tot=0;
+  data.forEach(function(d){tot+=d.bytes});
+  document.getElementById(totId).textContent = fmtBytes(tot);
+  var max=Math.max(1, Math.max.apply(null, data.map(function(d){return d.bytes})));
+  var w=520, h=160, pad=18, step=(w-pad*2)/Math.max(1,data.length-1);
+  var pts=data.map(function(d,i){return [pad+i*step, h-pad-(d.bytes/max)*(h-pad*2), d]});
+  var path='M '+pts.map(function(p){return p[0].toFixed(1)+' '+p[1].toFixed(1)}).join(' L ');
+  var area=path+' L '+(pad+(data.length-1)*step).toFixed(1)+' '+(h-pad)+' L '+pad+' '+(h-pad)+' Z';
+  var labels=pts.filter(function(_,i){return i%4===0||i===pts.length-1}).map(function(p){
+    return '<text x="'+p[0].toFixed(1)+'" y="'+(h-2)+'" fill="#94a3b8" font-size="10" text-anchor="middle">'+p[2].label+'</text>';
+  }).join('');
+  var dots=pts.map(function(p){
+    return '<circle cx="'+p[0].toFixed(1)+'" cy="'+p[1].toFixed(1)+'" r="3" fill="'+color+'"><title>'+p[2].label+' : '+fmtBytes(p[2].bytes)+'</title></circle>';
+  }).join('');
+  el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'">'
+    +'<defs><linearGradient id="gr-'+elId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+color+'" stop-opacity="0.35"/><stop offset="100%" stop-color="'+color+'" stop-opacity="0.02"/></linearGradient></defs>'
+    +'<line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'
+    +'<path d="'+area+'" fill="url(#gr-'+elId+')"/><path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linejoin="round"/>'+dots+labels+'</svg>';
+}
+function drawBarChart(elId, totId, data, color){
+  var el=document.getElementById(elId), tot=0;
+  data.forEach(function(d){tot+=d.bytes});
+  document.getElementById(totId).textContent = fmtBytes(tot);
+  var max=Math.max(1, Math.max.apply(null, data.map(function(d){return d.bytes})));
+  var w=520, h=160, pad=18, bw=(w-pad*2)/data.length;
+  var bars=data.map(function(d,i){
+    var bh=Math.max(4, (d.bytes/max)*(h-pad*2)), x=pad+i*bw+bw*0.2, y=h-pad-bh, rw=bw*0.6;
+    return '<rect x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+rw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="5" fill="'+color+'"><title>'+d.label+' : '+fmtBytes(d.bytes)+'</title></rect>'
+      +'<text x="'+(x+rw/2).toFixed(1)+'" y="'+(h-2)+'" fill="#94a3b8" font-size="10" text-anchor="middle">'+d.label+'</text>';
+  }).join('');
+  el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
+}
+function renderStats(s){
+  var c=s.counts, q=s.quota, sys=s.system;
+  document.getElementById('sys-db').textContent=sys.db_engine;
+  document.getElementById('sys-ms').textContent=sys.db_ms+' ms';
+  document.getElementById('sys-up').textContent=sys.uptime;
+  setGauge('g-quota', q.pct, q.used_fmt, 'sur '+q.alloc_fmt);
+  setGauge('g-on', c.actif?Math.min(100,Math.round(100*c.online/c.actif)):0, c.online, 'sur '+c.actif+' actif(s)');
+  setGauge('g-srv', c.servers_total?Math.min(100,Math.round(100*c.servers_active/c.servers_total)):0, c.servers_active+'/'+c.servers_total);
+  setGauge('g-code', c.clients?Math.min(100,Math.round(100*c.actif/c.clients)):0, c.actif+'/'+c.clients, c.devices+' appareils');
+  drawAreaChart('chart-24h', 'h24-tot', s.hourly, '#00e5ff');
+  drawBarChart('chart-7d', 'd7-tot', s.daily, '#6c5ce7');
+
+  var ts=document.getElementById('top-srv');
+  if(!s.top_servers.length){ts.innerHTML='<p class=m>Aucun trafic enregistré.</p>';}
+  else{
+    var maxS=Math.max(1, Math.max.apply(null, s.top_servers.map(function(x){return x.bytes})));
+    ts.innerHTML=s.top_servers.map(function(x){
+      var p=Math.round(100*x.bytes/maxS);
+      return '<div class=srow><span style="min-width:110px"><b>'+x.name+'</b> <span class=m>('+x.clients+')</span></span><div class=sbar><i style="width:'+p+'%;background:linear-gradient(90deg,var(--ac),var(--ac2))"></i></div><span class=mono style="min-width:70px;text-align:right">'+fmtBytes(x.bytes)+'</span></div>';
+    }).join('');
+  }
+  var totC=Math.max(1, c.clients);
+  var stItems=[['Actifs',c.actif,'var(--ok)'],['En pause',c.pause,'var(--ac)'],['Expirés',c.expire,'var(--warn)'],['Révoqués',c.revoque,'var(--bad)']];
+  document.getElementById('status-bars').innerHTML=stItems.map(function(it){
+    return '<div class=srow><span style="min-width:80px">'+it[0]+'</span><div class=sbar><i style="width:'+Math.round(100*it[1]/totC)+'%;background:'+it[2]+'"></i></div><span class=mono style="min-width:35px;text-align:right">'+it[1]+'</span></div>';
+  }).join('');
+
+  var ld=document.getElementById('live-devs');
+  ld.innerHTML = !s.live_devices.length ? '<p class=m>Aucune connexion récente.</p>' : s.live_devices.map(function(d){
+    return '<div class=srow><span><span class="badge '+(d.online?'b-ok':'b-gold')+'">'+(d.online?'En ligne':'Vu')+'</span> <b>'+d.client+'</b> <span class=m>'+d.model+'</span></span><span class="m mono">'+d.last_seen+'</span></div>';
+  }).join('');
+
+  var al=document.getElementById('audit-list');
+  al.innerHTML = !s.audits.length ? '<p class=m>Aucune action récente.</p>' : s.audits.map(function(a){
+    return '<div class=srow><span><b>'+a.action+'</b> <span class=m>'+a.target+(a.detail?' · '+a.detail:'')+'</span></span><span class="m mono">'+a.created+'</span></div>';
+  }).join('');
+}
+renderStats(INIT_STATS);
+function refreshStats(manual){
+  fetch('/api/stats',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){renderStats(d); if(manual) toast('Statistiques actualisées');}
+  }).catch(function(){});
+}
+setInterval(function(){refreshStats(false)}, 15000);
+</script>
+{% endblock %}

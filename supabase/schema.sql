@@ -1,0 +1,155 @@
+-- Schema PostgreSQL pour Supabase (Devs-Vpn)
+-- Exécuter une seule fois dans Supabase Dashboard -> SQL Editor
+
+CREATE TABLE IF NOT EXISTS servers (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  country TEXT NOT NULL,
+  host TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 22,
+  ssh_user TEXT NOT NULL,
+  ssh_pass TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '',
+  sni TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  rev INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+  hwid TEXT PRIMARY KEY,
+  promo TEXT NOT NULL,
+  total BIGINT NOT NULL DEFAULT 0,
+  "left" BIGINT NOT NULL DEFAULT 0,
+  created TEXT NOT NULL,
+  referred_by TEXT,
+  banned BOOLEAN NOT NULL DEFAULT FALSE,
+  suspend_until TEXT NOT NULL DEFAULT '',
+  device_message TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  force_kick BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS plans (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  price TEXT NOT NULL DEFAULT '',
+  badge_color TEXT NOT NULL DEFAULT '#00e5ff',
+  description TEXT NOT NULL DEFAULT '',
+  duration_days INTEGER NOT NULL DEFAULT 30,
+  duration_hours INTEGER NOT NULL DEFAULT 0,
+  duration_minutes INTEGER NOT NULL DEFAULT 0,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  gb DOUBLE PRECISION NOT NULL DEFAULT 0,
+  down_mbps DOUBLE PRECISION NOT NULL DEFAULT 0,
+  up_mbps DOUBLE PRECISION NOT NULL DEFAULT 0,
+  max_users INTEGER NOT NULL DEFAULT 1,
+  server_id BIGINT REFERENCES servers(id) ON DELETE SET NULL,
+  protocols TEXT NOT NULL DEFAULT 'SSH,WS,TLS,UDP',
+  block_p2p BOOLEAN NOT NULL DEFAULT TRUE,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS configs (
+  id BIGSERIAL PRIMARY KEY,
+  hwid TEXT NOT NULL DEFAULT '',
+  server_id BIGINT REFERENCES servers(id) ON DELETE SET NULL,
+  server_name TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL,
+  expires TEXT,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  code TEXT,
+  gb DOUBLE PRECISION NOT NULL DEFAULT 0,
+  down_mbps DOUBLE PRECISION NOT NULL DEFAULT 0,
+  up_mbps DOUBLE PRECISION NOT NULL DEFAULT 0,
+  plan_name TEXT NOT NULL DEFAULT '',
+  client TEXT NOT NULL DEFAULT '',
+  code9 TEXT UNIQUE,
+  state TEXT NOT NULL DEFAULT 'actif',
+  used BIGINT NOT NULL DEFAULT 0,
+  max_users INTEGER NOT NULL DEFAULT 1,
+  online_ts BIGINT NOT NULL DEFAULT 0,
+  rev INTEGER NOT NULL DEFAULT 1,
+  link_token TEXT UNIQUE,
+  npvs BYTEA,
+  npvs_name TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS app_updates (
+  platform TEXT PRIMARY KEY,
+  latest_version TEXT NOT NULL DEFAULT '1.0.0',
+  min_version TEXT NOT NULL DEFAULT '1.0.0',
+  force_update BOOLEAN NOT NULL DEFAULT FALSE,
+  download_url TEXT NOT NULL DEFAULT '',
+  changelog TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+
+INSERT INTO app_updates(platform, latest_version, min_version, force_update, download_url, changelog, updated_at)
+VALUES
+  ('android', '1.0.0', '1.0.0', FALSE, '', 'Version initiale Android', ''),
+  ('ubuntu', '1.0.0', '1.0.0', FALSE, '', 'Version initiale Ubuntu / Linux', ''),
+  ('windows', '1.0.0', '1.0.0', FALSE, '', 'Version initiale Windows', '')
+ON CONFLICT (platform) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS config_online (
+  config_id BIGINT NOT NULL REFERENCES configs(id) ON DELETE CASCADE,
+  hwid TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  online_ts BIGINT NOT NULL DEFAULT 0,
+  last_seen TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (config_id, hwid)
+);
+
+CREATE TABLE IF NOT EXISTS config_devices (
+  config_id BIGINT NOT NULL REFERENCES configs(id) ON DELETE CASCADE,
+  hwid TEXT NOT NULL,
+  created TEXT NOT NULL,
+  PRIMARY KEY (config_id, hwid)
+);
+
+CREATE TABLE IF NOT EXISTS codes (
+  code TEXT PRIMARY KEY,
+  hwid TEXT NOT NULL,
+  mb INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL,
+  expires TEXT,
+  used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  hits JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS traffic_logs (
+  bucket TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  bytes_used BIGINT NOT NULL DEFAULT 0,
+  sync_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_traffic_logs_day ON traffic_logs(day);
+
+CREATE INDEX IF NOT EXISTS idx_configs_code9 ON configs(code9);
+CREATE INDEX IF NOT EXISTS idx_configs_link_token ON configs(link_token);
+CREATE INDEX IF NOT EXISTS idx_configs_server_id ON configs(server_id);
+CREATE INDEX IF NOT EXISTS idx_configs_hwid ON configs(hwid);

@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Codes serveur</h1>
+    <p class="sub" style="margin:0">Choisissez un forfait ou personnalisez durée (J/H/M/S), débit, quota et quantité.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" onsubmit="return confirm('Supprimer tous les comptes expirés ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="clean_expired" value="1">Nettoyer expirés</button></form>
+    <form method="post" onsubmit="return confirm('Réinitialiser le trafic de TOUS les comptes à 0 ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="reset_all" value="1">Reset tous</button></form>
+    <a class="btn sec" href="{{ url_for('export_configs_csv') }}">Export CSV</a>
+    <button class="btn" onclick="tg('addbox')">+ Générer un code</button>
+  </div>
+</div>
+
+<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid')) else 'hide' }}" id="addbox">
+  <h2>Nouveau(x) code(s) client</h2>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g2">
+      <div class="f">
+        <label>Choisir un forfait (pré-remplissage auto)</label>
+        <select name="plan_id" id="plan_sel" onchange="applyPlan(this)">
+          <option value="">-- Configuration manuelle --</option>
+          {% for p in plans %}
+          <option value="{{ p.id }}"
+            data-d="{{ p.duration_days }}" data-h="{{ p.duration_hours }}" data-m="{{ p.duration_minutes }}" data-s="{{ p.duration_seconds }}"
+            data-gb="{{ p.gb }}" data-down="{{ p.down_mbps }}" data-up="{{ p.up_mbps }}" data-u="{{ p.max_users }}" data-srv="{{ p.server_id or '' }}"
+            {{ 'selected' if request.args.get('plan') == (p.id|string) else '' }}>
+            {{ p.name }} ({{ p.duration_days }}j {{ p.duration_hours }}h {{ p.duration_minutes }}m {{ p.duration_seconds }}s · {{ '%g'|format(p.gb) ~ ' Go' if p.gb else 'Illimité' }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Quantité à générer (1 à 20)</label><input name="qty" type="number" min="1" max="20" value="1"></div>
+      <div class="f"><label>Nom du client (optionnel)</label><input name="client" placeholder="Ex. Client VIP"></div>
+      <div class="f"><label>HWID (optionnel)</label><input name="hwid" value="{{ request.args.get('hwid', '') }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div class="f"><label>Max appareils (si sans HWID)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
+      <div class="f">
+        <label>Serveur VPN</label>
+        <select id="in-srv" name="server">
+          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }})</option>{% else %}<option value="">Aucun serveur actif</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="grid g3">
+      <div class="f"><label>Quota (Go · 0 = illimité)</label><input id="in-gb" name="gb" type="number" step="0.1" min="0" value="10"></div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input id="in-down" name="down_mbps" type="number" step="0.5" min="0" value="0"></div>
+      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input id="in-up" name="up_mbps" type="number" step="0.5" min="0" value="0"></div>
+    </div>
+
+    <div class="grid g4">
+      <div class="f"><label>Jours</label><input id="in-days" name="days" type="number" min="0" value="30"></div>
+      <div class="f"><label>Heures</label><input id="in-hours" name="hours" type="number" min="0" max="23" value="0"></div>
+      <div class="f"><label>Minutes</label><input id="in-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
+      <div class="f"><label>Secondes</label><input id="in-secs" name="seconds" type="number" min="0" max="59" value="0"></div>
+    </div>
+
+    <div class="f"><label>Fichier .npvs (optionnel)</label><input name="npvs" type="file" accept=".npvs"></div>
+    <button class="btn full">Générer le(s) code(s)</button>
+  </form>
+  {% if err %}<p class="err">{{ err }}</p>{% endif %}
+  {% if new %}
+  <p class="m" style="margin:16px 0 6px">Code généré :</p>
+  <div class="res"><span class="mono" style="font-size:18px">{{ new|fcode }}</span><button type="button" class="ib" data-c="{{ new }}" onclick="cp(this)">Copier</button></div>
+  <p class="m" style="margin:12px 0 6px">Portail client :</p>
+  <div class="res"><span class="mono">{{ newlink }}</span><button type="button" class="ib" data-c="{{ newlink }}" onclick="cp(this)">Copier</button></div>
+  {% endif %}
+</div>
+
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client, code, forfait ou HWID…"></div>
+<div class="chips">
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Actifs</button>
+  <button class="chip" data-f="online" onclick="chip(this,'online')">En ligne</button>
+  <button class="chip" data-f="pause" onclick="chip(this,'pause')">En pause</button>
+  <button class="chip" data-f="expire" onclick="chip(this,'expire')">Expirés</button>
+  <button class="chip" data-f="revoque" onclick="chip(this,'revoque')">Révoqués</button>
+</div>
+
+<div class="card" style="padding:0">
+  <table>
+    <thead><tr><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th></th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      {% set st = cstatus(r) %}
+      <tr data-st="{{ st }}" data-on="{{ 1 if (r.online_ts or 0) > nowts else 0 }}">
+        <td>
+          <b>{{ r.client or 'Client' }}</b>
+          {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
+          {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
+          <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}</span>
+          <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
+        </td>
+        <td class="m mono">{% if r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}</td>
+        <td>
+          <span>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</span>
+          {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
+          {% if r.gb %}<div class="bar"><i style="width:{{ [100*(r.used or 0)/(r.gb*1073741824),100]|min }}%"></i></div>{% endif %}
+        </td>
+        <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
+        <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
+        <td>
+          <div class="act">
+            {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
+            {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
+            {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier lien">Lien</button>{% endif %}
+            <a class="ib" href="{{ url_for('edit_config', cid=r.id) }}" title="Modifier durée / quota / débit">Éditer</a>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="clone" value="{{ r.id }}" title="Dupliquer">Cloner</button></form>
+            {% if st not in ('revoque','srvdel') %}
+            <form method="post" onsubmit="var g=prompt('Go à ajouter ?','5');if(!g)return false;this.elements.gbv.value=g;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button class="ib" name="addgb" value="{{ r.id }}">+Go</button></form>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset" value="{{ r.id }}" title="Reset trafic">Reset</button></form>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}">{{ 'Play' if r.state=='pause' else 'Pause' }}</button></form>
+            <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Rév.</button></form>
+            {% endif %}
+            <form method="post" onsubmit="return confirm('Supprimer ce client ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ r.id }}">Suppr.</button></form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucun code pour le moment.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="qrm" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:65;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:380px;width:100%;text-align:center;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">QR Code & Abonnement</h2>
+      <button type="button" class="ib" onclick="document.getElementById('qrm').style.display='none'">✕</button>
+    </div>
+    <img id="qrimg" src="" alt="QR Code" style="width:210px;height:210px;border-radius:14px;background:#fff;padding:10px;margin:0 auto 12px;display:block">
+    <div class="res" style="margin-bottom:10px"><span class="mono" id="qrc" style="font-size:14px"></span><button type="button" class="ib" id="qrcb" onclick="cp(this)">Code</button></div>
+    <div class="res"><span class="mono" id="qrs" style="font-size:12px"></span><button type="button" class="ib" id="qrsb" onclick="cp(this)">Sub</button></div>
+  </div>
+</div>
+
+<div id="dm" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:60;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:460px;width:100%;max-height:80vh;overflow:auto;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0">Appareils connectés</h2>
+      <button type="button" class="ib" onclick="document.getElementById('dm').style.display='none'">✕</button>
+    </div>
+    <div id="db" style="margin-top:14px"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function applyPlan(sel){
+  var o = sel.options[sel.selectedIndex];
+  if(!o || !o.value) return;
+  document.getElementById('in-days').value = o.dataset.d || 0;
+  document.getElementById('in-hours').value = o.dataset.h || 0;
+  document.getElementById('in-mins').value = o.dataset.m || 0;
+  document.getElementById('in-secs').value = o.dataset.s || 0;
+  document.getElementById('in-gb').value = o.dataset.gb || 0;
+  document.getElementById('in-down').value = o.dataset.down || 0;
+  document.getElementById('in-up').value = o.dataset.up || 0;
+  document.getElementById('in-users').value = o.dataset.u || 1;
+  if(o.dataset.srv){ document.getElementById('in-srv').value = o.dataset.srv; }
+  toast('Forfait appliqué');
+}
+(function(){var sel=document.getElementById('plan_sel'); if(sel && sel.value) applyPlan(sel);})();
+function showQR(code, subUrl){
+  document.getElementById('qrc').textContent = code;
+  document.getElementById('qrcb').dataset.c = code;
+  document.getElementById('qrs').textContent = subUrl;
+  document.getElementById('qrsb').dataset.c = subUrl;
+  document.getElementById('qrimg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=' + encodeURIComponent(code);
+  document.getElementById('qrm').style.display = 'flex';
+}
+function devAct(action, hwid, cid){
+  fetch('/devices/action', {
+    method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:action, hwid:hwid, cid:cid})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){ toast('Action effectuée : ' + action); so(cid); }
+  });
+}
+function so(id){
+  var m=document.getElementById('dm'), b=document.getElementById('db');
+  b.textContent='Chargement…'; m.style.display='flex';
+  fetch('/configs/'+id+'/connectes',{credentials:'same-origin'})
+    .then(function(r){return r.json()})
+    .then(function(l){
+      b.innerHTML='';
+      if(!l.length){b.textContent='Aucun appareil enregistré.';return}
+      l.forEach(function(x){
+        var d=document.createElement('div');
+        d.style.cssText='padding:10px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px';
+        d.innerHTML='<div><b>'+(x.model||'Appareil inconnu')+'</b> <span style="color:'+(x.online?'var(--ok)':'var(--mut)')+'">· '+(x.online?'En ligne':'Hors ligne')+'</span><div class="m mono">'+x.hwid+' · vu '+x.last+'</div></div>'
+          +'<div class="act"><button type="button" class="ib" onclick="devAct(\'kick\',\''+x.hwid+'\','+id+')">Kick</button>'
+          +'<button type="button" class="ib" onclick="devAct(\'unshare\',\''+x.hwid+'\','+id+')">Retirer</button>'
+          +'<button type="button" class="ib red" onclick="devAct(\'ban\',\''+x.hwid+'\','+id+')">Ban</button></div>';
+        b.appendChild(d);
+      });
+    }).catch(function(){b.textContent='Erreur de chargement.'});
+  return false;
+}
+</script>
+{% endblock %}

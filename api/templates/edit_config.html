@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Modifier le compte</h1>
+    <p class="sub" style="margin:0">Modifiez à tout moment la durée (J/H/M/S), le quota, le débit ou le serveur de <b class="mono">{{ r.code9 }}</b>.</p>
+  </div>
+  <a class="btn sec" href="{{ url_for('configs') }}">← Retour</a>
+</div>
+
+<div class="card">
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g2">
+      <div class="f"><label>Nom du client</label><input name="client" value="{{ r.client }}"></div>
+      <div class="f">
+        <label>Serveur VPN</label>
+        <select name="server">
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Quota (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ r.gb or 0 }}"></div>
+      <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ r.down_mbps or 0 }}"></div>
+      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ r.up_mbps or 0 }}"></div>
+    </div>
+
+    <div class="card" style="background:var(--card2);margin:10px 0 16px">
+      <h2 style="margin-bottom:8px">Durée du compte (Expiration actuelle : <span class="mono">{{ r.expires or 'Illimitée' }}</span>)</h2>
+      <p class="m" style="margin:0 0 12px">Temps restant actuel : <b>{{ rem[0] }}j {{ rem[1] }}h {{ rem[2] }}m {{ rem[3] }}s</b></p>
+      <div class="f">
+        <label>Action sur la durée</label>
+        <select name="dur_mode" id="dur_mode" onchange="document.getElementById('dur_fields').style.display=(this.value==='keep'||this.value==='unlimited')?'none':'grid'">
+          <option value="keep">Conserver la date d'expiration actuelle</option>
+          <option value="set_from_now">Définir une nouvelle durée à partir de maintenant</option>
+          <option value="add_time">Ajouter du temps à l'expiration actuelle</option>
+          <option value="unlimited">Rendre illimité (sans expiration)</option>
+        </select>
+      </div>
+      <div id="dur_fields" class="grid g4" style="display:none">
+        <div class="f"><label>Jours</label><input name="days" type="number" min="0" value="0"></div>
+        <div class="f"><label>Heures</label><input name="hours" type="number" min="0" max="23" value="0"></div>
+        <div class="f"><label>Minutes</label><input name="minutes" type="number" min="0" max="59" value="0"></div>
+        <div class="f"><label>Secondes</label><input name="seconds" type="number" min="0" max="59" value="0"></div>
+      </div>
+    </div>
+
+    <button class="btn full">Enregistrer les modifications</button>
+  </form>
+</div>
+{% endblock %}

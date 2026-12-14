@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{{ name }} — {{ BRAND_NAME }}</title>
+  <style>
+    :root{--bg:#060911;--card:#0f1624;--line:rgba(148,163,184,.16);--ac:#00e5ff;--ac2:#6c5ce7;--txt:#f1f5f9;--mut:#94a3b8;--ok:#10b981;--bad:#f43f5e}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;color:var(--txt);font:15.5px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(700px 420px at 80% 0%,rgba(0,229,255,.12),transparent 60%),var(--bg)}
+    .card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px 24px;text-align:center}
+    .logo{width:70px;height:70px;margin:0 auto 14px;border-radius:18px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041018;font-size:26px;font-weight:900;display:flex;align-items:center;justify-content:center}
+    h1{margin:0 0 8px;font-size:23px;word-break:break-word}
+    .badge{display:inline-block;padding:3px 14px;border-radius:99px;font-size:13px;font-weight:700}
+    .b-ok{background:rgba(16,185,129,.15);color:var(--ok)}.b-gold{background:rgba(0,229,255,.15);color:var(--ac)}.b-bad{background:rgba(244,63,94,.15);color:var(--bad)}
+    .meta{display:grid;gap:10px;text-align:left;background:#151f36;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:20px 0}
+    .meta div.r{display:flex;justify-content:space-between;gap:12px}.meta span{color:var(--mut)}.meta b{font-weight:600;text-align:right}
+    .bar{height:8px;border-radius:99px;background:#222d42;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2))}
+    .btn{display:block;width:100%;padding:14px;border-radius:14px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;font-weight:800;font-size:16px;text-decoration:none}
+    .note{color:var(--mut);font-size:13px;margin:14px 0 0}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">&lt;/&gt;</div>
+    <h1>{{ name }}</h1>
+    <span class="badge {{ cls }}">{{ label }}</span>
+    <div class="meta">
+      {% if plan_name %}<div class="r"><span>Forfait</span><b>{{ plan_name }}</b></div>{% endif %}
+      <div class="r"><span>Validité</span><b>{{ expires or 'Illimitée' }}</b></div>
+      <div class="r"><span>Consommation</span><b>{{ used|fmt }}{% if gb %} / {{ '%g'|format(gb) }} Go{% else %} · Illimité{% endif %}</b></div>
+      {% if gb %}<div class="bar"><i style="width:{{ pct }}%"></i></div>{% endif %}
+      {% if down_mbps or up_mbps %}<div class="r"><span>Débit max</span><b>↓ {{ '%g'|format(down_mbps) }} / ↑ {{ '%g'|format(up_mbps) }} Mbps</b></div>{% endif %}
+      <div class="r"><span>Appareils</span><b>{{ devs }}</b></div>
+      <div class="r"><span>En ligne</span><b>{{ online }}</b></div>
+      <div class="r"><span>Créé le</span><b>{{ created }}</b></div>
+    </div>
+    {% if can_dl %}<a class="btn" href="{{ file_url }}">Télécharger le fichier .npvs</a>{% endif %}
+    {% if msg %}<p class="note">{{ msg }}</p>{% endif %}
+  </div>
+</body>
+</html>

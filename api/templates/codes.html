@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Recharges Data</h1>
+    <p class="sub" style="margin:0">Créez des codes de recharge en Mo utilisables sur un appareil (HWID) via /api/redeem.</p>
+  </div>
+  <button class="btn" onclick="tg('addcode')">+ Nouveau code recharge</button>
+</div>
+
+<div class="card {{ '' if (new_code or err) else 'hide' }}" id="addcode">
+  <h2>Générer un code de recharge</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g3">
+      <div class="f"><label>HWID du client</label><input name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" required></div>
+      <div class="f"><label>Volume (Mo)</label><input name="mb" type="number" min="1" value="1024" required></div>
+      <div class="f"><label>Validité (jours · 0 = illimitée)</label><input name="days" type="number" min="0" value="30"></div>
+    </div>
+    <div class="f"><label>Note (optionnel)</label><input name="note" placeholder="Ex. Bonus fidélité"></div>
+    <button class="btn full">Créer le code DATA</button>
+  </form>
+  {% if err %}<p class="err">{{ err }}</p>{% endif %}
+  {% if new_code %}
+  <p class="m" style="margin:14px 0 6px">Code de recharge créé :</p>
+  <div class="res"><span class="mono" style="font-size:18px">{{ new_code }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div>
+  {% endif %}
+</div>
+
+<div class="card" style="padding:0">
+  <table>
+    <thead><tr><th>Code</th><th>HWID</th><th>Volume</th><th>Note</th><th>Statut</th><th></th></tr></thead>
+    <tbody>
+      {% for c in rows %}
+      <tr>
+        <td class="mono"><b>{{ c.code }}</b></td>
+        <td class="m mono">{{ c.hwid }}</td>
+        <td>{{ c.mb }} Mo</td>
+        <td class="m">{{ c.note or '—' }}</td>
+        <td>
+          {% if c.used_at %}<span class="badge b-gold">Utilisé ({{ c.used_at }})</span>
+          {% else %}<span class="badge b-ok">Disponible</span>{% endif %}
+        </td>
+        <td>
+          <div class="act">
+            <button type="button" class="ib" data-c="{{ c.code }}" onclick="cp(this)">Copier</button>
+            <form method="post" onsubmit="return confirm('Supprimer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ c.code }}">Suppr.</button></form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucun code de recharge créé.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

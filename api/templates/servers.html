@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Serveurs VPN</h1>
+    <p class="sub" style="margin:0">Vos nœuds SSH / WebSocket / TLS utilisés pour chiffrer les profils clients.</p>
+  </div>
+  <button class="btn" onclick="tg('addbox')">+ Ajouter un serveur</button>
+</div>
+
+<div class="card {{ '' if e else 'hide' }}" id="addbox">
+  <h2>{{ 'Modifier le serveur' if e else 'Nouveau serveur VPN' }}</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="sid" value="{{ e.id }}">{% endif %}
+    <div class="grid g2">
+      <div class="f"><label>Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="France 1" required></div>
+      <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="France" required></div>
+      <div class="f"><label>Hôte / IP du VPS</label><input name="host" value="{{ e.host if e else '' }}" placeholder="41.202.219.250" required></div>
+      <div class="f"><label>Port</label><input name="port" type="number" value="{{ e.port if e else 22 }}" required></div>
+      <div class="f"><label>Utilisateur SSH</label><input name="user" value="{{ e.ssh_user if e else '' }}" required></div>
+      <div class="f"><label>Mot de passe SSH</label><input name="pass" value="{{ e.ssh_pass if e else '' }}" required></div>
+    </div>
+    <div class="f"><label>Payload HTTP / WebSocket (optionnel)</label><input name="payload" value="{{ e.payload if e else '' }}" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"></div>
+    <div class="grid g2">
+      <div class="f"><label>SNI / Host (optionnel)</label><input name="sni" value="{{ e.sni if e else '' }}" placeholder="cdn.exemple.com"></div>
+      <div class="f">
+        <label>Mode de connexion</label>
+        <select name="mode">
+          <option value="">Automatique (SSH ; TLS sur 443 si SNI)</option>
+          <option value="tcp" {{ 'selected' if e and e.mode == 'tcp' else '' }}>TCP Payload direct (sans TLS)</option>
+        </select>
+      </div>
+    </div>
+    <button class="btn full">{{ 'Enregistrer les modifications' if e else 'Enregistrer le serveur' }}</button>
+  </form>
+</div>
+
+<div class="card" style="padding:0">
+  <table>
+    <thead><tr><th>Serveur</th><th>Hôte / Port</th><th>Mode</th><th>État</th><th></th></tr></thead>
+    <tbody>
+      {% for s in rows %}
+      <tr>
+        <td><b>{{ s.name }}</b><br><span class="m">{{ s.country }}</span></td>
+        <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
+        <td><span class="m">{{ 'TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto') }}</span></td>
+        <td><span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span></td>
+        <td>
+          <div class="act">
+            <button type="button" class="ib" onclick="probeSrv({{ s.id }}, this)" title="Tester la latence TCP">Ping</button>
+            <a class="ib" href="{{ url_for('servers', edit=s.id) }}">Éditer</a>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ s.id }}">{{ 'Off' if s.enabled else 'On' }}</button></form>
+            <form method="post" onsubmit="return confirm('Supprimer ce serveur ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ s.id }}">Suppr.</button></form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">Aucun serveur configuré.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function probeSrv(id, btn){
+  var old = btn.textContent; btn.textContent = '...';
+  fetch('/servers/probe/' + id, {method:'POST', credentials:'same-origin'})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok){ btn.textContent = d.ms + 'ms'; btn.classList.add('done'); toast('Serveur joignable (' + d.ms + ' ms)'); }
+      else { btn.textContent = 'HS'; toast('Injoignable : ' + d.error); }
+    })
+    .catch(function(){ btn.textContent = old; });
+}
+</script>
+{% endblock %}

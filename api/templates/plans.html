@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Forfaits VPN</h1>
+    <p class="sub" style="margin:0">Créez des offres complètes (durée J/H/M/S, quota, débit, appareils, protocoles) pour générer des comptes en 1 clic.</p>
+  </div>
+  <button class="btn" onclick="tg('addplan')">+ Créer un forfait</button>
+</div>
+
+<div class="card {{ '' if e else 'hide' }}" id="addplan">
+  <h2>{{ 'Modifier le forfait' if e else 'Nouveau forfait' }}</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="pid" value="{{ e.id }}">{% endif %}
+    <div class="grid g3">
+      <div class="f"><label>Nom du forfait</label><input name="name" value="{{ e.name if e else '' }}" placeholder="Ex. VIP Gaming 30J" required></div>
+      <div class="f"><label>Prix affiché</label><input name="price" value="{{ e.price if e else '' }}" placeholder="Ex. 2000 FCFA / 5 €"></div>
+      <div class="f"><label>Couleur badge</label><input name="badge_color" type="color" value="{{ e.badge_color if e else '#00e5ff' }}" style="height:44px;padding:4px"></div>
+    </div>
+    <div class="f"><label>Description courte</label><input name="description" value="{{ e.description if e else '' }}" placeholder="Accès illimité haute vitesse + Anti-P2P"></div>
+
+    <div class="grid g4">
+      <div class="f"><label>Jours</label><input name="duration_days" type="number" min="0" value="{{ e.duration_days if e else 30 }}"></div>
+      <div class="f"><label>Heures</label><input name="duration_hours" type="number" min="0" max="23" value="{{ e.duration_hours if e else 0 }}"></div>
+      <div class="f"><label>Minutes</label><input name="duration_minutes" type="number" min="0" max="59" value="{{ e.duration_minutes if e else 0 }}"></div>
+      <div class="f"><label>Secondes</label><input name="duration_seconds" type="number" min="0" max="59" value="{{ e.duration_seconds if e else 0 }}"></div>
+    </div>
+
+    <div class="grid g4">
+      <div class="f"><label>Quota Data (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ e.gb if e else 10 }}"></div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ e.down_mbps if e else 0 }}"></div>
+      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ e.up_mbps if e else 0 }}"></div>
+      <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ e.max_users if e else 1 }}"></div>
+    </div>
+
+    <div class="grid g2">
+      <div class="f">
+        <label>Serveur par défaut</label>
+        <select name="server_id">
+          <option value="">-- Au choix lors de la création --</option>
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if e and e.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Protocoles inclus</label>
+        {% set cur_p = (e.protocols if e else 'SSH,WS,TLS,UDP').split(',') %}
+        <div class="chips" style="margin:0">
+          {% for p in ['SSH','WS','TLS','UDP','SlowDNS','VLESS'] %}
+          <label style="display:inline-flex;align-items:center;gap:6px;margin:0;background:var(--card2);padding:7px 11px;border-radius:10px;border:1px solid var(--line);cursor:pointer">
+            <input type="checkbox" name="protocols" value="{{ p }}" {{ 'checked' if p in cur_p else '' }} style="width:auto;margin:0"> {{ p }}
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="block_p2p" value="1" {{ 'checked' if (not e or e.block_p2p) else '' }} style="width:auto;margin:0">
+        Bloquer Torrent / P2P sur ce forfait
+      </label>
+    </div>
+
+    <button class="btn full">{{ 'Enregistrer le forfait' if e else 'Créer le forfait' }}</button>
+  </form>
+</div>
+
+<div class="grid g3">
+  {% for p in rows %}
+  <div class="card" style="border-top:3px solid {{ p.badge_color or '#00e5ff' }};display:flex;flex-direction:column;justify-content:space-between">
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+        <div>
+          <b style="font-size:17px">{{ p.name }}</b>
+          {% if p.price %}<div class="m" style="color:var(--ac);font-weight:700">{{ p.price }}</div>{% endif %}
+        </div>
+        <span class="badge {{ 'b-ok' if p.enabled else 'b-bad' }}">{{ 'Actif' if p.enabled else 'Inactif' }}</span>
+      </div>
+      {% if p.description %}<p class="m" style="margin:0 0 12px">{{ p.description }}</p>{% endif %}
+      <div style="display:grid;gap:6px;font-size:13px;background:var(--card2);padding:12px;border-radius:12px;border:1px solid var(--line);margin-bottom:14px">
+        <div>⏱️ Durée : <b>{{ p.duration_days }}j {{ p.duration_hours }}h {{ p.duration_minutes }}m {{ p.duration_seconds }}s</b></div>
+        <div>📦 Quota : <b>{{ '%g'|format(p.gb) ~ ' Go' if p.gb else 'Illimité' }}</b></div>
+        <div>🚀 Débit : <b>{{ ('↓ ' ~ '%g'|format(p.down_mbps) ~ ' Mbps') if p.down_mbps else '↓ Max' }} / {{ ('↑ ' ~ '%g'|format(p.up_mbps) ~ ' Mbps') if p.up_mbps else '↑ Max' }}</b></div>
+        <div>📱 Appareils : <b>{{ p.max_users }}</b> · 🖥️ <b>{{ p.srv_name or 'Libre' }}</b></div>
+        <div>🔌 Protocoles : <span class="mono" style="font-size:12px">{{ p.protocols }}</span></div>
+        <div>🛡️ Anti-P2P : <b>{{ 'Oui' if p.block_p2p else 'Non' }}</b></div>
+      </div>
+    </div>
+    <div class="act" style="justify-content:space-between">
+      <a class="btn sec" style="padding:7px 12px;font-size:12.5px" href="{{ url_for('configs', plan=p.id) }}">Utiliser</a>
+      <div style="display:flex;gap:6px">
+        <a class="ib" href="{{ url_for('plans', edit=p.id) }}">Éditer</a>
+        <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ p.id }}">{{ 'Off' if p.enabled else 'On' }}</button></form>
+        <form method="post" onsubmit="return confirm('Supprimer ce forfait ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ p.id }}">Suppr.</button></form>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="card empty" style="grid-column:1/-1">Aucun forfait créé pour le moment.</div>
+  {% endfor %}
+</div>
+{% endblock %}

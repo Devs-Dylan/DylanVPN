@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{{ BRAND_NAME }} — Télécharger l'application</title>
+  <style>
+    :root{--bg:#060911;--card:#0f1624;--line:rgba(148,163,184,.16);--ac:#00e5ff;--ac2:#6c5ce7;--txt:#f1f5f9;--mut:#94a3b8}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;color:var(--txt);font:15.5px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(700px 420px at 80% 0%,rgba(0,229,255,.12),transparent 60%),var(--bg)}
+    .card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px 24px;text-align:center}
+    .logo{width:80px;height:80px;margin:0 auto 14px;border-radius:20px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041018;font-size:30px;font-weight:900;display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:26px}.sub{color:var(--mut);margin:4px 0 22px}
+    .meta{display:grid;gap:8px;text-align:left;background:#151f36;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:22px}
+    .meta div{display:flex;justify-content:space-between;gap:12px}.meta span{color:var(--mut)}.meta b{font-weight:600}
+    .btn{display:block;width:100%;padding:15px;border-radius:14px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;font-weight:800;font-size:16px;text-decoration:none}
+    .note{color:var(--mut);font-size:13px;margin:14px 0 0}
+    .help{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);color:var(--mut);font-size:13px;text-align:left}.help b{color:var(--txt)}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">&lt;/&gt;</div>
+    <h1>{{ BRAND_NAME }}</h1>
+    <p class="sub">Application Android</p>
+    <div class="meta">
+      <div><span>Version</span><b id="v">…</b></div>
+      <div><span>Taille</span><b id="sz">…</b></div>
+      <div><span>Publiée le</span><b id="dt">…</b></div>
+      <div><span>Heure de publication</span><b id="tm">…</b></div>
+    </div>
+    <a class="btn" id="dl" href="https://github.com/{{ repo }}/releases/latest">Télécharger l'application</a>
+    <p class="note">Téléchargement direct du fichier APK.</p>
+    <div class="help"><b>Installation :</b> ouvrez le fichier téléchargé et autorisez l'installation depuis cette source si Android le demande.</div>
+  </div>
+  <script>
+  (function(){
+    var $=function(i){return document.getElementById(i)};
+    fetch("https://api.github.com/repos/{{ repo }}/releases/latest",{headers:{Accept:"application/vnd.github+json"}})
+    .then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){
+      var a=(j.assets||[]).filter(function(x){return /\.apk$/i.test(x.name)})[0]; if(!a)throw 0;
+      var n=(j.tag_name||"").match(/(\d+)\s*$/);
+      $("v").textContent=n?"1.0."+n[1]:(j.tag_name||"—");
+      $("sz").textContent=(a.size/1048576).toFixed(1).replace(".",",")+" Mo";
+      var d=new Date(a.updated_at||j.published_at);
+      $("dt").textContent=d.toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"});
+      $("tm").textContent=d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+      $("dl").href=a.browser_download_url;
+    }).catch(function(){["v","sz","dt","tm"].forEach(function(i){$(i).textContent="—"})});
+  })();
+  </script>
+</body>
+</html>

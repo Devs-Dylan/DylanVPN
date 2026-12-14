@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Appareils connectés</h1>
+<p class="sub">Récompensez (Go + message), sanctionnez (retrait Mo, suspension temporaire J/H/M/S, kick, ban) ou assignez une config.</p>
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un HWID, modèle, note ou code promo…"></div>
+<div class="chips">
+  <button class="chip on" onclick="chip(this,'all')">Tous</button>
+  <button class="chip" onclick="chip(this,'online')">En ligne</button>
+  <button class="chip" onclick="chip(this,'actif')">Avec config</button>
+  <button class="chip" onclick="chip(this,'suspended')">Suspendus</button>
+  <button class="chip" onclick="chip(this,'banned')">Bannis</button>
+  <button class="chip" onclick="chip(this,'sans')">Sans config</button>
+</div>
+<div class="card" style="padding:0">
+  <table>
+    <thead><tr><th>Appareil / HWID</th><th>Promo</th><th>Solde Appareil</th><th>Configs / Conso</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for d in rows %}
+      {% set is_susp = d.suspend_until and d.suspend_until > now_s %}
+      <tr data-st="{{ 'banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans')) }}" data-on="{{ 1 if d.is_online else 0 }}">
+        <td data-label="Appareil">
+          <div>
+            <b class="mono">{{ d.hwid }}</b>
+            {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
+            {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
+            {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until }}</span>{% endif %}
+            {% if d.note %}<div style="color:var(--ac);font-size:12.5px;font-weight:600">{{ d.note }}</div>{% endif %}
+            {% if d.device_message %}<div class="m" style="color:#c4b5fd">💬 {{ d.device_message }}</div>{% endif %}
+            <div class="m">{{ d.model or 'Modèle inconnu' }} · Créé {{ d.created }}</div>
+          </div>
+        </td>
+        <td data-label="Promo" class="mono">{{ d.promo }}</td>
+        <td data-label="Solde">{{ d.left_b|fmt }} / {{ d.total|fmt }}</td>
+        <td data-label="Configs"><div><b>{{ d.nb }}</b> config(s)<br><span class="m">{{ d.used|fmt }} utilisés</span></div></td>
+        <td data-label="">
+          <div class="act">
+            <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Offrir des Go + message">🎁 Go</button>
+            <button type="button" class="ib red" onclick="openPenalty('{{ d.hwid }}')" title="Retirer des Mo + message">-Mo</button>
+            {% if is_susp %}
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib" name="unsuspend" value="1">Lever susp.</button></form>
+            {% else %}
+            <button type="button" class="ib red" onclick="openSuspend('{{ d.hwid }}')" title="Suspendre temporairement">⏳ Susp.</button>
+            {% endif %}
+            <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Assigner une config">+Config</a>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib" name="kick" value="1">Kick</button></form>
+            <form method="post" onsubmit="var n=prompt('Note / nom pour cet appareil :','{{ d.note|e }}');if(n===null)return false;this.elements.note_val.value=n;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button class="ib" name="save_note" value="1">Note</button></form>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib {{ '' if d.banned else 'red' }}" name="ban" value="1">{{ 'Déban' if d.banned else 'Bannir' }}</button></form>
+            <form method="post" onsubmit="return confirm('Révoquer toutes les configs ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib red" name="rev_all" value="1">Rév.</button></form>
+            <form method="post" onsubmit="return confirm('Supprimer cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib red" name="del" value="1">Suppr.</button></form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">Aucun appareil enregistré.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="m-gift" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2>🎁 Offrir des Go & Message</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="gift-hwid">
+      <div class="f"><label>Go à offrir</label><input name="gbv" type="number" step="0.1" min="0.1" value="2" required></div>
+      <div class="f"><label>Message envoyé à l'appareil</label><input name="msg" placeholder="Ex. Merci pour votre fidélité ! +2 Go offerts."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-gift').style.display='none'">Annuler</button><button class="btn full" name="gift_gb" value="1">Envoyer</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="m-pen" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2>⚠️ Retirer des Mo & Avertir</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="pen-hwid">
+      <div class="f"><label>Mo à retirer</label><input name="mbv" type="number" min="1" value="500" required></div>
+      <div class="f"><label>Message d'avertissement</label><input name="msg" placeholder="Ex. Abus détecté : -500 Mo retirés."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-pen').style.display='none'">Annuler</button><button class="btn full" name="penalty_mb" value="1">Appliquer</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="m-susp" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:440px;width:100%;margin:0">
+    <h2>⏳ Suspendre l'appareil</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="susp-hwid">
+      <div class="grid g4">
+        <div class="f"><label>Jours</label><input name="days" type="number" min="0" value="0"></div>
+        <div class="f"><label>Heures</label><input name="hours" type="number" min="0" max="23" value="1"></div>
+        <div class="f"><label>Min</label><input name="minutes" type="number" min="0" max="59" value="0"></div>
+        <div class="f"><label>Sec</label><input name="seconds" type="number" min="0" max="59" value="0"></div>
+      </div>
+      <div class="f"><label>Motif / Message affiché sur l'appareil</label><input name="msg" placeholder="Ex. Comportement suspect, suspendu 1h."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-susp').style.display='none'">Annuler</button><button class="btn full" name="suspend" value="1">Suspendre</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openGift(h){ document.getElementById('gift-hwid').value=h; document.getElementById('m-gift').style.display='flex'; }
+function openPenalty(h){ document.getElementById('pen-hwid').value=h; document.getElementById('m-pen').style.display='flex'; }
+function openSuspend(h){ document.getElementById('susp-hwid').value=h; document.getElementById('m-susp').style.display='flex'; }
+</script>
+{% endblock %}

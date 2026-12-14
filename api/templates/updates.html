@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="margin-bottom:18px">
+  <h1>Mises à jour Applications</h1>
+  <p class="sub" style="margin:0">Configurez les versions et mises à jour obligatoires pour <b>Android</b>, <b>Ubuntu / Linux</b> et <b>Windows</b> (via <code>/api/hello</code>, <code>/api/sync</code> et <code>/api/app-update</code>).</p>
+</div>
+
+<div class="grid g3">
+  {% for plat, title, icon, placeholder in [
+    ('android', 'Android (.apk)', '🤖', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/DevsVpn.apk'),
+    ('ubuntu', 'Ubuntu / Linux (.deb)', '🐧', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/devs-vpn_amd64.deb'),
+    ('windows', 'Windows (.exe)', '🪟', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/DevsVpn-Setup.exe')
+  ] %}
+  {% set u = rows.get(plat, {}) %}
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <h2 style="margin:0">{{ icon }} {{ title }}</h2>
+      <span class="badge {{ 'b-bad' if u.get('force_update') else 'b-ok' }}">{{ 'MAJ Obligatoire' if u.get('force_update') else 'Optionnelle' }}</span>
+    </div>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="platform" value="{{ plat }}">
+      <div class="grid g2">
+        <div class="f"><label>Dernière version</label><input name="latest_version" value="{{ u.get('latest_version', '1.0.0') }}" placeholder="1.2.0" required></div>
+        <div class="f"><label>Version minimale</label><input name="min_version" value="{{ u.get('min_version', '1.0.0') }}" placeholder="1.1.0" required></div>
+      </div>
+      <div class="f"><label>URL de téléchargement</label><input name="download_url" value="{{ u.get('download_url', '') }}" placeholder="{{ placeholder }}"></div>
+      <div class="f"><label>Notes de version (changelog)</label><input name="changelog" value="{{ u.get('changelog', '') }}" placeholder="Corrections et nouveaux protocoles"></div>
+      <div class="f">
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" name="force_update" value="1" {{ 'checked' if u.get('force_update') else '' }} style="width:auto;margin:0">
+          Rendre la mise à jour obligatoire (bloque l'app avec bouton « Mettre à jour »)
+        </label>
+      </div>
+      <button class="btn full">Enregistrer {{ plat|capitalize }}</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

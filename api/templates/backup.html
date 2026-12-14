@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="margin-bottom:18px">
+  <h1>Backup & Annonces</h1>
+  <p class="sub" style="margin:0">Exportez/restaurez votre configuration (style 3X-UI) et diffusez une annonce dans les apps VPN.</p>
+</div>
+
+{% if msg %}<div class="card" style="border-color:var(--ok);color:var(--ok);padding:14px 18px"><b>{{ msg }}</b></div>{% endif %}
+
+<div class="grid g2">
+  <div class="card">
+    <h2>💾 Sauvegarde & Restauration (JSON)</h2>
+    <p class="m">Téléchargez une copie complète de vos serveurs, forfaits, clients, codes et paramètres de mise à jour.</p>
+    <a class="btn full" href="{{ url_for('export_backup_json') }}" style="margin-bottom:18px">Télécharger la sauvegarde (.json)</a>
+    <form method="post" enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="f">
+        <label>Importer une sauvegarde (.json)</label>
+        <input type="file" name="backup_file" accept=".json" required>
+      </div>
+      <button class="btn sec full">Restaurer serveurs & forfaits</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>📢 Annonce globale (Apps VPN)</h2>
+    <p class="m">Message affiché automatiquement dans les applications Android, Ubuntu et Windows lors de <code>/api/hello</code> et <code>/api/sync</code>.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_notice" value="1">
+      <div class="f">
+        <label>Message d'annonce (laisser vide pour désactiver)</label>
+        <input name="announcement" value="{{ announcement }}" placeholder="Ex. Maintenance serveur France ce soir à 02h00">
+      </div>
+      <button class="btn full">Enregistrer l'annonce</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

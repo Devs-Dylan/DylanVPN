@@ -1,0 +1,1557 @@
+import base64
+import calendar
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+
+import psycopg
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from flask import Flask, Response, g, jsonify, redirect, render_template, request, session, url_for
+from psycopg.rows import dict_row
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+ADMIN_USER = os.environ.get("ADMIN_USER", "Devs-Dylan")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise RuntimeError("Définissez la variable d'environnement ADMIN_PASSWORD")
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("Définissez la variable d'environnement DATABASE_URL")
+
+PEPPER = os.environ.get("CODE_PEPPER")
+if not PEPPER:
+    raise RuntimeError("Définissez la variable d'environnement CODE_PEPPER")
+
+BRAND_NAME = os.environ.get("BRAND_NAME", "Devs-Vpn")
+GITHUB_REPO = os.environ.get("GITHUB_REPO", "Devs-Dylan/Devs-Vpn")
+CODE_PREFIX = os.environ.get("CODE_PREFIX", "BLK-USER-")
+BLOB_PREFIX = os.environ.get("BLOB_PREFIX", "BLKX1.")
+
+app = Flask(__name__, template_folder="templates")
+app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(f"secret:{ADMIN_PASSWORD}".encode()).hexdigest()
+app.config.update(
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=os.environ.get("VERCEL") == "1",
+)
+
+SITE_VERSION = 9
+START_TS = time.time()
+MB = 1024 * 1024
+SRV_MSG = "Le serveur a été supprimé. Contactez l'administrateur."
+HWID_RE = re.compile(r"^[0-9A-F]{4}(-[0-9A-F]{4}){3}$")
+CODE_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+# ---------------------------------------------------------------------------
+# Base de données (Supabase PostgreSQL + adaptateur SQLite pour aperçu local)
+# ---------------------------------------------------------------------------
+_SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS servers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, country TEXT NOT NULL,
+  host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, ssh_user TEXT NOT NULL,
+  ssh_pass TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', sni TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+  rev INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS devices (
+  hwid TEXT PRIMARY KEY, promo TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
+  "left" INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, referred_by TEXT,
+  banned INTEGER NOT NULL DEFAULT 0, suspend_until TEXT NOT NULL DEFAULT '',
+  device_message TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  force_kick INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price TEXT NOT NULL DEFAULT '',
+  badge_color TEXT NOT NULL DEFAULT '#00e5ff', description TEXT NOT NULL DEFAULT '',
+  duration_days INTEGER NOT NULL DEFAULT 30, duration_hours INTEGER NOT NULL DEFAULT 0,
+  duration_minutes INTEGER NOT NULL DEFAULT 0, duration_seconds INTEGER NOT NULL DEFAULT 0,
+  gb REAL NOT NULL DEFAULT 0, down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
+  max_users INTEGER NOT NULL DEFAULT 1, server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+  protocols TEXT NOT NULL DEFAULT 'SSH,WS,TLS,UDP', block_p2p INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS configs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL DEFAULT '',
+  server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+  server_name TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, expires TEXT,
+  revoked INTEGER NOT NULL DEFAULT 0, code TEXT, gb REAL NOT NULL DEFAULT 0,
+  down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
+  plan_name TEXT NOT NULL DEFAULT '',
+  client TEXT NOT NULL DEFAULT '', code9 TEXT UNIQUE, state TEXT NOT NULL DEFAULT 'actif',
+  used INTEGER NOT NULL DEFAULT 0, max_users INTEGER NOT NULL DEFAULT 1,
+  online_ts INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1,
+  link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS config_online (
+  config_id INTEGER NOT NULL, hwid TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+  online_ts INTEGER NOT NULL DEFAULT 0, last_seen TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (config_id, hwid)
+);
+CREATE TABLE IF NOT EXISTS config_devices (
+  config_id INTEGER NOT NULL, hwid TEXT NOT NULL, created TEXT NOT NULL,
+  PRIMARY KEY (config_id, hwid)
+);
+CREATE TABLE IF NOT EXISTS codes (
+  code TEXT PRIMARY KEY, hwid TEXT NOT NULL, mb INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, expires TEXT, used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY, hits TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS traffic_logs (
+  bucket TEXT PRIMARY KEY, day TEXT NOT NULL, hour INTEGER NOT NULL,
+  bytes_used INTEGER NOT NULL DEFAULT 0, sync_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_updates (
+  platform TEXT PRIMARY KEY, latest_version TEXT NOT NULL DEFAULT '1.0.0',
+  min_version TEXT NOT NULL DEFAULT '1.0.0', force_update INTEGER NOT NULL DEFAULT 0,
+  download_url TEXT NOT NULL DEFAULT '', changelog TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+class _SQLiteCompatConn:
+    """Adaptateur SQLite pour prévisualisation locale sans serveur PostgreSQL."""
+
+    def __init__(self, path):
+        self._conn = sqlite3.connect(path)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.executescript(_SQLITE_SCHEMA)
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,updated_at) VALUES(?,?,?,0,'','','')",
+            [("android", "1.0.0", "1.0.0"), ("ubuntu", "1.0.0", "1.0.0"), ("windows", "1.0.0", "1.0.0")],
+        )
+        self._conn.commit()
+
+    def execute(self, sql, params=()):
+        q = (
+            sql.replace("%s", "?")
+            .replace("::jsonb", "")
+            .replace("GREATEST(", "MAX(")
+            .replace("NOW()", "CURRENT_TIMESTAMP")
+            .replace("=TRUE", "=1")
+            .replace("=FALSE", "=0")
+            .replace("TRUE", "1")
+            .replace("FALSE", "0")
+        )
+        return self._conn.execute(q, params)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+def db():
+    if "db" not in g:
+        if DATABASE_URL.startswith("sqlite:///"):
+            g.db = _SQLiteCompatConn(DATABASE_URL[len("sqlite:///"):])
+        else:
+            g.db = psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None)
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(exc):
+    conn = g.pop("db", None)
+    if conn is not None:
+        if exc is not None:
+            conn.rollback()
+        conn.close()
+
+
+def query_one(sql, params=()):
+    return db().execute(sql, params).fetchone()
+
+
+def query_all(sql, params=()):
+    return db().execute(sql, params).fetchall()
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def now_sec():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def ts_of(txt):
+    if not txt:
+        return 0
+    for fmt_s in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return calendar.timegm(datetime.strptime(txt, fmt_s).timetuple())
+        except ValueError:
+            continue
+    return 0
+
+
+def calc_expires(days=0, hours=0, minutes=0, seconds=0, base_ts=None):
+    total_sec = days * 86400 + hours * 3600 + minutes * 60 + seconds
+    if total_sec <= 0:
+        return None
+    ref = base_ts if base_ts is not None else int(time.time())
+    return datetime.fromtimestamp(ref + total_sec, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def parse_int(val, default=0, min_val=None, max_val=None):
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    if min_val is not None:
+        n = max(min_val, n)
+    if max_val is not None:
+        n = min(max_val, n)
+    return n
+
+
+def parse_float(val, default=-1.0):
+    try:
+        return float(str(val or "0").replace(",", "."))
+    except (TypeError, ValueError):
+        return default
+
+
+def audit(action, target="", detail=""):
+    db().execute(
+        "INSERT INTO audit_logs(action,target,detail,created) VALUES(%s,%s,%s,%s)",
+        (action, target[:80], detail[:160], now()),
+    )
+
+
+def get_setting(key, default=""):
+    r = query_one("SELECT value FROM app_settings WHERE key=%s", (key,))
+    return r["value"] if r else default
+
+
+def set_setting(key, value):
+    db().execute(
+        "INSERT INTO app_settings(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
+        (key, value),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sécurité : Rate-limit persistant, IP Vercel, CSRF
+# ---------------------------------------------------------------------------
+def ip():
+    return (
+        request.headers.get("X-Vercel-Forwarded-For")
+        or request.headers.get("X-Real-IP")
+        or request.headers.get("X-Forwarded-For", "").split(",")[0]
+        or request.remote_addr
+        or "unknown"
+    ).strip()
+
+
+def limited(key, n=10, per=60):
+    t = time.time()
+    cutoff = t - per
+    conn = db()
+    row = conn.execute("SELECT hits FROM rate_limits WHERE key=%s", (key,)).fetchone()
+    recent = [x for x in (row["hits"] if row else []) if isinstance(x, (int, float)) and x > cutoff]
+    if len(recent) >= n:
+        conn.execute(
+            "INSERT INTO rate_limits(key, hits, updated_at) VALUES(%s, %s::jsonb, NOW()) "
+            "ON CONFLICT(key) DO UPDATE SET hits=EXCLUDED.hits, updated_at=NOW()",
+            (key, json.dumps(recent)),
+        )
+        conn.commit()
+        return True
+    recent.append(t)
+    conn.execute(
+        "INSERT INTO rate_limits(key, hits, updated_at) VALUES(%s, %s::jsonb, NOW()) "
+        "ON CONFLICT(key) DO UPDATE SET hits=EXCLUDED.hits, updated_at=NOW()",
+        (key, json.dumps(recent)),
+    )
+    conn.commit()
+    return False
+
+
+def csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(24)
+    return session["csrf"]
+
+
+def verify_csrf():
+    expected = session.get("csrf", "")
+    sent = request.form.get("_csrf", "")
+    return bool(expected and sent and secrets.compare_digest(expected, sent))
+
+
+def admin(f):
+    @wraps(f)
+    def w(*a, **k):
+        if not session.get("a"):
+            return redirect(url_for("login"))
+        return f(*a, **k)
+    return w
+
+
+def base_url():
+    u = request.url_root
+    if u.startswith("http://") and not re.match(r"http://(localhost|127\.|192\.168\.)", u):
+        u = "https://" + u[7:]
+    return u
+
+
+# ---------------------------------------------------------------------------
+# Helpers métier & chiffrement
+# ---------------------------------------------------------------------------
+def promo_of(hwid):
+    d = hashlib.sha256(hwid.encode()).digest()
+    return "".join(CODE_ALPHA[d[i] % 32] for i in range(5))
+
+
+def device(hwid):
+    d = query_one("SELECT * FROM devices WHERE hwid=%s", (hwid,))
+    if not d:
+        db().execute(
+            'INSERT INTO devices(hwid, promo, total, "left", created, referred_by) '
+            "VALUES(%s,%s,0,0,%s,NULL) ON CONFLICT(hwid) DO NOTHING",
+            (hwid, promo_of(hwid), now()),
+        )
+        db().commit()
+        d = query_one("SELECT * FROM devices WHERE hwid=%s", (hwid,))
+    return d
+
+
+def is_shared(r):
+    return not (r["hwid"] or "").strip()
+
+
+def get_cfg(cid, hwid):
+    r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+    if not r:
+        return None
+    if is_shared(r):
+        ok = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hwid))
+        return r if ok else None
+    return r if r["hwid"] == hwid else None
+
+
+def dj(d):
+    return {"total_bytes": d["total"], "left_bytes": d["left"]}
+
+
+def cstatus(r):
+    if r["revoked"] or r["state"] == "revoque":
+        return "revoque"
+    if r["state"] == "srvdel":
+        return "srvdel"
+    if r["state"] == "pause":
+        return "pause"
+    if r["expires"] and ts_of(r["expires"]) < int(time.time()):
+        return "expire"
+    return "actif"
+
+
+def lock(payload, hwid):
+    key = hashlib.sha256(f"{PEPPER}:{hwid}".encode()).digest()
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(key).encrypt(nonce, json.dumps(payload, separators=(",", ":")).encode(), None)
+    return BLOB_PREFIX + base64.urlsafe_b64encode(nonce + ct).decode().rstrip("=")
+
+
+def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name=""):
+    return {
+        "cid": cid,
+        "name": (client or "").strip() or BRAND_NAME,
+        "host": s["host"],
+        "port": s["port"],
+        "user": s["ssh_user"],
+        "pass": s["ssh_pass"],
+        "payload": s["payload"] or "",
+        "sni": s["sni"] or "",
+        "mode": s["mode"] or "",
+        "exp": exp,
+        "gb": gb,
+        "down_mbps": down_mbps or 0,
+        "up_mbps": up_mbps or 0,
+        "plan": plan_name or "",
+        "iat": iat,
+    }
+
+
+def gen_code9():
+    while True:
+        c = CODE_PREFIX + "-".join("".join(secrets.choice(CODE_ALPHA) for _ in range(4)) for _ in range(3))
+        if not query_one("SELECT 1 FROM configs WHERE code9=%s", (c,)):
+            return c
+
+
+def gen_topup_code():
+    while True:
+        c = "DATA-" + "-".join("".join(secrets.choice(CODE_ALPHA) for _ in range(4)) for _ in range(2))
+        if not query_one("SELECT 1 FROM codes WHERE code=%s", (c,)):
+            return c
+
+
+@app.template_filter("fcode")
+def fcode(c):
+    c = c or ""
+    return c if "-" in c else (c[:3] + " " + c[3:6] + " " + c[6:]).strip()
+
+
+@app.template_filter("fmt")
+def fmt(b):
+    for u, s in (("Go", 1024**3), ("Mo", MB), ("Ko", 1024)):
+        if b >= s:
+            return f"{b/s:.1f} {u}"
+    return f"{b} o"
+
+
+app.jinja_env.globals.update(
+    csrf_token=csrf_token,
+    cstatus=cstatus,
+    BRAND_NAME=BRAND_NAME,
+    SITE_VERSION=SITE_VERSION,
+)
+
+
+# ---------------------------------------------------------------------------
+# API Mobile / Desktop VPN (Android, Ubuntu, Windows)
+# ---------------------------------------------------------------------------
+def _ver_tuple(v):
+    nums = [int(x) for x in re.findall(r"\d+", str(v or "0"))[:4]]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def get_update_info(platform, cur_ver=""):
+    plat = (platform or "").strip().lower()
+    if plat not in ("android", "ubuntu", "windows"):
+        return None
+    u = query_one("SELECT * FROM app_updates WHERE platform=%s", (plat,))
+    if not u:
+        return None
+    below_min = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["min_version"]))
+    below_latest = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["latest_version"]))
+    must_update = bool(u["force_update"] and (below_latest or below_min)) or below_min
+    return {
+        "platform": plat,
+        "latest_version": u["latest_version"],
+        "min_version": u["min_version"],
+        "force_update": bool(u["force_update"]),
+        "must_update": must_update,
+        "download_url": u["download_url"],
+        "changelog": u["changelog"],
+    }
+
+
+def get_assigned_configs(hwid):
+    """Retourne toutes les configs actives directement assignées à ce HWID."""
+    rows = query_all("SELECT * FROM configs WHERE hwid=%s ORDER BY id DESC", (hwid,))
+    out = []
+    for r in rows:
+        st = cstatus(r)
+        if st not in ("actif", "pause"):
+            continue
+        gb_val = r["gb"] or 0
+        if gb_val > 0 and (r["used"] or 0) >= int(gb_val * 1024**3):
+            continue
+        srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+        if not srv:
+            continue
+        blob = lock(
+            cfg_payload(
+                srv, r["id"], ts_of(r["expires"]), gb_val, r["client"] or "",
+                ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+            ),
+            hwid,
+        )
+        out.append({
+            "cid": r["id"],
+            "name": r["client"] or r["plan_name"] or srv["name"],
+            "server_name": srv["name"],
+            "state": st,
+            "rev": (r["rev"] or 1) + (srv["rev"] or 1),
+            "expires": r["expires"] or "",
+            "gb": gb_val,
+            "used": r["used"] or 0,
+            "down_mbps": r["down_mbps"] or 0,
+            "up_mbps": r["up_mbps"] or 0,
+            "blob": blob,
+        })
+    return out
+
+
+@app.get("/api/ping")
+def api_ping():
+    plat = request.args.get("platform", "")
+    ver = request.args.get("version", "")
+    upd = get_update_info(plat, ver) if plat else None
+    return jsonify(ok=True, version=SITE_VERSION, brand=BRAND_NAME, update=upd)
+
+
+@app.get("/api/app-update")
+def api_app_update():
+    plat = (request.args.get("platform") or "").strip().lower()
+    ver = (request.args.get("version") or "").strip()
+    upd = get_update_info(plat, ver)
+    if not upd:
+        return jsonify(ok=False, error="Plateforme invalide (android, ubuntu, windows)"), 400
+    return jsonify(ok=True, **upd)
+
+
+def device_block_response(d):
+    if d["banned"]:
+        return jsonify(ok=False, banned=True, force_disconnect=True, error="Appareil banni par l'administrateur", device_message=d["device_message"] or ""), 403
+    if d["suspend_until"] and ts_of(d["suspend_until"]) > int(time.time()):
+        return jsonify(
+            ok=False, suspended=True, force_disconnect=True, suspend_until=d["suspend_until"],
+            error=f"Appareil suspendu jusqu'au {d['suspend_until']}", device_message=d["device_message"] or "",
+        ), 403
+    return None
+
+
+@app.post("/api/hello")
+def api_hello():
+    """Appelé au lancement du VPN (Android/Ubuntu/Windows): enregistre l'appareil, vérifie les MAJ obligatoires et pousse les configs assignées."""
+    if limited("h:" + ip(), 60):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    d = device(hwid)
+    blk = device_block_response(d)
+    if blk:
+        return blk
+    plat = (j.get("platform") or "").strip().lower()
+    ver = (j.get("version") or "").strip()
+    upd = get_update_info(plat, ver) if plat else None
+    assigned = get_assigned_configs(hwid)
+    return jsonify(
+        ok=True, update=upd, assigned_configs=assigned,
+        announcement=get_setting("announcement", ""), device_message=d["device_message"] or "", **dj(d),
+    )
+
+
+@app.get("/api/status")
+def api_status():
+    hwid = (request.args.get("hwid") or "").upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("s:" + ip(), 60):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
+    d = device(hwid)
+    blk = device_block_response(d)
+    if blk:
+        return blk
+    return jsonify(ok=True, device_message=d["device_message"] or "", **dj(d))
+
+
+@app.post("/api/redeem")
+def api_redeem():
+    if limited("r:" + ip()):
+        return jsonify(ok=False, error="Trop de tentatives, réessayez dans une minute"), 429
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").upper()
+    code = (j.get("code") or "").strip().upper()
+    if not HWID_RE.match(hwid) or not code:
+        return jsonify(ok=False, error="Requête invalide"), 400
+    blk = device_block_response(device(hwid))
+    if blk:
+        return blk
+
+    norm = re.sub(r"[^A-Z0-9]", "", code)
+    prefix_norm = re.sub(r"[^A-Z0-9]", "", CODE_PREFIX.upper())
+    lookup = None
+    if len(norm) == 9 and norm.isdigit():
+        lookup = norm
+    elif norm.startswith(prefix_norm) and len(norm) == len(prefix_norm) + 12:
+        tail = norm[len(prefix_norm):]
+        lookup = f"{CODE_PREFIX}{tail[0:4]}-{tail[4:8]}-{tail[8:12]}"
+
+    if lookup:
+        r = query_one("SELECT * FROM configs WHERE code9=%s", (lookup,))
+        if r and not is_shared(r) and r["hwid"] != hwid:
+            r = None
+        if not r:
+            return jsonify(ok=False, error="Code invalide ou non destiné à cet appareil"), 400
+        st = cstatus(r)
+        if st == "revoque":
+            return jsonify(ok=False, error="Fichier révoqué"), 403
+        if st == "srvdel":
+            return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
+        if st == "expire":
+            return jsonify(ok=False, error="Code expiré"), 400
+        if is_shared(r):
+            known = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
+            if not known:
+                n = query_one("SELECT COUNT(*) AS cnt FROM config_devices WHERE config_id=%s", (r["id"],))["cnt"]
+                if n >= max(1, r["max_users"] or 1):
+                    return jsonify(ok=False, error="Nombre maximum de personnes atteint pour ce fichier"), 403
+                db().execute(
+                    "INSERT INTO config_devices(config_id,hwid,created) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
+                    (r["id"], hwid, now()),
+                )
+                db().commit()
+        srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+        if not srv:
+            return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
+        blob = lock(
+            cfg_payload(
+                srv, r["id"], ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
+                ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+            ),
+            hwid,
+        )
+        return jsonify(ok=True, blob=blob, **dj(device(hwid)))
+
+    d_sync = device(hwid)
+    blk = device_block_response(d_sync)
+    if blk:
+        return blk
+    force_disc = bool(d_sync["force_kick"] and int(time.time()) - int(d_sync["force_kick"]) < 120)
+    if force_disc:
+        db().execute("UPDATE devices SET force_kick=0 WHERE hwid=%s", (hwid,))
+    c = query_one("SELECT * FROM codes WHERE code=%s", (code,))
+    if not c:
+        return jsonify(ok=False, error="Code invalide"), 400
+    if c["hwid"] != hwid:
+        return jsonify(ok=False, error="Ce code n'est pas valable pour cet appareil"), 403
+    if c["used_at"]:
+        return jsonify(ok=False, error="Code déjà utilisé"), 400
+    if c["expires"] and c["expires"] < now():
+        return jsonify(ok=False, error="Code expiré"), 400
+
+    add = c["mb"] * MB
+    db().execute("UPDATE codes SET used_at=%s WHERE code=%s AND used_at IS NULL", (now(), code))
+    db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add, add, hwid))
+    db().commit()
+    return jsonify(ok=True, **dj(device(hwid)))
+
+
+@app.post("/api/sync")
+def api_sync():
+    if limited("y:" + ip(), 120):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    d_sync = device(hwid)
+    blk = device_block_response(d_sync)
+    if blk:
+        return blk
+    force_disc = bool(d_sync["force_kick"] and int(time.time()) - int(d_sync["force_kick"]) < 120)
+    if force_disc:
+        db().execute("UPDATE devices SET force_kick=0 WHERE hwid=%s", (hwid,))
+
+    used = parse_int(j.get("used"), default=0, min_val=0, max_val=5 * 1024**3)
+    cid = parse_int(j.get("cid"), default=0, min_val=0)
+    cids = [v for x in (j.get("cids") or [])[:50] if (v := parse_int(x, default=None)) is not None]
+
+    own = get_cfg(cid, hwid) if cid else None
+    if used:
+        db().execute('UPDATE devices SET "left"=GREATEST(0,"left"-%s) WHERE hwid=%s', (used, hwid))
+        if own:
+            db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (used, cid))
+        now_utc = datetime.now(timezone.utc)
+        day_s = now_utc.strftime("%Y-%m-%d")
+        hr = now_utc.hour
+        bucket = f"{day_s} {hr:02d}"
+        db().execute(
+            "INSERT INTO traffic_logs(bucket,day,hour,bytes_used,sync_count) VALUES(%s,%s,%s,%s,1) "
+            "ON CONFLICT(bucket) DO UPDATE SET bytes_used=traffic_logs.bytes_used+EXCLUDED.bytes_used, "
+            "sync_count=traffic_logs.sync_count+1",
+            (bucket, day_s, hr, used),
+        )
+    if own:
+        dev = re.sub(r"[^\w .\-+/()]", "", str(j.get("device") or ""))[:60].strip()
+        online_until = int(time.time()) + 60 if j.get("connected") else 0
+        db().execute(
+            "INSERT INTO config_online(config_id,hwid,model,online_ts,last_seen) VALUES(%s,%s,%s,%s,%s) "
+            "ON CONFLICT(config_id,hwid) DO UPDATE SET "
+            "model=CASE WHEN EXCLUDED.model!='' THEN EXCLUDED.model ELSE config_online.model END, "
+            "online_ts=EXCLUDED.online_ts, last_seen=EXCLUDED.last_seen",
+            (cid, hwid, dev, online_until, now()),
+        )
+        if j.get("connected"):
+            db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (online_until, cid))
+        elif not is_shared(own):
+            db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid,))
+    db().commit()
+
+    states, codes, quotas, messages, revs = {}, {}, {}, {}, {}
+    known_revs = j.get("revs") or {}
+    for c in cids:
+        r = get_cfg(c, hwid)
+        st = cstatus(r) if r else "deleted"
+        states[str(c)] = st
+        if st == "srvdel":
+            messages[str(c)] = SRV_MSG
+        if r:
+            g_val = r["gb"] or 0
+            tot = int(g_val * 1024**3)
+            quotas[str(c)] = {"total_bytes": tot, "left_bytes": max(0, tot - (r["used"] or 0)), "unlimited": g_val <= 0}
+        if r and st in ("actif", "pause"):
+            srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+            if srv:
+                cur_rev = (r["rev"] or 1) + (srv["rev"] or 1)
+                revs[str(c)] = cur_rev
+                rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
+                if j.get("refresh") or rev_changed:
+                    codes[str(c)] = lock(
+                        cfg_payload(
+                            srv, c, ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
+                            ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+                        ),
+                        hwid,
+                    )
+    plat = (j.get("platform") or "").strip().lower()
+    ver = (j.get("version") or "").strip()
+    upd = get_update_info(plat, ver) if plat else None
+    assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
+    d_final = device(hwid)
+    return jsonify(
+        ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
+        revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
+        announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Statistiques temps réel
+# ---------------------------------------------------------------------------
+def collect_stats():
+    t0 = time.perf_counter()
+    query_one("SELECT 1 AS ok")
+    db_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    cf = query_all("SELECT * FROM configs")
+    srvs = query_all("SELECT id, name, country, enabled FROM servers")
+    sts = [cstatus(r) for r in cf]
+    nowts = int(time.time())
+    online = sum(1 for r in cf if (r["online_ts"] or 0) > nowts)
+    real = sum((r["used"] or 0) for r in cf)
+    alloc = int(sum((r["gb"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]) * 1024**3)
+    used = int(sum((r["used"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]))
+    pct = min(100, round(100 * used / alloc)) if alloc else 0
+
+    now_utc = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    h24_keys = [(now_utc - timedelta(hours=i)).strftime("%Y-%m-%d %H") for i in range(23, -1, -1)]
+    h24_rows = {
+        r["bucket"]: r["bytes_used"]
+        for r in query_all("SELECT bucket, bytes_used FROM traffic_logs WHERE bucket >= %s", (h24_keys[0],))
+    }
+    hourly = [{"label": k[-2:] + "h", "bytes": int(h24_rows.get(k, 0))} for k in h24_keys]
+
+    d7_keys = [(now_utc.date() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    d7_rows = {
+        r["day"]: r["b"]
+        for r in query_all(
+            "SELECT day, COALESCE(SUM(bytes_used),0) AS b FROM traffic_logs WHERE day >= %s GROUP BY day",
+            (d7_keys[0],),
+        )
+    }
+    daily = [{"label": k[5:], "bytes": int(d7_rows.get(k, 0))} for k in d7_keys]
+
+    srv_usage, srv_clients = {}, {}
+    for r in cf:
+        sname = r["server_name"] or "Sans serveur"
+        srv_usage[sname] = srv_usage.get(sname, 0) + (r["used"] or 0)
+        srv_clients[sname] = srv_clients.get(sname, 0) + 1
+    top_servers = [
+        {"name": k, "bytes": v, "clients": srv_clients[k]}
+        for k, v in sorted(srv_usage.items(), key=lambda kv: kv[1], reverse=True)[:5]
+    ]
+
+    live_devs = query_all(
+        "SELECT o.model, o.hwid, o.online_ts, o.last_seen, c.client "
+        "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id "
+        "ORDER BY o.last_seen DESC LIMIT 6"
+    )
+    live_list = [
+        {
+            "client": r["client"] or "Client",
+            "model": r["model"] or "Appareil",
+            "hwid": r["hwid"],
+            "online": (r["online_ts"] or 0) > nowts,
+            "last_seen": r["last_seen"],
+        }
+        for r in live_devs
+    ]
+
+    audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs ORDER BY id DESC LIMIT 6")]
+    uptime_s = int(time.time() - START_TS)
+    h_up, rem = divmod(uptime_s, 3600)
+    m_up, s_up = divmod(rem, 60)
+
+    return {
+        "quota": {
+            "pct": pct, "used": used, "alloc": alloc, "left": max(0, alloc - used),
+            "used_fmt": fmt(used), "alloc_fmt": fmt(alloc), "left_fmt": fmt(max(0, alloc - used)),
+        },
+        "counts": {
+            "clients": len(cf), "online": online,
+            "servers_active": sum(1 for s in srvs if s["enabled"]), "servers_total": len(srvs),
+            "actif": sts.count("actif"), "pause": sts.count("pause"),
+            "expire": sts.count("expire"), "revoque": sts.count("revoque"),
+            "devices": query_one("SELECT COUNT(*) AS c FROM devices")["c"],
+            "real_fmt": fmt(real), "alloc_gb": "%g" % round(sum((r["gb"] or 0) for r in cf), 2),
+        },
+        "system": {
+            "version": SITE_VERSION,
+            "db_engine": "SQLite (Aperçu)" if DATABASE_URL.startswith("sqlite:///") else "Supabase PostgreSQL",
+            "db_ms": db_ms,
+            "uptime": f"{h_up}h {m_up:02d}m {s_up:02d}s",
+        },
+        "hourly": hourly, "daily": daily, "top_servers": top_servers,
+        "live_devices": live_list, "audits": audits,
+    }
+
+
+@app.get("/api/stats")
+@admin
+def api_stats():
+    return jsonify(ok=True, **collect_stats())
+
+
+# ---------------------------------------------------------------------------
+# Routes Admin
+# ---------------------------------------------------------------------------
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    err = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            err = "Session expirée, rechargez la page."
+        elif limited("l:" + ip(), 5):
+            err = "Trop d'essais, patientez une minute."
+        elif (
+            secrets.compare_digest(request.form.get("u", "").strip(), ADMIN_USER)
+            and secrets.compare_digest(request.form.get("p", ""), ADMIN_PASSWORD)
+        ):
+            session["a"] = True
+            return redirect(url_for("home"))
+        else:
+            err = "Identifiant ou mot de passe incorrect"
+    return render_template("login.html", err=err)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/")
+@admin
+def home():
+    st = collect_stats()
+    low = query_all(
+        "SELECT COALESCE(NULLIF(client,''), 'Client') AS hwid, "
+        "GREATEST(0, 100.0*(gb*1073741824.0 - COALESCE(used,0))/(gb*1073741824.0)) AS p "
+        "FROM configs WHERE gb>0 AND revoked=FALSE AND (gb*1073741824.0 - COALESCE(used,0))*10 < gb*1073741824.0 "
+        "ORDER BY p LIMIT 3"
+    )
+    recent = query_all("SELECT * FROM configs ORDER BY id DESC LIMIT 5")
+    return render_template("dashboard.html", st=st, low=low, recent=recent, st_json=json.dumps(st))
+
+
+@app.route("/servers", methods=["GET", "POST"])
+@admin
+def servers():
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            sid = parse_int(f["del"], 0)
+            db().execute("UPDATE configs SET state='srvdel', online_ts=0 WHERE server_id=%s AND revoked=FALSE AND state!='revoque'", (sid,))
+            db().execute("DELETE FROM servers WHERE id=%s", (sid,))
+            audit("Serveur supprimé", f"ID {sid}")
+        elif f.get("tog"):
+            sid = parse_int(f["tog"], 0)
+            db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s", (sid,))
+            audit("Statut serveur", f"ID {sid}")
+        elif f.get("sid"):
+            sid = parse_int(f["sid"], 0)
+            db().execute(
+                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                (
+                    f["name"].strip(), f["country"].strip(), f["host"].strip(),
+                    parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", sid,
+                ),
+            )
+            audit("Serveur modifié", f["name"].strip(), f["host"].strip())
+        else:
+            db().execute(
+                "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    f["name"].strip(), f["country"].strip(), f["host"].strip(),
+                    parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "",
+                ),
+            )
+            audit("Serveur ajouté", f["name"].strip(), f"{f['host'].strip()}:{parse_int(f.get('port'), 22, 1, 65535)}")
+        db().commit()
+        return redirect(url_for("servers"))
+
+    rows = query_all("SELECT * FROM servers ORDER BY id DESC")
+    edit_id = parse_int(request.args.get("edit"), 0)
+    edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
+    return render_template("servers.html", rows=rows, e=edit_srv)
+
+
+@app.post("/servers/probe/<int:sid>")
+@admin
+def probe_server(sid):
+    s = query_one("SELECT host, port FROM servers WHERE id=%s", (sid,))
+    if not s:
+        return jsonify(ok=False, error="Introuvable"), 404
+    t0 = time.perf_counter()
+    try:
+        with socket.create_connection((s["host"], int(s["port"])), timeout=2.5):
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+        return jsonify(ok=True, ms=ms)
+    except OSError as exc:
+        return jsonify(ok=False, error=str(exc))
+
+
+@app.route("/plans", methods=["GET", "POST"])
+@admin
+def plans():
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            pid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM plans WHERE id=%s", (pid,))
+            audit("Forfait supprimé", f"ID {pid}")
+        elif f.get("tog"):
+            pid = parse_int(f["tog"], 0)
+            db().execute("UPDATE plans SET enabled=NOT enabled WHERE id=%s", (pid,))
+            audit("Statut forfait", f"ID {pid}")
+        else:
+            name = (f.get("name") or "").strip()
+            price = (f.get("price") or "").strip()
+            color = (f.get("badge_color") or "#00e5ff").strip()
+            desc = (f.get("description") or "").strip()
+            dd = parse_int(f.get("duration_days"), 0, 0, 3650)
+            dh = parse_int(f.get("duration_hours"), 0, 0, 23)
+            dm = parse_int(f.get("duration_minutes"), 0, 0, 59)
+            ds = parse_int(f.get("duration_seconds"), 0, 0, 59)
+            gb = max(0.0, parse_float(f.get("gb"), 0.0))
+            down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
+            up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
+            max_u = parse_int(f.get("max_users"), 1, 1, 500)
+            sid = parse_int(f.get("server_id"), 0) or None
+            protos = ",".join(request.form.getlist("protocols")) or (f.get("protocols") or "SSH,WS,TLS,UDP").strip()
+            block_p2p = bool(f.get("block_p2p"))
+            if f.get("pid"):
+                pid = parse_int(f["pid"], 0)
+                db().execute(
+                    "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
+                    "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
+                    "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s WHERE id=%s",
+                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
+                )
+                audit("Forfait modifié", name)
+            else:
+                db().execute(
+                    "INSERT INTO plans(name,price,badge_color,description,duration_days,duration_hours,"
+                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,created) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, now()),
+                )
+                audit("Forfait créé", name, f"{dd}j {dh}h {dm}m {ds}s · {gb} Go · {down_m}/{up_m} Mbps")
+        db().commit()
+        return redirect(url_for("plans"))
+
+    rows = query_all("SELECT p.*, s.name AS srv_name FROM plans p LEFT JOIN servers s ON s.id=p.server_id ORDER BY p.id DESC")
+    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    edit_id = parse_int(request.args.get("edit"), 0)
+    edit_plan = query_one("SELECT * FROM plans WHERE id=%s", (edit_id,)) if edit_id else None
+    return render_template("plans.html", rows=rows, srv=srv, e=edit_plan)
+
+
+@app.route("/configs", methods=["GET", "POST"])
+@admin
+def configs():
+    new = err = newlink = None
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("rev"):
+            cid = parse_int(f["rev"], 0)
+            db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
+            audit("Code révoqué", f"ID {cid}")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("pau"):
+            cid = parse_int(f["pau"], 0)
+            db().execute(
+                "UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 "
+                "WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')", (cid,),
+            )
+            audit("Pause/Reprise", f"ID {cid}")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("addgb"):
+            cid = parse_int(f["addgb"], 0)
+            g_add = parse_float(f.get("gbv"), 0.0)
+            if g_add > 0:
+                db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s WHERE id=%s", (g_add, cid))
+                audit("Quota ajouté", f"ID {cid}", f"+{g_add} Go")
+                db().commit()
+            return redirect(url_for("configs"))
+        if f.get("reset"):
+            cid = parse_int(f["reset"], 0)
+            db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
+            audit("Trafic réinitialisé", f"ID {cid}")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("ext"):
+            cid = parse_int(f["ext"], 0)
+            cur = query_one("SELECT expires FROM configs WHERE id=%s", (cid,))
+            if cur:
+                base_ts = max(int(time.time()), ts_of(cur["expires"]))
+                new_exp = datetime.fromtimestamp(base_ts + 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                db().execute("UPDATE configs SET expires=%s WHERE id=%s", (new_exp, cid))
+                audit("Prolongation +30j", f"ID {cid}", new_exp)
+                db().commit()
+            return redirect(url_for("configs"))
+        if f.get("del"):
+            cid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM configs WHERE id=%s", (cid,))
+            audit("Client supprimé", f"ID {cid}")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("clean_expired"):
+            all_cf = query_all("SELECT id,revoked,state,expires FROM configs")
+            exp_ids = [r["id"] for r in all_cf if cstatus(r) == "expire"]
+            for eid in exp_ids:
+                db().execute("DELETE FROM configs WHERE id=%s", (eid,))
+            audit("Nettoyage expirés", f"{len(exp_ids)} supprimé(s)")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("reset_all"):
+            db().execute("UPDATE configs SET used=0")
+            audit("Reset trafic global", "Tous les clients")
+            db().commit()
+            return redirect(url_for("configs"))
+        if f.get("clone"):
+            cid = parse_int(f["clone"], 0)
+            src = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+            if src:
+                c_code = gen_code9()
+                c_tok = secrets.token_urlsafe(16)
+                c_name = f"{src['client']} (copie)" if src["client"] else "Copie"
+                db().execute(
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", src["server_id"], src["server_name"], now_sec(), src["expires"], src["gb"], src["down_mbps"], src["up_mbps"], src["plan_name"], c_name, c_code, src["max_users"], c_tok, src["npvs"], src["npvs_name"]),
+                )
+                audit("Compte dupliqué", c_name, c_code)
+                db().commit()
+            return redirect(url_for("configs"))
+
+        hwid = (f.get("hwid") or "").strip().upper()
+        nusers = parse_int(f.get("users") or 1, default=0, min_val=0)
+        s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(f.get("server"), 0),))
+        gb = parse_float(f.get("gb"), -1.0)
+        down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
+        up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
+        days = parse_int(f.get("days") or 0, default=-1, min_val=-1)
+        hours = parse_int(f.get("hours") or 0, default=-1, min_val=-1, max_val=23)
+        minutes = parse_int(f.get("minutes") or 0, default=-1, min_val=-1, max_val=59)
+        seconds = parse_int(f.get("seconds") or 0, default=-1, min_val=-1, max_val=59)
+        qty = parse_int(f.get("qty") or 1, default=1, min_val=1, max_val=20)
+        plan_id = parse_int(f.get("plan_id"), 0)
+        plan_row = query_one("SELECT name FROM plans WHERE id=%s", (plan_id,)) if plan_id else None
+        plan_name = plan_row["name"] if plan_row else ""
+
+        nf = request.files.get("npvs")
+        nbytes = None
+        nname = ""
+        if nf and nf.filename:
+            nbytes = nf.stream.read(1048577)
+            nname = re.sub(r"[^\w.\-]", "_", nf.filename)[:80]
+
+        if hwid and not HWID_RE.match(hwid):
+            err = "HWID invalide (format XXXX-XXXX-XXXX-XXXX)"
+        elif nusers < 1:
+            err = "Nombre de personnes invalide"
+        elif not s:
+            err = "Choisissez un serveur"
+        elif gb < 0:
+            err = "Quota invalide"
+        elif days < 0 or hours < 0 or minutes < 0 or seconds < 0:
+            err = "Durée invalide (J/H/M/S)"
+        elif nbytes is not None and (len(nbytes) > 1048576 or not nbytes.startswith(b"NPVS")):
+            err = "Fichier .npvs invalide"
+        else:
+            exp_s = calc_expires(days, hours, minutes, seconds)
+            cname = (f.get("client") or "").strip()
+            created_codes = []
+            for idx in range(qty):
+                code_i = gen_code9()
+                tok_i = secrets.token_urlsafe(16)
+                label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else cname
+                db().execute(
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, tok_i, nbytes, nname),
+                )
+                created_codes.append((code_i, tok_i))
+            if hwid:
+                device(hwid)
+            new = created_codes[0][0]
+            newlink = base_url() + "c/" + created_codes[0][1]
+            audit("Code(s) généré(s)", f"{qty}x {cname or new}", f"{s['name']} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
+            db().commit()
+
+    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
+    rows = query_all(
+        "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
+        "(SELECT COUNT(*) FROM config_online o WHERE o.config_id=c.id AND o.online_ts>%s) AS non "
+        "FROM configs c ORDER BY c.id DESC LIMIT 300",
+        (int(time.time()),),
+    )
+    return render_template(
+        "configs.html", srv=srv, plans=plan_list, rows=rows, new=new, err=err,
+        nowts=int(time.time()), newlink=newlink, base=base_url(),
+    )
+
+
+@app.route("/configs/edit/<int:cid>", methods=["GET", "POST"])
+@admin
+def edit_config(cid):
+    r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+    if not r:
+        return redirect(url_for("configs"))
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(f.get("server"), 0),))
+        gb = max(0.0, parse_float(f.get("gb"), 0.0))
+        down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
+        up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
+        max_u = parse_int(f.get("max_users"), 1, 1, 500)
+        cname = (f.get("client") or "").strip()
+        dur_mode = f.get("dur_mode", "keep")
+        exp_s = r["expires"]
+        if dur_mode == "unlimited":
+            exp_s = None
+        elif dur_mode in ("set_from_now", "add_time"):
+            dd = parse_int(f.get("days"), 0, 0, 3650)
+            dh = parse_int(f.get("hours"), 0, 0, 23)
+            dm = parse_int(f.get("minutes"), 0, 0, 59)
+            ds = parse_int(f.get("seconds"), 0, 0, 59)
+            base_ts = int(time.time()) if dur_mode == "set_from_now" else max(int(time.time()), ts_of(r["expires"]))
+            exp_s = calc_expires(dd, dh, dm, ds, base_ts=base_ts)
+
+        srv_id = s["id"] if s else r["server_id"]
+        srv_name = s["name"] if s else r["server_name"]
+        db().execute(
+            "UPDATE configs SET client=%s,server_id=%s,server_name=%s,gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, srv_id, srv_name, gb, down_m, up_m, max_u, exp_s, cid),
+        )
+        audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}")
+        db().commit()
+        return redirect(url_for("configs"))
+
+    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    rem_sec = max(0, ts_of(r["expires"]) - int(time.time())) if r["expires"] else 0
+    rem_d, rem = divmod(rem_sec, 86400)
+    rem_h, rem = divmod(rem, 3600)
+    rem_m, rem_s = divmod(rem, 60)
+    return render_template("edit_config.html", r=r, srv=srv, rem=(rem_d, rem_h, rem_m, rem_s))
+
+
+@app.get("/configs/export.csv")
+@admin
+def export_configs_csv():
+    rows = query_all("SELECT id,client,hwid,server_name,code9,gb,used,expires,state,created FROM configs ORDER BY id DESC")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["ID", "Client", "HWID", "Serveur", "Code", "Quota_Go", "Utilise_Octets", "Expiration", "Etat", "Creation"])
+    for r in rows:
+        w.writerow([r["id"], r["client"], r["hwid"] or "Partage", r["server_name"], r["code9"], r["gb"], r["used"], r["expires"] or "Illimitee", cstatus(r), r["created"]])
+    return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=devs-vpn-clients.csv"})
+
+
+@app.get("/configs/<int:cid>/connectes")
+@admin
+def config_online_list(cid):
+    nowts = int(time.time())
+    rows = query_all(
+        "SELECT * FROM config_online WHERE config_id=%s ORDER BY (online_ts>%s) DESC, last_seen DESC",
+        (cid, nowts),
+    )
+    return jsonify(
+        [{"model": r["model"] or "", "hwid": r["hwid"], "online": (r["online_ts"] or 0) > nowts, "last": r["last_seen"] or ""} for r in rows]
+    )
+
+
+@app.route("/codes", methods=["GET", "POST"])
+@admin
+def codes():
+    err = new_code = None
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            db().execute("DELETE FROM codes WHERE code=%s", (f["del"],))
+            audit("Recharge supprimée", f["del"])
+            db().commit()
+            return redirect(url_for("codes"))
+        hwid = (f.get("hwid") or "").strip().upper()
+        mb = parse_int(f.get("mb"), 0, min_val=1, max_val=102400)
+        days = parse_int(f.get("days") or 0, 0, min_val=0)
+        note = (f.get("note") or "").strip()[:80]
+        if not HWID_RE.match(hwid):
+            err = "HWID invalide (format XXXX-XXXX-XXXX-XXXX)"
+        elif mb < 1:
+            err = "Volume en Mo invalide"
+        else:
+            new_code = gen_topup_code()
+            exp_s = datetime.fromtimestamp(int(time.time()) + days * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if days else None
+            db().execute(
+                "INSERT INTO codes(code,hwid,mb,note,created,expires) VALUES(%s,%s,%s,%s,%s,%s)",
+                (new_code, hwid, mb, note, now(), exp_s),
+            )
+            audit("Recharge créée", hwid, f"{mb} Mo ({new_code})")
+            db().commit()
+    rows = query_all("SELECT * FROM codes ORDER BY created DESC LIMIT 200")
+    return render_template("codes.html", rows=rows, err=err, new_code=new_code)
+
+
+@app.route("/updates", methods=["GET", "POST"])
+@admin
+def updates():
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        plat = (f.get("platform") or "").strip().lower()
+        if plat in ("android", "ubuntu", "windows"):
+            latest_v = (f.get("latest_version") or "1.0.0").strip()[:30]
+            min_v = (f.get("min_version") or "1.0.0").strip()[:30]
+            force_u = bool(f.get("force_update"))
+            dl_url = (f.get("download_url") or "").strip()[:400]
+            changelog = (f.get("changelog") or "").strip()[:500]
+            db().execute(
+                "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,updated_at) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
+                "latest_version=EXCLUDED.latest_version, min_version=EXCLUDED.min_version, "
+                "force_update=EXCLUDED.force_update, download_url=EXCLUDED.download_url, "
+                "changelog=EXCLUDED.changelog, updated_at=EXCLUDED.updated_at",
+                (plat, latest_v, min_v, force_u, dl_url, changelog, now_sec()),
+            )
+            audit("MAJ App configurée", plat, f"v{latest_v} (obligatoire={force_u})")
+            db().commit()
+        return redirect(url_for("updates"))
+
+    rows = {r["platform"]: dict(r) for r in query_all("SELECT * FROM app_updates")}
+    return render_template("updates.html", rows=rows)
+
+
+@app.post("/devices/action")
+@admin
+def device_modal_action():
+    j = request.get_json(silent=True) or {}
+    act = j.get("action")
+    hwid = (j.get("hwid") or "").strip().upper()
+    cid = parse_int(j.get("cid"), 0)
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if act == "kick":
+        db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+        db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (int(time.time()), hwid))
+        audit("Appareil déconnecté (Kick)", hwid)
+    elif act == "ban":
+        db().execute("UPDATE devices SET banned=TRUE, force_kick=%s WHERE hwid=%s", (int(time.time()), hwid))
+        db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+        audit("Appareil banni", hwid)
+    elif act == "unshare" and cid:
+        db().execute("DELETE FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hwid))
+        db().execute("DELETE FROM config_online WHERE config_id=%s AND hwid=%s", (cid, hwid))
+        audit("Appareil retiré du partage", hwid, f"Config {cid}")
+    db().commit()
+    return jsonify(ok=True)
+
+
+@app.route("/devices", methods=["GET", "POST"])
+@admin
+def devices():
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        hwid = (f.get("hwid") or "").strip().upper()
+        if hwid:
+            if f.get("ban"):
+                db().execute("UPDATE devices SET banned=NOT banned WHERE hwid=%s", (hwid,))
+                db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+                db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s AND banned=TRUE", (int(time.time()), hwid))
+                audit("Ban/Unban appareil", hwid)
+            elif f.get("kick"):
+                db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+                db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (int(time.time()), hwid))
+                audit("Kick appareil", hwid)
+            elif f.get("gift_gb"):
+                gb_val = max(0.0, parse_float(f.get("gbv"), 0.0))
+                msg_val = (f.get("msg") or "").strip()[:240]
+                add_b = int(gb_val * 1024**3)
+                if add_b > 0:
+                    db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hwid))
+                if msg_val:
+                    db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hwid))
+                audit("Cadeau envoyé", hwid, f"+{gb_val} Go" + (f" · {msg_val}" if msg_val else ""))
+            elif f.get("penalty_mb"):
+                mb_val = max(0, parse_int(f.get("mbv"), 0))
+                msg_val = (f.get("msg") or "").strip()[:240]
+                sub_b = mb_val * MB
+                if sub_b > 0:
+                    db().execute('UPDATE devices SET total=GREATEST(0,total-%s), "left"=GREATEST(0,"left"-%s) WHERE hwid=%s', (sub_b, sub_b, hwid))
+                if msg_val:
+                    db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hwid))
+                audit("Retrait Mo", hwid, f"-{mb_val} Mo" + (f" · {msg_val}" if msg_val else ""))
+            elif f.get("suspend"):
+                dd = parse_int(f.get("days"), 0, 0, 3650)
+                dh = parse_int(f.get("hours"), 0, 0, 23)
+                dm = parse_int(f.get("minutes"), 0, 0, 59)
+                ds = parse_int(f.get("seconds"), 0, 0, 59)
+                msg_val = (f.get("msg") or "").strip()[:240]
+                sup_until = calc_expires(dd, dh, dm, ds) or ""
+                db().execute(
+                    "UPDATE devices SET suspend_until=%s, device_message=%s, force_kick=%s WHERE hwid=%s",
+                    (sup_until, msg_val, int(time.time()), hwid),
+                )
+                db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+                audit("Appareil suspendu", hwid, f"jusqu'au {sup_until}")
+            elif f.get("unsuspend"):
+                db().execute("UPDATE devices SET suspend_until='' WHERE hwid=%s", (hwid,))
+                audit("Suspension levée", hwid)
+            elif f.get("clear_msg"):
+                db().execute("UPDATE devices SET device_message='' WHERE hwid=%s", (hwid,))
+            elif f.get("add_mb"):
+                mb_val = parse_int(f.get("mbv"), 0)
+                if mb_val != 0:
+                    add_b = mb_val * MB
+                    db().execute('UPDATE devices SET total=GREATEST(0,total+%s), "left"=GREATEST(0,"left"+%s) WHERE hwid=%s', (add_b, add_b, hwid))
+                    audit("Solde appareil modifié", hwid, f"{mb_val:+d} Mo")
+            elif f.get("reset_bal"):
+                db().execute('UPDATE devices SET total=0, "left"=0 WHERE hwid=%s', (hwid,))
+                audit("Solde appareil réinitialisé", hwid)
+            elif f.get("save_note"):
+                note = (f.get("note_val") or "").strip()[:80]
+                db().execute("UPDATE devices SET note=%s WHERE hwid=%s", (note, hwid))
+                audit("Note appareil", hwid, note)
+            elif f.get("rev_all"):
+                db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE hwid=%s", (hwid,))
+                audit("Configs révoquées (HWID)", hwid)
+            elif f.get("del"):
+                db().execute("DELETE FROM config_online WHERE hwid=%s", (hwid,))
+                db().execute("DELETE FROM config_devices WHERE hwid=%s", (hwid,))
+                db().execute("DELETE FROM devices WHERE hwid=%s", (hwid,))
+                audit("Appareil supprimé", hwid)
+            db().commit()
+        return redirect(url_for("devices"))
+
+    nowts = int(time.time())
+    rows = query_all(
+        "SELECT d.hwid, d.promo, d.total, d.\"left\" AS left_b, d.created, d.banned, d.suspend_until, d.device_message, d.note, "
+        "((SELECT COUNT(*) FROM configs c WHERE c.hwid=d.hwid) + (SELECT COUNT(*) FROM config_devices x WHERE x.hwid=d.hwid)) AS nb, "
+        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid) AS used, "
+        "(SELECT COUNT(*) FROM config_online o WHERE o.hwid=d.hwid AND o.online_ts>%s) AS is_online, "
+        "(SELECT model FROM config_online o WHERE o.hwid=d.hwid ORDER BY o.last_seen DESC LIMIT 1) AS model "
+        "FROM devices d ORDER BY is_online DESC, d.created DESC LIMIT 300",
+        (nowts,),
+    )
+    return render_template("devices.html", rows=rows, now_s=now_sec())
+
+
+# ---------------------------------------------------------------------------
+# Portail Client & Téléchargement APK
+# ---------------------------------------------------------------------------
+CLIENT_STATUS = {
+    "actif": ("Actif", "b-ok"),
+    "expire": ("Expiré", "b-gold"),
+    "pause": ("En pause", "b-gold"),
+    "revoque": ("Révoqué", "b-bad"),
+    "srvdel": ("Serveur supprimé", "b-bad"),
+}
+
+
+def cfg_by_token(token):
+    if not token or len(token) > 64:
+        return None
+    return query_one("SELECT * FROM configs WHERE link_token=%s", (token,))
+
+
+@app.route("/backup", methods=["GET", "POST"])
+@admin
+def backup():
+    msg = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if "save_notice" in f:
+            set_setting("announcement", (f.get("announcement") or "").strip()[:300])
+            audit("Annonce globale", "Mise à jour")
+            db().commit()
+            msg = "Annonce enregistrée."
+        elif request.files.get("backup_file"):
+            raw = request.files["backup_file"].read(5 * 1024 * 1024)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                for s in data.get("servers", []):
+                    db().execute(
+                        "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,enabled) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (s["name"], s["country"], s["host"], s["port"], s["ssh_user"], s["ssh_pass"], s.get("payload", ""), s.get("sni", ""), s.get("mode", ""), bool(s.get("enabled", True))),
+                    )
+                for p in data.get("plans", []):
+                    db().execute(
+                        "INSERT INTO plans(name,price,badge_color,description,duration_days,duration_hours,duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,protocols,block_p2p,enabled,created) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (p["name"], p.get("price", ""), p.get("badge_color", "#00e5ff"), p.get("description", ""), p.get("duration_days", 30), p.get("duration_hours", 0), p.get("duration_minutes", 0), p.get("duration_seconds", 0), p.get("gb", 0), p.get("down_mbps", 0), p.get("up_mbps", 0), p.get("max_users", 1), p.get("protocols", "SSH,WS"), bool(p.get("block_p2p", True)), bool(p.get("enabled", True)), p.get("created", now())),
+                    )
+                audit("Backup restauré", f"{len(data.get('servers',[]))} srv, {len(data.get('plans',[]))} forfaits")
+                db().commit()
+                msg = "Sauvegarde importée avec succès !"
+            except Exception as exc:
+                msg = f"Erreur d'import : {exc}"
+    return render_template("backup.html", announcement=get_setting("announcement", ""), msg=msg)
+
+
+@app.get("/backup/export.json")
+@admin
+def export_backup_json():
+    payload = {
+        "exported_at": now_sec(),
+        "brand": BRAND_NAME,
+        "servers": [dict(r) for r in query_all("SELECT id,name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,enabled FROM servers")],
+        "plans": [dict(r) for r in query_all("SELECT id,name,price,badge_color,description,duration_days,duration_hours,duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,protocols,block_p2p,enabled,created FROM plans")],
+        "configs": [dict(r) for r in query_all("SELECT id,hwid,server_id,server_name,created,expires,revoked,gb,down_mbps,up_mbps,plan_name,client,code9,state,used,max_users,link_token FROM configs")],
+        "codes": [dict(r) for r in query_all("SELECT code,hwid,mb,note,created,expires,used_at FROM codes")],
+        "app_updates": [dict(r) for r in query_all("SELECT * FROM app_updates")],
+    }
+    return Response(json.dumps(payload, indent=2, ensure_ascii=False), mimetype="application/json", headers={"Content-Disposition": "attachment; filename=devs-vpn-backup.json"})
+
+
+@app.get("/sub/<token>")
+def sub_endpoint(token):
+    """Endpoint d'abonnement universel style 3X-UI."""
+    if limited("sub:" + ip(), 60):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
+    r = cfg_by_token(token)
+    if not r:
+        return jsonify(ok=False, error="Lien invalide"), 404
+    st = cstatus(r)
+    gb = r["gb"] or 0
+    tot = int(gb * 1024**3)
+    return jsonify(
+        ok=True,
+        brand=BRAND_NAME,
+        client=r["client"] or BRAND_NAME,
+        plan=r["plan_name"] or "",
+        code=r["code9"] or "",
+        state=st,
+        expires=r["expires"] or "",
+        used_bytes=r["used"] or 0,
+        total_bytes=tot,
+        unlimited=gb <= 0,
+        down_mbps=r["down_mbps"] or 0,
+        up_mbps=r["up_mbps"] or 0,
+        server=r["server_name"] or "",
+        portal_url=base_url() + "c/" + token,
+    )
+
+
+@app.get("/c/<token>")
+def client_page(token):
+    if limited("c:" + ip(), 60):
+        return "Trop de requêtes", 429
+    r = cfg_by_token(token)
+    if not r:
+        return "Lien invalide", 404
+    st = cstatus(r)
+    label, cls = CLIENT_STATUS[st]
+    n = query_one("SELECT COUNT(*) AS c FROM config_devices WHERE config_id=%s", (r["id"],))["c"]
+    on = query_one("SELECT COUNT(*) AS c FROM config_online WHERE config_id=%s AND online_ts>%s", (r["id"], int(time.time())))["c"]
+    gb = r["gb"] or 0
+    pct = min(100, 100 * (r["used"] or 0) / (gb * 1073741824)) if gb else 0
+    devs = f"{n}/{max(1, r['max_users'] or 1)}" if is_shared(r) else "1/1 (verrouillé)"
+    can_dl = bool(r["npvs"]) and st == "actif"
+    msg = "Ce fichier n'est plus actif. Contactez l'administrateur." if st in ("revoque", "srvdel", "expire") else ""
+    return render_template(
+        "client_portal.html",
+        name=(r["client"] or "").strip() or BRAND_NAME,
+        cls=cls, label=label, expires=r["expires"], used=r["used"] or 0,
+        gb=gb, pct=round(pct, 1), devs=devs, online=on, created=r["created"],
+        down_mbps=r["down_mbps"] or 0, up_mbps=r["up_mbps"] or 0, plan_name=r["plan_name"] or "",
+        can_dl=can_dl, file_url=url_for("client_file", token=token), msg=msg,
+    )
+
+
+@app.get("/c/<token>/file")
+def client_file(token):
+    if limited("f:" + ip(), 30):
+        return "Trop de requêtes", 429
+    r = cfg_by_token(token)
+    if not r or not r["npvs"]:
+        return "Introuvable", 404
+    if cstatus(r) != "actif":
+        return "Fichier non actif", 403
+    name = r["npvs_name"] or "config.npvs"
+    if not name.lower().endswith(".npvs"):
+        name += ".npvs"
+    return bytes(r["npvs"]), 200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "Cache-Control": "no-store",
+    }
+
+
+@app.get("/telecharger")
+@app.get("/telecharger.html")
+def telecharger():
+    return render_template("download.html", repo=GITHUB_REPO)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
