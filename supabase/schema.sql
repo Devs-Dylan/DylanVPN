@@ -1,5 +1,6 @@
--- Schema PostgreSQL pour Supabase (Devs-Vpn)
--- Exécuter une seule fois dans Supabase Dashboard -> SQL Editor
+-- Schema PostgreSQL isolé pour Supabase (Devs-Vpn)
+CREATE SCHEMA IF NOT EXISTS devs_vpn;
+SET search_path TO devs_vpn;
 
 CREATE TABLE IF NOT EXISTS servers (
   id BIGSERIAL PRIMARY KEY,

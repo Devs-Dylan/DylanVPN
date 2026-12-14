@@ -175,6 +175,7 @@ def db():
             g.db = _SQLiteCompatConn(DATABASE_URL[len("sqlite:///"):])
         else:
             g.db = psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None)
+            g.db.execute("SET search_path TO devs_vpn")
     return g.db
 
 
