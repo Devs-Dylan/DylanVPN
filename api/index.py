@@ -2,6 +2,7 @@ import base64
 import calendar
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -10,11 +11,12 @@ import secrets
 import socket
 import sqlite3
 import time
+import zlib
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 import psycopg
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from flask import Flask, Response, g, jsonify, redirect, render_template, request, session, url_for
 from psycopg.rows import dict_row
 
@@ -385,6 +387,21 @@ def lock(payload, hwid):
     nonce = secrets.token_bytes(12)
     ct = AESGCM(key).encrypt(nonce, json.dumps(payload, separators=(",", ":")).encode(), None)
     return BLOB_PREFIX + base64.urlsafe_b64encode(nonce + ct).decode().rstrip("=")
+
+
+def lock_v2(payload):
+    """Chiffrement multicouche propriétaire : zlib(9) -> ChaCha20-Poly1305 -> AES-256-GCM (clés HMAC-SHA512)."""
+    salt = secrets.token_bytes(16)
+    nonce1 = secrets.token_bytes(12)
+    nonce2 = secrets.token_bytes(12)
+    k_inner = hmac.new(PEPPER.encode(), salt + b":CHACHA20", hashlib.sha512).digest()[:32]
+    k_outer = hmac.new(PEPPER.encode(), salt + b":AESGCM", hashlib.sha512).digest()[:32]
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    comp = zlib.compress(raw, 9)
+    inner_ct = ChaCha20Poly1305(k_inner).encrypt(nonce1, comp, b"DV2-INNER")
+    outer_ct = AESGCM(k_outer).encrypt(nonce2, inner_ct, b"DV2-OUTER")
+    packet = b"DV2" + salt + nonce1 + nonce2 + outer_ct
+    return "devsvpn://" + base64.urlsafe_b64encode(packet).decode().rstrip("=")
 
 
 def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name=""):
@@ -1146,18 +1163,55 @@ def configs():
             audit("Code(s) généré(s)", f"{'🎁 ' if is_bcast else ''}{qty}x {cname or new}", f"{s['name']} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
-    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    srv = [{"id": s["id"], "name": s["name"], "country": s["country"]} for s in srv_map.values() if s["enabled"]]
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
-    rows = query_all(
+    raw_rows = query_all(
         "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.config_id=c.id AND o.online_ts>%s) AS non "
         "FROM configs c ORDER BY c.id DESC LIMIT 300",
         (int(time.time()),),
     )
+    rows = []
+    for r in raw_rows:
+        rd = dict(r)
+        s_obj = srv_map.get(rd["server_id"])
+        rd["devsvpn_uri"] = (
+            lock_v2(
+                cfg_payload(
+                    s_obj, rd["id"], ts_of(rd["expires"]), rd["gb"] or 0,
+                    rd["client"] or "", ts_of(rd["created"]),
+                    rd["down_mbps"] or 0, rd["up_mbps"] or 0, rd["plan_name"] or "",
+                )
+            )
+            if s_obj
+            else ""
+        )
+        rows.append(rd)
     return render_template(
         "configs.html", srv=srv, plans=plan_list, rows=rows, new=new, err=err,
         nowts=int(time.time()), newlink=newlink, base=base_url(),
     )
+
+
+@app.get("/configs/<int:cid>/export.devsvpn")
+@admin
+def export_devsvpn_file(cid):
+    r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+    if not r:
+        return "Introuvable", 404
+    s_obj = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+    if not s_obj:
+        return "Serveur introuvable", 404
+    uri = lock_v2(
+        cfg_payload(
+            s_obj, r["id"], ts_of(r["expires"]), r["gb"] or 0,
+            r["client"] or "", ts_of(r["created"]),
+            r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+        )
+    )
+    fname = re.sub(r"[^\w\-]", "_", (r["client"] or r["code9"] or f"config_{cid}")) + ".devsvpn"
+    return Response(uri, mimetype="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @app.route("/configs/edit/<int:cid>", methods=["GET", "POST"])

@@ -110,6 +110,8 @@
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
         <td>
           <div class="act">
+            {% if r.devsvpn_uri %}<button type="button" class="ib" data-c="{{ r.devsvpn_uri }}" onclick="cp(this)" title="Copier lien chiffré devsvpn://">🔐 URI</button>{% endif %}
+            {% if r.devsvpn_uri %}<a class="ib" href="{{ url_for('export_devsvpn_file', cid=r.id) }}" title="Télécharger fichier .devsvpn">⬇️ .devsvpn</a>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
             {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier lien">Lien</button>{% endif %}
