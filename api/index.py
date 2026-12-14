@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS configs (
   client TEXT NOT NULL DEFAULT '', code9 TEXT UNIQUE, state TEXT NOT NULL DEFAULT 'actif',
   used INTEGER NOT NULL DEFAULT 0, max_users INTEGER NOT NULL DEFAULT 1,
   online_ts INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1,
+  is_broadcast INTEGER NOT NULL DEFAULT 0,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS config_online (
@@ -355,6 +356,8 @@ def get_cfg(cid, hwid):
     r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
     if not r:
         return None
+    if r["is_broadcast"]:
+        return r
     if is_shared(r):
         ok = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hwid))
         return r if ok else None
@@ -472,8 +475,8 @@ def get_update_info(platform, cur_ver=""):
 
 
 def get_assigned_configs(hwid):
-    """Retourne toutes les configs actives directement assignées à ce HWID."""
-    rows = query_all("SELECT * FROM configs WHERE hwid=%s ORDER BY id DESC", (hwid,))
+    """Retourne toutes les configs actives assignées à ce HWID + les configs cadeaux globales (is_broadcast)."""
+    rows = query_all("SELECT * FROM configs WHERE hwid=%s OR is_broadcast=TRUE ORDER BY is_broadcast ASC, id DESC", (hwid,))
     out = []
     for r in rows:
         st = cstatus(r)
@@ -1122,22 +1125,25 @@ def configs():
         else:
             exp_s = calc_expires(days, hours, minutes, seconds)
             cname = (f.get("client") or "").strip()
+            is_bcast = bool(f.get("is_broadcast"))
+            if is_bcast:
+                hwid = ""
             created_codes = []
             for idx in range(qty):
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
                 label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else cname
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,is_broadcast,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, is_bcast, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
                 device(hwid)
             new = created_codes[0][0]
             newlink = base_url() + "c/" + created_codes[0][1]
-            audit("Code(s) généré(s)", f"{qty}x {cname or new}", f"{s['name']} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
+            audit("Code(s) généré(s)", f"{'🎁 ' if is_bcast else ''}{qty}x {cname or new}", f"{s['name']} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
     srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")

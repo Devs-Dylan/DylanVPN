@@ -57,6 +57,12 @@
       <div class="f"><label>Secondes</label><input id="in-secs" name="seconds" type="number" min="0" max="59" value="0"></div>
     </div>
 
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="is_broadcast" value="1" style="width:auto;margin:0">
+        🎁 Config globale / Cadeau pour tous (se synchronise automatiquement chez tous les utilisateurs)
+      </label>
+    </div>
     <div class="f"><label>Fichier .npvs (optionnel)</label><input name="npvs" type="file" accept=".npvs"></div>
     <button class="btn full">Générer le(s) code(s)</button>
   </form>
@@ -88,6 +94,7 @@
       <tr data-st="{{ st }}" data-on="{{ 1 if (r.online_ts or 0) > nowts else 0 }}">
         <td>
           <b>{{ r.client or 'Client' }}</b>
+          {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
           {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
           <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}</span>
