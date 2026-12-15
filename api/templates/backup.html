@@ -45,6 +45,30 @@
     </form>
   </div>
 </div>
+
+<div class="card" style="margin-top:16px">
+  <h2>🌐 Réseaux du créateur (Boutons en bas à droite des apps VPN)</h2>
+  <p class="m">Ces icônes (WhatsApp, Telegram, Facebook) apparaissent en bas à droite dès l'ouverture de l'application pour renvoyer vos clients vers vos groupes ou pages. Laissez un champ vide pour masquer le bouton correspondant.</p>
+  <form method="post" class="grid g3" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="save_socials" value="1">
+    <div class="f">
+      <label>WhatsApp (groupe / canal / numéro)</label>
+      <input name="social_whatsapp" value="{{ socials.whatsapp }}" placeholder="https://chat.whatsapp.com/...">
+    </div>
+    <div class="f">
+      <label>Telegram (groupe / canal / profil)</label>
+      <input name="social_telegram" value="{{ socials.telegram }}" placeholder="https://t.me/...">
+    </div>
+    <div class="f">
+      <label>Facebook (page / groupe)</label>
+      <input name="social_facebook" value="{{ socials.facebook }}" placeholder="https://facebook.com/...">
+    </div>
+    <div class="f" style="grid-column:1/-1">
+      <button class="btn full">Enregistrer les liens réseaux</button>
+    </div>
+  </form>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>

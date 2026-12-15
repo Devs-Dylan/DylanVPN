@@ -557,6 +557,14 @@ def device_block_response(d):
     return None
 
 
+def get_socials():
+    return {
+        "whatsapp": get_setting("social_whatsapp", ""),
+        "telegram": get_setting("social_telegram", ""),
+        "facebook": get_setting("social_facebook", ""),
+    }
+
+
 @app.post("/api/hello")
 def api_hello():
     """Appelé au lancement du VPN (Android/Ubuntu/Windows): enregistre l'appareil, vérifie les MAJ obligatoires et pousse les configs assignées."""
@@ -575,7 +583,7 @@ def api_hello():
     upd = get_update_info(plat, ver) if plat else None
     assigned = get_assigned_configs(hwid)
     return jsonify(
-        ok=True, update=upd, assigned_configs=assigned,
+        ok=True, update=upd, assigned_configs=assigned, socials=get_socials(),
         announcement=get_setting("announcement", ""), device_message=d["device_message"] or "", **dj(d),
     )
 
@@ -760,7 +768,7 @@ def api_sync():
     d_final = device(hwid)
     return jsonify(
         ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
-        revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
+        revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc, socials=get_socials(),
         announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
     )
 
@@ -1505,10 +1513,19 @@ def backup():
             return "CSRF invalide", 403
         f = request.form
         if "save_notice" in f:
-            set_setting("announcement", (f.get("announcement") or "").strip()[:300])
+            set_setting("announcement", (f.get("announcement") or "").strip()[:4000])
             audit("Annonce globale", "Mise à jour")
             db().commit()
             msg = "Annonce enregistrée."
+        elif "save_socials" in f:
+            for k in ("whatsapp", "telegram", "facebook"):
+                val = (f.get(f"social_{k}") or "").strip()[:400]
+                if val and not val.lower().startswith(("http://", "https://", "tg://")):
+                    val = "https://" + val
+                set_setting(f"social_{k}", val)
+            audit("Réseaux créateur", "Mise à jour")
+            db().commit()
+            msg = "Liens réseaux enregistrés."
         elif request.files.get("backup_file"):
             raw = request.files["backup_file"].read(5 * 1024 * 1024)
             try:
@@ -1529,7 +1546,7 @@ def backup():
                 msg = "Sauvegarde importée avec succès !"
             except Exception as exc:
                 msg = f"Erreur d'import : {exc}"
-    return render_template("backup.html", announcement=get_setting("announcement", ""), msg=msg)
+    return render_template("backup.html", announcement=get_setting("announcement", ""), socials=get_socials(), msg=msg)
 
 
 @app.get("/backup/export.json")
