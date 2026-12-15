@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS servers (
   host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, ssh_user TEXT NOT NULL,
   ssh_pass TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', sni TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+  allow_failover INTEGER NOT NULL DEFAULT 1, last_ok INTEGER NOT NULL DEFAULT 1,
+  last_check_ts INTEGER NOT NULL DEFAULT 0, fail_streak INTEGER NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -850,6 +852,10 @@ def api_sync():
         force_disc = True
     if quota_exceeded_active:
         force_disc = True
+    try:
+        maybe_auto_failover()
+    except Exception:
+        pass
     assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
     d_final = device(hwid)
     return jsonify(
@@ -1012,27 +1018,18 @@ def servers():
             db().execute("UPDATE configs SET state='srvdel', online_ts=0 WHERE server_id=%s AND revoked=FALSE AND state!='revoque'", (sid,))
             db().execute("DELETE FROM servers WHERE id=%s", (sid,))
             audit("Serveur supprimé", f"ID {sid}")
+        elif f.get("check_all"):
+            maybe_auto_failover(force=True)
+        elif f.get("tog_failover"):
+            sid = parse_int(f["tog_failover"], 0)
+            db().execute("UPDATE servers SET allow_failover=NOT allow_failover WHERE id=%s", (sid,))
+            audit("Bascule auto serveur", f"ID {sid}")
         elif f.get("migrate_from") and f.get("migrate_to"):
             src_id = parse_int(f.get("migrate_from"), 0)
             dst_id = parse_int(f.get("migrate_to"), 0)
             dst = query_one("SELECT id, name FROM servers WHERE id=%s", (dst_id,))
             if dst and src_id and src_id != dst_id:
-                cur_ts = int(time.time())
-                cands = query_all(
-                    "SELECT id, expires FROM configs "
-                    "WHERE server_id=%s AND revoked=FALSE AND state NOT IN ('revoque','expire','epuise') "
-                    "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)",
-                    (src_id,),
-                )
-                moved = 0
-                for c in cands:
-                    exp_ts = ts_of(c["expires"])
-                    if exp_ts == 0 or exp_ts > cur_ts:
-                        db().execute(
-                            "UPDATE configs SET server_id=%s, server_name=%s, state='actif', rev=COALESCE(rev,1)+1 WHERE id=%s",
-                            (dst["id"], dst["name"], c["id"]),
-                        )
-                        moved += 1
+                moved = migrate_active_configs(src_id, dst)
                 audit("Migration clients", f"Serveur #{src_id} -> {dst['name']} (#{dst['id']})", f"{moved} config(s)")
         elif f.get("tog"):
             sid = parse_int(f["tog"], 0)
@@ -1040,22 +1037,24 @@ def servers():
             audit("Statut serveur", f"ID {sid}")
         elif f.get("sid"):
             sid = parse_int(f["sid"], 0)
+            allow_fo = bool(f.get("allow_failover"))
             db().execute(
-                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
                 (
                     f["name"].strip(), f["country"].strip(), f["host"].strip(),
                     parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", sid,
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, sid,
                 ),
             )
             audit("Serveur modifié", f["name"].strip(), f["host"].strip())
         else:
+            allow_fo = bool(f.get("allow_failover"))
             db().execute(
-                "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (
                     f["name"].strip(), f["country"].strip(), f["host"].strip(),
                     parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "",
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo,
                 ),
             )
             audit("Serveur ajouté", f["name"].strip(), f"{f['host'].strip()}:{parse_int(f.get('port'), 22, 1, 65535)}")
@@ -1066,6 +1065,84 @@ def servers():
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
     return render_template("servers.html", rows=rows, e=edit_srv)
+
+
+def migrate_active_configs(src_id, dst):
+    """Migre toutes les configs actives (non expirées, quota non épuisé) d'un serveur vers un autre."""
+    cur_ts = int(time.time())
+    cands = query_all(
+        "SELECT id, expires FROM configs "
+        "WHERE server_id=%s AND revoked=FALSE AND state NOT IN ('revoque','expire','epuise','quota') "
+        "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)",
+        (src_id,),
+    )
+    moved = 0
+    for c in cands:
+        exp_ts = ts_of(c["expires"])
+        if exp_ts == 0 or exp_ts > cur_ts:
+            db().execute(
+                "UPDATE configs SET server_id=%s, server_name=%s, state='actif', rev=COALESCE(rev,1)+1 WHERE id=%s",
+                (dst["id"], dst["name"], c["id"]),
+            )
+            moved += 1
+    return moved
+
+
+def maybe_auto_failover(force=False):
+    """Teste les serveurs actifs (max 1x/90s) et bascule les clients si un serveur échoue 2x de suite."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    now_s = int(time.time())
+    last_s = parse_int(get_setting("srv_health_last", "0"), 0)
+    if not force and (now_s - last_s) < 90:
+        return {"skipped": True}
+    set_setting("srv_health_last", str(now_s))
+    db().commit()
+
+    srvs = query_all("SELECT * FROM servers WHERE enabled=TRUE ORDER BY id ASC")
+    if not srvs:
+        return {"checked": 0, "migrated": 0}
+
+    def _probe(s):
+        res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], timeout=4.0)
+        return s["id"], bool(res.get("ok"))
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(srvs))) as ex:
+        for sid, ok in ex.map(_probe, srvs):
+            results[sid] = ok
+
+    healthy = []
+    failing = []
+    for s in srvs:
+        ok = results.get(s["id"], False)
+        streak = 0 if ok else (int(s["fail_streak"] or 0) + 1)
+        db().execute(
+            "UPDATE servers SET last_ok=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
+            (ok, now_s, streak, s["id"]),
+        )
+        if ok:
+            healthy.append(s)
+        elif streak >= 2 and s["allow_failover"]:
+            failing.append(s)
+
+    total_moved = 0
+    if failing and healthy:
+        dst = healthy[0]
+        for s in failing:
+            if s["id"] == dst["id"]:
+                continue
+            moved = migrate_active_configs(s["id"], dst)
+            if moved:
+                total_moved += moved
+                audit("Basculement auto", f"{s['name']} -> {dst['name']}", f"{moved} client(s)")
+    db().commit()
+    return {"checked": len(srvs), "healthy": len(healthy), "migrated": total_moved}
+
+
+@app.get("/api/cron/health")
+def api_cron_health():
+    return jsonify(ok=True, **maybe_auto_failover(force=True))
 
 
 @app.post("/servers/probe/<int:sid>")

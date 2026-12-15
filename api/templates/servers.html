@@ -5,7 +5,10 @@
     <h1>Serveurs VPN</h1>
     <p class="sub" style="margin:0">Vos nœuds SSH / WebSocket / TLS utilisés pour chiffrer les profils clients.</p>
   </div>
-  <button class="btn" onclick="tg('addbox')">+ Ajouter un serveur</button>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="check_all" value="1">🩺 Tester tous les serveurs</button></form>
+    <button class="btn" onclick="tg('addbox')">+ Ajouter un serveur</button>
+  </div>
 </div>
 
 <div class="card {{ '' if e else 'hide' }}" id="addbox">
@@ -41,6 +44,12 @@
         </select>
       </div>
     </div>
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="allow_failover" value="1" {{ 'checked' if (not e or e.allow_failover) else '' }} style="width:auto;margin:0">
+        🔄 Autoriser le basculement automatique des clients si ce serveur tombe en panne
+      </label>
+    </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button type="button" class="btn sec" style="flex:1" onclick="testRawServer(this)">🧪 Tester la config (Relais + SSH)</button>
       <button class="btn" style="flex:2">{{ 'Enregistrer les modifications' if e else 'Enregistrer le serveur' }}</button>
@@ -58,12 +67,19 @@
         <td><b>{{ s.name }}</b><br><span class="m">{{ s.country }}</span></td>
         <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
         <td><span class="m">{{ 'TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto') }}</span></td>
-        <td><span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span></td>
+        <td>
+          <span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span>
+          {% if s.enabled %}
+          <span class="badge {{ 'b-ok' if s.last_ok else 'b-bad' }}" style="margin-left:4px">{{ '🟢 En ligne' if s.last_ok else '🔴 Panne (' ~ (s.fail_streak or 1) ~ ')' }}</span>
+          {% endif %}
+          <br><span class="m">{{ '🔄 Bascule auto: ON' if s.allow_failover else '🔒 Bascule auto: OFF' }}</span>
+        </td>
         <td>
           <div class="act">
             <button type="button" class="ib" onclick="testSavedSrv({{ s.id }}, this)" title="Tester le relais + bannière SSH">Tester</button>
             <button type="button" class="ib" onclick="probeSrv({{ s.id }}, this)" title="Tester la latence TCP">Ping</button>
             <a class="ib" href="{{ url_for('servers', edit=s.id) }}">Éditer</a>
+            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog_failover" value="{{ s.id }}" title="Autoriser/interdire le basculement auto">{{ '🔒 Auto OFF' if s.allow_failover else '🔄 Auto ON' }}</button></form>
             <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ s.id }}">{{ 'Off' if s.enabled else 'On' }}</button></form>
             <form method="post" onsubmit="return confirm('Supprimer ce serveur ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ s.id }}">Suppr.</button></form>
           </div>
