@@ -1034,6 +1034,91 @@ def probe_server(sid):
         return jsonify(ok=False, error=str(exc))
 
 
+def _test_ssh_relay(host, port, sni="", mode="", payload="", timeout=6.0):
+    import ssl
+    host = (host or "").strip()
+    port = parse_int(port, 0, 1, 65535)
+    if not host or not port:
+        return {"ok": False, "error": "Hôte ou port invalide"}
+    t0 = time.perf_counter()
+    try:
+        raw = socket.create_connection((host, port), timeout=timeout)
+        sock = raw
+        use_tls = (mode != "tcp") and (port in (443, 8443)) and bool(sni)
+        if use_tls:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(raw, server_hostname=sni)
+        sock.settimeout(timeout)
+        try:
+            if payload:
+                txt = (
+                    payload
+                    .replace("[crlf]", "\r\n").replace("[CRLF]", "\r\n")
+                    .replace("[lf]", "\n").replace("[LF]", "\n")
+                    .replace("[cr]", "\r").replace("[CR]", "\r")
+                    .replace("[host_port]", f"{host}:{port}")
+                    .replace("[host]", host)
+                    .replace("[sni]", sni or host)
+                    .replace("[ua]", "Mozilla/5.0 (Linux; Android 13) Chrome/131.0.0.0")
+                )
+                parts = re.split(r"(\[(?:delay_)?split\])", txt, flags=re.I)
+                for part in parts:
+                    if re.fullmatch(r"\[delay_split\]", part, flags=re.I):
+                        time.sleep(0.15)
+                    elif re.fullmatch(r"\[split\]", part, flags=re.I):
+                        time.sleep(0.03)
+                    elif part:
+                        sock.sendall(part.encode("utf-8"))
+            buf = b""
+            while len(buf) < 16384:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                if b"SSH-" in buf:
+                    idx = buf.index(b"SSH-")
+                    ssh_line = buf[idx:].decode("utf-8", "ignore").splitlines()[0].strip()
+                    pre = buf[:idx].decode("utf-8", "ignore")
+                    http_lines = [l.strip() for l in pre.splitlines() if l.startswith("HTTP/")]
+                    ms = round((time.perf_counter() - t0) * 1000, 1)
+                    return {
+                        "ok": True,
+                        "ms": ms,
+                        "proxy": http_lines[-1] if http_lines else "Direct",
+                        "ssh": ssh_line,
+                    }
+                if not payload and b"\r\n" in buf:
+                    break
+            txt_resp = buf.decode("utf-8", "ignore").strip()
+            first_line = txt_resp.splitlines()[0] if txt_resp else "Aucune réponse SSH"
+            return {"ok": False, "error": first_line[:160]}
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:180]}
+
+
+@app.post("/servers/test/<int:sid>")
+@admin
+def test_saved_server(sid):
+    s = query_one("SELECT host, port, sni, mode, payload FROM servers WHERE id=%s", (sid,))
+    if not s:
+        return jsonify(ok=False, error="Serveur introuvable"), 404
+    return jsonify(**_test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"]))
+
+
+@app.post("/servers/test-raw")
+@admin
+def test_raw_server():
+    j = request.get_json(silent=True) or {}
+    return jsonify(**_test_ssh_relay(j.get("host"), j.get("port"), j.get("sni", ""), j.get("mode", ""), j.get("payload", "")))
+
+
 @app.route("/plans", methods=["GET", "POST"])
 @admin
 def plans():
