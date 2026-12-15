@@ -95,7 +95,7 @@ class DevsVpnService : VpnService() {
         }
         val iface = lp?.interfaceName ?: "iface"
         val ip4 = lp?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress ?: "—"
-        val dns = lp?.dnsAddresses?.firstOrNull { it is java.net.Inet4Address }?.hostAddress ?: "—"
+        val dns = lp?.dnsServers?.firstOrNull { it is java.net.Inet4Address }?.hostAddress ?: "—"
         return "$kind · $iface · IP $ip4 · DNS $dns"
     }
 
