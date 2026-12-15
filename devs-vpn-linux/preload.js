@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("devsVpn", {
   pingServer: (cid) => ipcRenderer.invoke("ping-server", cid),
   getVpnIp: () => ipcRenderer.invoke("get-vpn-ip"),
   openUrl: (u) => ipcRenderer.invoke("open-url", u),
+  installUpdate: (u) => ipcRenderer.invoke("install-update", u),
   onState: (cb) => ipcRenderer.on("tunnel-state", (_e, d) => cb(d)),
   onLog: (cb) => ipcRenderer.on("tunnel-log", (_e, d) => cb(d)),
   onPanelStatus: (cb) => ipcRenderer.on("panel-status", (_e, d) => cb(d)),

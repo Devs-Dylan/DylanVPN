@@ -4,51 +4,65 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
-  <title>{{ BRAND_NAME }} — Télécharger l'application</title>
+  <title>{{ BRAND_NAME }} — Téléchargement & Mises à jour</title>
   <style>
-    :root{--bg:#060911;--card:#0f1624;--line:rgba(148,163,184,.16);--ac:#00e5ff;--ac2:#6c5ce7;--txt:#f1f5f9;--mut:#94a3b8}
+    :root{--bg:#060911;--card:#0f1624;--card2:#151f36;--line:rgba(148,163,184,.16);--ac:#00e5ff;--ac2:#6c5ce7;--txt:#f1f5f9;--mut:#94a3b8;--ok:#10b981}
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;color:var(--txt);font:15.5px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(700px 420px at 80% 0%,rgba(0,229,255,.12),transparent 60%),var(--bg)}
-    .card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px 24px;text-align:center}
-    .logo{width:80px;height:80px;margin:0 auto 14px;border-radius:20px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041018;font-size:30px;font-weight:900;display:flex;align-items:center;justify-content:center}
-    h1{margin:0;font-size:26px}.sub{color:var(--mut);margin:4px 0 22px}
-    .meta{display:grid;gap:8px;text-align:left;background:#151f36;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:22px}
-    .meta div{display:flex;justify-content:space-between;gap:12px}.meta span{color:var(--mut)}.meta b{font-weight:600}
-    .btn{display:block;width:100%;padding:15px;border-radius:14px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;font-weight:800;font-size:16px;text-decoration:none}
-    .note{color:var(--mut);font-size:13px;margin:14px 0 0}
-    .help{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);color:var(--mut);font-size:13px;text-align:left}.help b{color:var(--txt)}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;color:var(--txt);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(800px 420px at 80% 0%,rgba(0,229,255,.12),transparent 60%),var(--bg)}
+    .wrap{width:100%;max-width:900px}
+    .hdr{text-align:center;margin-bottom:24px}
+    .logo{width:70px;height:70px;margin:0 auto 12px;border-radius:18px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#041018;font-size:26px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 0 28px rgba(0,229,255,.25)}
+    h1{margin:0;font-size:26px}.sub{color:var(--mut);margin:4px 0 0}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;display:flex;flex-direction:column;gap:12px}
+    .top{display:flex;justify-content:space-between;align-items:center}
+    .badge{font-size:12px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,.14);color:var(--ok);font-weight:700}
+    .meta{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;display:grid;gap:6px}
+    .meta div{display:flex;justify-content:space-between;gap:8px}.meta span{color:var(--mut)}
+    .note{font-size:13px;color:var(--mut);min-height:38px}
+    .btn{display:block;width:100%;padding:13px;border-radius:12px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;font-weight:800;font-size:14.5px;text-align:center;text-decoration:none;margin-top:auto}
+    .btn.dis{opacity:.45;pointer-events:none}
+    .foot{text-align:center;color:var(--mut);font-size:12.5px;margin-top:20px}
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="logo">&lt;/&gt;</div>
-    <h1>{{ BRAND_NAME }}</h1>
-    <p class="sub">Application Android</p>
-    <div class="meta">
-      <div><span>Version</span><b id="v">…</b></div>
-      <div><span>Taille</span><b id="sz">…</b></div>
-      <div><span>Publiée le</span><b id="dt">…</b></div>
-      <div><span>Heure de publication</span><b id="tm">…</b></div>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="logo">&lt;/&gt;</div>
+      <h1>{{ BRAND_NAME }}</h1>
+      <p class="sub">Centre officiel de téléchargement &amp; mises à jour</p>
     </div>
-    <a class="btn" id="dl" href="https://github.com/{{ repo }}/releases/latest">Télécharger l'application</a>
-    <p class="note">Téléchargement direct du fichier APK.</p>
-    <div class="help"><b>Installation :</b> ouvrez le fichier téléchargé et autorisez l'installation depuis cette source si Android le demande.</div>
+
+    <div class="grid">
+      {% for plat, title, icon, desc in [
+        ('ubuntu', 'Linux (AppImage)', '🐧', 'Remplacez simplement votre ancien fichier .AppImage par la nouvelle version.'),
+        ('android', 'Android (.apk)', '🤖', 'Installez par-dessus votre application existante pour conserver vos configurations.'),
+        ('windows', 'Windows (.exe)', '🪟', 'Lancez l\'installeur pour mettre à jour votre client Windows.')
+      ] %}
+      {% set u = rows.get(plat, {}) %}
+      {% set url = u.get('download_url', '') %}
+      {% set is_self = ('/telecharger' in url or '/download' in url) %}
+      <div class="card">
+        <div class="top">
+          <b style="font-size:17px">{{ icon }} {{ title }}</b>
+          <span class="badge">v{{ u.get('latest_version', '1.0.0') }}</span>
+        </div>
+        <div class="meta">
+          <div><span>Version minimale</span><b>v{{ u.get('min_version', '1.0.0') }}</b></div>
+          <div><span>Mise à jour</span><b>{{ 'Obligatoire' if u.get('force_update') else 'Recommandée' }}</b></div>
+          <div><span>Publiée</span><b>{{ u.get('updated_at', '—') }}</b></div>
+        </div>
+        <div class="note">{{ u.get('changelog') or desc }}</div>
+        {% if url and not is_self %}
+        <a class="btn" href="{{ url }}" download>Télécharger v{{ u.get('latest_version', '1.0.0') }}</a>
+        {% else %}
+        <span class="btn dis">Lien binaire à configurer dans /updates</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <p class="foot">{{ BRAND_NAME }} · La mise à jour écrase automatiquement l'ancienne version sans perdre vos configurations.</p>
   </div>
-  <script>
-  (function(){
-    var $=function(i){return document.getElementById(i)};
-    fetch("https://api.github.com/repos/{{ repo }}/releases/latest",{headers:{Accept:"application/vnd.github+json"}})
-    .then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){
-      var a=(j.assets||[]).filter(function(x){return /\.apk$/i.test(x.name)})[0]; if(!a)throw 0;
-      var n=(j.tag_name||"").match(/(\d+)\s*$/);
-      $("v").textContent=n?"1.0."+n[1]:(j.tag_name||"—");
-      $("sz").textContent=(a.size/1048576).toFixed(1).replace(".",",")+" Mo";
-      var d=new Date(a.updated_at||j.published_at);
-      $("dt").textContent=d.toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"});
-      $("tm").textContent=d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
-      $("dl").href=a.browser_download_url;
-    }).catch(function(){["v","sz","dt","tm"].forEach(function(i){$(i).textContent="—"})});
-  })();
-  </script>
 </body>
 </html>

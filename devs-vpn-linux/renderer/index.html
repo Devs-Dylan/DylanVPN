@@ -688,7 +688,7 @@
       if(r.ok) addLog(`⚡ Ping serveur : ${r.ms} ms`, "ok");
       else addLog(`Ping échoué : ${r.error}`, "warn");
     }
-    function openUpdateUrl(){ window.devsVpn.openUrl(state.updateUrl); }
+    function openUpdateUrl(){ window.devsVpn.installUpdate(state.updateUrl); }
     function openPanelUrl(){ window.devsVpn.openUrl(state.panelUrl || "https://devs-vpn-panel.vercel.app"); }
     async function checkAppUpdate(){
       addLog("Recherche de mise à jour...", "info");
@@ -714,7 +714,7 @@
       const dlBtn = document.getElementById("upd-dl-btn");
       const dot = document.getElementById("upd-dot");
       if(u){
-        state.updateUrl = u.download_url || "https://github.com/Devs-Dylan/DylanVPN/releases/latest";
+        state.updateUrl = u.download_url || "https://devs-vpn-panel.vercel.app/telecharger";
         document.getElementById("upd-lat-ver").textContent = "v" + (u.latest_version || "1.0.0");
         document.getElementById("upd-min-ver").textContent = "v" + (u.min_version || "1.0.0");
         document.getElementById("upd-changelog").textContent = u.changelog || "Aucune note de version.";

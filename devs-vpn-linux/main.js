@@ -735,5 +735,31 @@ ipcMain.handle("get-vpn-ip", async () => {
 });
 
 ipcMain.handle("open-url", (_e, url) => {
-  if (url) shell.openExternal(url);
+  if (/^https?:\/\//i.test(String(url || ""))) shell.openExternal(url);
+});
+
+ipcMain.handle("install-update", async (_e, url) => {
+  const targetUrl = String(url || `${PANEL_URL}/telecharger`).trim();
+  const appImg = process.env.APPIMAGE;
+  if (appImg && /\.AppImage(\?|$)/i.test(targetUrl)) {
+    try {
+      logUI("Téléchargement de la mise à jour en cours...", "info");
+      const res = await fetch(targetUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 1024 * 1024) throw new Error("Fichier AppImage invalide");
+      const tmp = `${appImg}.new`;
+      fs.writeFileSync(tmp, buf, { mode: 0o755 });
+      fs.renameSync(tmp, appImg);
+      logUI("Mise à jour installée — redémarrage...", "ok");
+      cleanupTunnel(true);
+      app.relaunch({ execPath: appImg });
+      app.exit(0);
+      return { ok: true };
+    } catch (err) {
+      logUI(`Mise à jour auto échouée (${err.message}) — ouverture de la page...`, "warn");
+    }
+  }
+  if (/^https?:\/\//i.test(targetUrl)) shell.openExternal(targetUrl);
+  return { ok: true, opened: true };
 });

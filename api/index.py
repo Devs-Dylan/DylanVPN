@@ -460,6 +460,14 @@ def fmt(b):
     return f"{b} o"
 
 
+@app.template_filter("ts")
+def ts_filter(v):
+    n = parse_int(v, 0)
+    if n <= 0:
+        return "—"
+    return datetime.fromtimestamp(n, tz=timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+
+
 app.jinja_env.globals.update(
     csrf_token=csrf_token,
     cstatus=cstatus,
@@ -1672,8 +1680,10 @@ def client_file(token):
 
 @app.get("/telecharger")
 @app.get("/telecharger.html")
+@app.get("/download")
 def telecharger():
-    return render_template("download.html", repo=GITHUB_REPO)
+    rows = {r["platform"]: dict(r) for r in query_all("SELECT * FROM app_updates")}
+    return render_template("download.html", rows=rows)
 
 
 if __name__ == "__main__":
