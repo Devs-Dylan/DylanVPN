@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS servers (
 );
 CREATE TABLE IF NOT EXISTS devices (
   hwid TEXT PRIMARY KEY, promo TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
-  "left" INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, referred_by TEXT,
+  "left" INTEGER NOT NULL DEFAULT 0, used_bytes INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, referred_by TEXT,
   banned INTEGER NOT NULL DEFAULT 0, suspend_until TEXT NOT NULL DEFAULT '',
   device_message TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   force_kick INTEGER NOT NULL DEFAULT 0
@@ -772,7 +772,7 @@ def api_sync():
 
     own = get_cfg(cid, hwid) if cid else None
     if used:
-        db().execute('UPDATE devices SET "left"=GREATEST(0,"left"-%s) WHERE hwid=%s', (used, hwid))
+        db().execute('UPDATE devices SET "left"=GREATEST(0,"left"-%s), used_bytes=COALESCE(used_bytes,0)+%s WHERE hwid=%s', (used, used, hwid))
         if own:
             db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (used, cid))
             qmode = (own.get("quota_mode") or "common") if isinstance(own, dict) else (own["quota_mode"] if "quota_mode" in own.keys() else "common")
@@ -914,9 +914,9 @@ def collect_stats():
     ]
 
     live_devs = query_all(
-        "SELECT o.model, o.hwid, o.online_ts, o.last_seen, c.client "
-        "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id "
-        "ORDER BY o.last_seen DESC LIMIT 6"
+        "SELECT o.model, o.hwid, o.online_ts, o.last_seen, c.client, COALESCE(d.used_bytes,0) AS dev_used "
+        "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id LEFT JOIN devices d ON d.hwid=o.hwid "
+        "ORDER BY o.online_ts DESC, o.last_seen DESC LIMIT 6"
     )
     live_list = [
         {
@@ -924,6 +924,7 @@ def collect_stats():
             "model": r["model"] or "Appareil",
             "hwid": r["hwid"],
             "online": (r["online_ts"] or 0) > nowts,
+            "used_fmt": fmt(r["dev_used"] or 0),
             "last_seen": r["last_seen"],
         }
         for r in live_devs
@@ -1763,7 +1764,7 @@ def devices():
     rows = query_all(
         "SELECT d.hwid, d.promo, d.total, d.\"left\" AS left_b, d.created, d.banned, d.suspend_until, d.device_message, d.note, "
         "((SELECT COUNT(*) FROM configs c WHERE c.hwid=d.hwid) + (SELECT COUNT(*) FROM config_devices x WHERE x.hwid=d.hwid)) AS nb, "
-        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid) AS used, "
+        "GREATEST(COALESCE(d.used_bytes,0), (SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid)) AS used, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.hwid=d.hwid AND o.online_ts>%s) AS is_online, "
         "(SELECT model FROM config_online o WHERE o.hwid=d.hwid ORDER BY o.last_seen DESC LIMIT 1) AS model "
         "FROM devices d ORDER BY is_online DESC, d.created DESC LIMIT 300",

@@ -261,7 +261,7 @@ function renderStats(s){
 
   var ld=document.getElementById('live-devs');
   ld.innerHTML = !s.live_devices.length ? '<p class=m>Aucune connexion récente.</p>' : s.live_devices.map(function(d){
-    return '<div class=srow><span><span class="badge '+(d.online?'b-ok':'b-gold')+'">'+(d.online?'En ligne':'Vu')+'</span> <b>'+d.client+'</b> <span class=m>'+d.model+'</span></span><span class="m mono">'+d.last_seen+'</span></div>';
+    return '<div class=srow><span><span class="badge '+(d.online?'b-ok':'b-gold')+'">'+(d.online?'En ligne':'Vu')+'</span> <b>'+d.client+'</b> <span class=m>'+d.model+'</span></span><span class="m mono">'+(d.used_fmt||'0 o')+' · '+d.last_seen+'</span></div>';
   }).join('');
 
   var al=document.getElementById('audit-list');
