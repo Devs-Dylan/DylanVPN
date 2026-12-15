@@ -570,6 +570,7 @@ async function doSync() {
   const revs = {};
   for (const c of store.configs) revs[String(c.cid)] = c.rev || 1;
   const totalNow = rxBytes + txBytes;
+  if (totalNow < reportedBytes) reportedBytes = 0;
   const delta = Math.max(0, totalNow - reportedBytes);
   reportedBytes = totalNow;
 

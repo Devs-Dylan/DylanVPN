@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
 
         DevsVpnService.onLog = { msg, lvl -> emitLog(msg, lvl) }
         DevsVpnService.onStateChange = { connected, cid, name ->
+            if (!connected) reportedBytes = 0L
             emitEvent("state", JSONObject().apply {
                 put("connected", connected)
                 put("cid", cid ?: JSONObject.NULL)
@@ -230,6 +231,7 @@ class MainActivity : AppCompatActivity() {
                 revs.put(cid.toString(), c.optInt("rev", 1))
             }
             val totalNow = DevsVpnService.rxBytes + DevsVpnService.txBytes
+            if (totalNow < reportedBytes) reportedBytes = 0L
             val delta = maxOf(0L, totalNow - reportedBytes)
             reportedBytes = totalNow
 
