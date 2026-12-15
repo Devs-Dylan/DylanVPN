@@ -154,7 +154,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun apiPost(endpoint: String, body: JSONObject): Pair<Int, JSONObject> {
-        val conn = (URL("${DevsCrypto.PANEL_URL}$endpoint").openConnection() as HttpURLConnection).apply {
+        val url = URL("${DevsCrypto.PANEL_URL}$endpoint")
+        val conn = if (DevsVpnService.isRunning) {
+            try {
+                val p = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DevsVpnService.SOCKS_PORT))
+                url.openConnection(p) as HttpURLConnection
+            } catch (_: Exception) {
+                url.openConnection() as HttpURLConnection
+            }
+        } else {
+            url.openConnection() as HttpURLConnection
+        }
+        conn.apply {
             requestMethod = "POST"
             connectTimeout = 10000
             readTimeout = 10000

@@ -200,11 +200,86 @@ function upsertConfig(blob, extra = {}) {
   return entry;
 }
 
+function socks5HttpsPost(urlStr, payloadStr) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const host = u.hostname;
+    const port = Number(u.port) || 443;
+    const sock = net.connect({ host: "127.0.0.1", port: SOCKS_PORT });
+    sock.setTimeout(10000, () => { sock.destroy(); reject(new Error("SOCKS5 timeout")); });
+    sock.on("error", reject);
+    let step = 0;
+    let tlsSock = null;
+    sock.once("connect", () => { sock.write(Buffer.from([5, 1, 0])); });
+    sock.on("data", (chunk) => {
+      if (step === 0) {
+        if (chunk[0] !== 5 || chunk[1] !== 0) { sock.destroy(); return reject(new Error("SOCKS5 auth")); }
+        step = 1;
+        const hb = Buffer.from(host, "utf8");
+        const req = Buffer.concat([
+          Buffer.from([5, 1, 0, 3, hb.length]),
+          hb,
+          Buffer.from([(port >> 8) & 0xff, port & 0xff]),
+        ]);
+        sock.write(req);
+      } else if (step === 1) {
+        if (chunk[0] !== 5 || chunk[1] !== 0) { sock.destroy(); return reject(new Error("SOCKS5 connect")); }
+        step = 2;
+        sock.removeAllListeners("data");
+        tlsSock = tls.connect({ socket: sock, servername: host }, () => {
+          const reqTxt =
+            `POST ${u.pathname}${u.search} HTTP/1.1\r\n` +
+            `Host: ${host}\r\n` +
+            `Content-Type: application/json\r\n` +
+            `Content-Length: ${Buffer.byteLength(payloadStr)}\r\n` +
+            `Connection: close\r\n\r\n` +
+            payloadStr;
+          tlsSock.write(reqTxt);
+        });
+        let raw = "";
+        tlsSock.setTimeout(10000, () => { tlsSock.destroy(); reject(new Error("HTTPS timeout")); });
+        tlsSock.on("error", reject);
+        tlsSock.on("data", (d) => { raw += d.toString("utf8"); });
+        tlsSock.on("end", () => {
+          const idx = raw.indexOf("\r\n\r\n");
+          if (idx === -1) return reject(new Error("Réponse HTTP invalide"));
+          const head = raw.slice(0, idx);
+          let bodyTxt = raw.slice(idx + 4);
+          if (/transfer-encoding:\s*chunked/i.test(head)) {
+            let out = "", pos = 0;
+            while (pos < bodyTxt.length) {
+              const rn = bodyTxt.indexOf("\r\n", pos);
+              if (rn === -1) break;
+              const sz = parseInt(bodyTxt.slice(pos, rn), 16);
+              if (!sz) break;
+              out += bodyTxt.slice(rn + 2, rn + 2 + sz);
+              pos = rn + 4 + sz;
+            }
+            bodyTxt = out;
+          }
+          const stM = head.match(/^HTTP\/\S+\s+(\d+)/);
+          const status = stM ? parseInt(stM[1], 10) : 200;
+          let data = {};
+          try { data = JSON.parse(bodyTxt); } catch {}
+          resolve({ status, data });
+        });
+      }
+    });
+  });
+}
+
 async function apiPost(endpoint, body) {
-  const res = await fetch(`${PANEL_URL}${endpoint}`, {
+  const url = `${PANEL_URL}${endpoint}`;
+  const payload = JSON.stringify(body);
+  if (isConnected) {
+    try {
+      return await socks5HttpsPost(url, payload);
+    } catch {}
+  }
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: payload,
     signal: AbortSignal.timeout(10000),
   });
   const data = await res.json().catch(() => ({}));
