@@ -937,6 +937,7 @@ def collect_stats():
     return {
         "quota": {
             "pct": pct, "used": used, "alloc": alloc, "left": max(0, alloc - used),
+            "real": real, "real_fmt": fmt(real),
             "used_fmt": fmt(used), "alloc_fmt": fmt(alloc), "left_fmt": fmt(max(0, alloc - used)),
         },
         "counts": {
