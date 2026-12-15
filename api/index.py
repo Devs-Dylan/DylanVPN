@@ -1391,6 +1391,9 @@ def updates():
             min_v = (f.get("min_version") or "1.0.0").strip()[:30]
             force_u = bool(f.get("force_update"))
             dl_url = (f.get("download_url") or "").strip()[:400]
+            gd = re.search(r"drive\.google\.com/(?:file/d/|uc\?[^#]*id=|open\?id=)([a-zA-Z0-9_-]{10,})", dl_url)
+            if gd:
+                dl_url = f"https://drive.usercontent.google.com/download?id={gd.group(1)}&export=download&confirm=t"
             changelog = (f.get("changelog") or "").strip()[:500]
             dl_hours = parse_int(f.get("deadline_hours"), 0, 0, 720)
             dl_at = (now_sec() + dl_hours * 3600) if dl_hours > 0 else 0
