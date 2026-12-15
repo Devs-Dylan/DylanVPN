@@ -496,8 +496,9 @@ def get_update_info(platform, cur_ver=""):
     below_min = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["min_version"]))
     below_latest = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["latest_version"]))
     deadline_at = int(u["deadline_at"] or 0)
+    now_ts = int(time.time())
     needs_update = bool(u["force_update"] and (below_latest or below_min)) or below_min
-    grace_active = bool(needs_update and deadline_at > 0 and now_sec() < deadline_at)
+    grace_active = bool(needs_update and deadline_at > 0 and now_ts < deadline_at)
     must_update = bool(needs_update and not grace_active)
     warning_update = bool(needs_update and grace_active)
     return {
@@ -509,7 +510,7 @@ def get_update_info(platform, cur_ver=""):
         "warning_update": warning_update,
         "must_update": must_update,
         "deadline_at": deadline_at,
-        "seconds_left": max(0, deadline_at - now_sec()) if grace_active else 0,
+        "seconds_left": max(0, deadline_at - now_ts) if grace_active else 0,
         "download_url": u["download_url"],
         "changelog": u["changelog"],
     }
@@ -967,7 +968,7 @@ def servers():
             dst_id = parse_int(f.get("migrate_to"), 0)
             dst = query_one("SELECT id, name FROM servers WHERE id=%s", (dst_id,))
             if dst and src_id and src_id != dst_id:
-                cur_ts = now_sec()
+                cur_ts = int(time.time())
                 cands = query_all(
                     "SELECT id, expires FROM configs "
                     "WHERE server_id=%s AND revoked=FALSE AND state NOT IN ('revoque','expire','epuise') "
@@ -1405,7 +1406,7 @@ def updates():
                 dl_url = f"https://drive.usercontent.google.com/download?id={gd.group(1)}&export=download&confirm=t"
             changelog = (f.get("changelog") or "").strip()[:500]
             dl_hours = parse_int(f.get("deadline_hours"), 0, 0, 720)
-            dl_at = (now_sec() + dl_hours * 3600) if dl_hours > 0 else 0
+            dl_at = (int(time.time()) + dl_hours * 3600) if dl_hours > 0 else 0
             db().execute(
                 "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,deadline_at,updated_at) "
                 "VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
