@@ -1104,7 +1104,7 @@ def maybe_auto_failover(force=False):
         return {"checked": 0, "migrated": 0}
 
     def _probe(s):
-        res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], timeout=4.0)
+        res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], timeout=6.0)
         return s["id"], bool(res.get("ok"))
 
     results = {}
@@ -1214,6 +1214,16 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", timeout=6.0):
                         "ms": ms,
                         "proxy": http_lines[-1] if http_lines else "Direct",
                         "ssh": ssh_line,
+                    }
+                txt_cur = buf.decode("utf-8", "ignore")
+                m101 = re.search(r"HTTP/1\.[01]\s+101[^\r\n]*", txt_cur, flags=re.I)
+                if m101 and "\r\n\r\n" in txt_cur[m101.start():]:
+                    ms = round((time.perf_counter() - t0) * 1000, 1)
+                    return {
+                        "ok": True,
+                        "ms": ms,
+                        "proxy": m101.group(0).strip(),
+                        "ssh": "WebSocket 101",
                     }
                 if not payload and b"\r\n" in buf:
                     break
