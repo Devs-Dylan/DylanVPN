@@ -4,3 +4,11 @@ __pycache__/
 .venv/
 .vercel/
 data.db
+node_modules/
+dist/
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore

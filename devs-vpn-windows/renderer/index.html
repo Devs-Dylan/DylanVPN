@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Devs-Vpn · Windows</title>
+  <style>
+    :root {
+      --bg: #060911;
+      --side: #0b101d;
+      --card: rgba(16, 23, 40, 0.92);
+      --card2: #151f36;
+      --line: rgba(148, 163, 184, 0.14);
+      --ac: #00e5ff;
+      --ac2: #6c5ce7;
+      --txt: #f1f5f9;
+      --mut: #94a3b8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --bad: #f43f5e;
+    }
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      color: var(--txt);
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(800px 420px at 80% -10%, rgba(0,229,255,.10), transparent 60%), var(--bg);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+    }
+    .side {
+      width: 315px;
+      background: var(--side);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--ac), var(--ac2));
+      color: #041018; font-weight: 900; font-size: 15px;
+      display: grid; place-items: center;
+      box-shadow: 0 0 20px rgba(0,229,255,.25);
+      flex-shrink: 0;
+    }
+    .hwid-box {
+      background: var(--card2); border: 1px solid var(--line);
+      border-radius: 12px; padding: 10px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; user-select: text; }
+    .redeem { display: flex; gap: 6px; }
+    input {
+      flex: 1; min-width: 0; padding: 9px 11px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--card2); color: var(--txt);
+      outline: none; font-size: 12.5px;
+    }
+    input:focus { border-color: var(--ac); }
+    .btn {
+      padding: 9px 13px; border: 0; border-radius: 10px;
+      background: linear-gradient(90deg, var(--ac), var(--ac2));
+      color: #fff; font-weight: 700; cursor: pointer; font-size: 12.5px;
+      transition: opacity .15s;
+    }
+    .btn:hover { opacity: .92; }
+    .btn.sec { background: var(--card2); border: 1px solid var(--line); color: var(--txt); }
+    .cfg-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+    .cfg-item {
+      padding: 10px 12px; border-radius: 12px;
+      background: var(--card2); border: 1px solid var(--line);
+      cursor: pointer; transition: .15s;
+    }
+    .cfg-item.on { border-color: var(--ac); background: rgba(0,229,255,.10); }
+    .pbar {
+      height: 5px; border-radius: 99px; background: rgba(255,255,255,.08);
+      overflow: hidden; margin-top: 6px;
+    }
+    .pbar > i {
+      display: block; height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, var(--ac), var(--ac2));
+      transition: width .3s ease;
+    }
+    .pbar.warn > i { background: var(--warn); }
+    .pbar.bad > i { background: var(--bad); }
+
+    .main {
+      flex: 1; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+    }
+    .tabs {
+      display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 10px; flex-shrink: 0;
+    }
+    .tab-btn {
+      padding: 8px 14px; border-radius: 10px; border: 1px solid transparent;
+      background: transparent; color: var(--mut); font-weight: 600; font-size: 13px;
+      cursor: pointer; transition: .15s; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .tab-btn:hover { color: var(--txt); background: rgba(255,255,255,.04); }
+    .tab-btn.on {
+      color: var(--ac); background: rgba(0,229,255,.10); border-color: rgba(0,229,255,.32);
+    }
+    .tab-pane { display: none; flex-direction: column; gap: 14px; flex: 1; min-height: 0; }
+    .tab-pane.on { display: flex; }
+
+    .banner {
+      padding: 9px 14px; border-radius: 12px; font-size: 13px;
+      background: rgba(0,229,255,.10); border: 1px solid rgba(0,229,255,.35);
+      display: none; line-height: 1.45; user-select: text;
+    }
+    .banner a { color: var(--ac); text-decoration: underline; cursor: pointer; }
+    .banner.msg { background: rgba(108,92,231,.14); border-color: rgba(108,92,231,.4); }
+    .card-box {
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px;
+    }
+    .hero {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    }
+    .power-btn {
+      width: 112px; height: 112px; border-radius: 50%; border: 3px solid var(--line);
+      background: radial-gradient(circle at 30% 30%, #18233a, #0b101d);
+      color: var(--txt); font-weight: 800; font-size: 13px; cursor: pointer;
+      display: grid; place-items: center; transition: all .25s ease;
+      box-shadow: 0 0 30px rgba(0,0,0,.4); flex-shrink: 0;
+    }
+    .power-btn.on {
+      border-color: var(--ok);
+      box-shadow: 0 0 36px rgba(16,185,129,.35);
+      color: var(--ok);
+    }
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+    .stat small { color: var(--mut); text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px; display: block; }
+    .stat b { font-size: 18px; display: block; margin-top: 3px; }
+    .stat .sub { font-size: 11px; color: var(--mut); margin-top: 2px; display: block; }
+
+    .quota-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px;
+    }
+    .q-cell small { color: var(--mut); font-size: 11px; display: block; }
+    .q-cell b { font-size: 13.5px; color: var(--txt); }
+
+    .logs {
+      flex: 1; min-height: 130px; background: #070b14; border: 1px solid var(--line);
+      border-radius: 14px; padding: 12px 14px; overflow-y: auto;
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
+      user-select: text;
+    }
+    .log-ok { color: var(--ok); } .log-warn { color: var(--warn); } .log-err { color: var(--bad); } .log-info { color: var(--mut); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { text-align: left; color: var(--mut); font-size: 11px; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    td { padding: 9px 10px; border-bottom: 1px solid rgba(148,163,184,.08); }
+    .kv-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .kv { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; }
+    .kv small { display: block; color: var(--mut); font-size: 11px; text-transform: uppercase; margin-bottom: 3px; }
+    .kv b { font-size: 13px; word-break: break-all; }
+
+    .overlay {
+      position: fixed; inset: 0; background: rgba(6,9,17,.94); backdrop-filter: blur(10px);
+      z-index: 90; display: none; align-items: center; justify-content: center; padding: 24px;
+    }
+    .overlay .card {
+      max-width: 440px; width: 100%; background: var(--card); border: 1px solid var(--line);
+      border-radius: 22px; padding: 28px; text-align: center;
+    }
+    canvas#spd-chart { width: 100%; height: 150px; display: block; }
+    .social-fab {
+      position: fixed; right: 18px; bottom: 16px; display: flex; gap: 10px; z-index: 40;
+    }
+    .soc-btn {
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16);
+      display: none; place-items: center; cursor: pointer; color: #fff;
+      box-shadow: 0 6px 20px rgba(0,0,0,.45); transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .soc-btn:hover { transform: translateY(-2px) scale(1.06); }
+    .soc-wa { background: #25D366; }
+    .soc-tg { background: #26A5E4; }
+    .soc-fb { background: #1877F2; }
+    .sig-foot {
+      margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line);
+      display: flex; justify-content: center; align-items: center; min-height: 36px; overflow: hidden;
+    }
+    .sig-wrap {
+      display: inline-flex; gap: 1.5px; font-weight: 900; font-size: 12px; letter-spacing: 1.8px;
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .sig-ch {
+      display: inline-block; color: var(--ac); text-shadow: 0 0 10px rgba(0,229,255,.45);
+      animation: sigJumpAssemble 4.2s cubic-bezier(.34,1.56,.64,1) infinite;
+      animation-delay: calc(var(--i) * 55ms);
+    }
+    .sig-ch.sp { width: 6px; animation: none; }
+    .sig-ch.by { color: var(--mut); text-shadow: none; }
+    @keyframes sigJumpAssemble {
+      0%, 10% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.7); opacity: .25; }
+      26% { transform: translateY(-11px) scale(1.12); opacity: 1; }
+      38%, 74% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+      84% { transform: translateY(-8px) scale(1.06); opacity: .9; }
+      95%, 100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.7); opacity: .25; }
+    }
+    #splash {
+      position: fixed; inset: 0; z-index: 999;
+      background: radial-gradient(700px 420px at 50% 25%, rgba(0,229,255,.15), transparent 65%), #060911;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      transition: opacity .45s ease, visibility .45s ease;
+    }
+    #splash.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+    .sp-bar { width: 260px; height: 6px; border-radius: 99px; background: rgba(148,163,184,.18); overflow: hidden; }
+    .sp-bar > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--ac), var(--ac2)); animation: spLoad 3.5s ease-out forwards; }
+    @keyframes spLoad { 0%{width:0%} 40%{width:54%} 80%{width:88%} 100%{width:100%} }
+    .sp-ch {
+      display: inline-block; color: var(--ac); font-weight: 900; font-size: 16px; letter-spacing: 2.2px;
+      font-family: ui-monospace, Menlo, Consolas, monospace; text-shadow: 0 0 12px rgba(0,229,255,.55);
+      animation: spJump 1.15s cubic-bezier(.34,1.56,.64,1) 3 forwards; animation-delay: calc(var(--i) * 35ms);
+    }
+    .sp-ch.sp { width: 8px; animation: none; }
+    .sp-ch.by { color: var(--mut); text-shadow: none; }
+    @keyframes spJump {
+      0% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.6); opacity: .2; }
+      45% { transform: translateY(-12px) scale(1.12); opacity: 1; }
+      75%, 100% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="logo" style="width:72px;height:72px;border-radius:20px;font-size:26px">&lt;/&gt;</div>
+    <div id="splash-sig" style="display:inline-flex;gap:2px"></div>
+    <div class="sp-bar"><i></i></div>
+    <div style="font-size:12.5px;color:var(--mut)">Initialisation sécurisée...</div>
+  </div>
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">&lt;/&gt;</div>
+      <div><b style="font-size:17px;display:block">Devs-Vpn</b><span style="font-size:12px;color:var(--mut)" id="ver-lbl">Windows · v1.1.0</span></div>
+    </div>
+
+    <div class="hwid-box">
+      <div><div style="font-size:10.5px;color:var(--mut);text-transform:uppercase">HWID Appareil</div><b class="mono" id="hwid-txt" style="font-size:12.5px">...</b></div>
+      <button class="btn sec" style="padding:6px 10px;font-size:11.5px" onclick="copyHwid()">Copier</button>
+    </div>
+
+    <form class="redeem" onsubmit="event.preventDefault(); redeemCode();">
+      <input id="code-in" placeholder="Code BLK-USER-..., DATA-... ou devsvpn://..." />
+      <button type="submit" class="btn">OK</button>
+    </form>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+      <div style="font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.9px;font-weight:700">Configurations</div>
+      <div style="display:flex;gap:4px">
+        <button type="button" class="btn sec" style="padding:4px 8px;font-size:11px" onclick="importConfigFile()">📁 Importer</button>
+        <button type="button" class="btn sec" style="padding:4px 8px;font-size:11px" onclick="manualSync()">↻ Sync</button>
+      </div>
+    </div>
+    <div class="cfg-list" id="cfg-list"></div>
+    <div class="sig-foot">
+      <div class="sig-wrap" id="sig-wrap" aria-label="BY DEVS-DYLAN"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="ban-ann" class="banner"></div>
+    <div id="ban-msg" class="banner msg"></div>
+    <div id="ban-upd" class="banner" style="background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.45);color:#fde68a"></div>
+
+    <nav class="tabs">
+      <button class="tab-btn on" data-tab="tunnel" onclick="switchTab('tunnel')">⚡ Tunnel</button>
+      <button class="tab-btn" data-tab="usage" onclick="switchTab('usage')">📊 Consommation</button>
+      <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">📜 Journaux <span id="log-cnt" style="font-size:11px;opacity:.75"></span></button>
+      <button class="tab-btn" data-tab="updates" onclick="switchTab('updates')">⬆️ Mises à jour <span id="upd-dot" style="display:none;color:var(--warn)">●</span></button>
+      <button class="tab-btn" data-tab="info" onclick="switchTab('info')">⚙️ Infos & Réseau</button>
+    </nav>
+
+    <!-- TAB 1: TUNNEL -->
+    <section id="tab-tunnel" class="tab-pane on">
+      <div class="hero">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:1px">Statut Tunnel</span>
+            <span id="sess-timer" class="mono" style="font-size:12px;color:var(--ok);display:none">⏱ 00:00:00</span>
+          </div>
+          <h1 id="status-title" style="margin:4px 0 6px;font-size:23px">Déconnecté</h1>
+          <div id="status-sub" style="color:var(--mut);font-size:13px">Sélectionnez une configuration puis cliquez sur Connecter.</div>
+          <label style="display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--mut);cursor:pointer">
+            <input type="checkbox" id="proxy-chk" checked onchange="toggleProxy(this.checked)" style="flex:none;width:auto">
+            Activer automatiquement le proxy système Windows (SOCKS5 127.0.0.1:10808)
+          </label>
+          <div style="display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut);cursor:pointer">
+              <input type="checkbox" checked onchange="window.devsVpn.setAutoReconnect(this.checked)" style="flex:none;width:auto">
+              Auto-reconnexion
+            </label>
+            <button type="button" class="btn sec" style="padding:5px 10px;font-size:12px" onclick="pingSelected()">⚡ Ping serveur</button>
+            <span id="vpn-ip-lbl" class="mono" style="font-size:12px;color:var(--ac)"></span>
+          </div>
+        </div>
+        <button id="pwr-btn" class="power-btn" onclick="toggleConnect()">CONNECTER</button>
+      </div>
+
+      <div class="card-box" id="active-quota-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <b style="font-size:13.5px" id="aq-title">Forfait & Quota sélectionné</b>
+          <span class="mono" style="font-size:12px;color:var(--ac)" id="aq-pct">—</span>
+        </div>
+        <div class="pbar" id="aq-bar" style="height:8px;margin-top:8px"><i style="width:0%"></i></div>
+        <div class="quota-grid">
+          <div class="q-cell"><small>Consommé</small><b id="aq-used">—</b></div>
+          <div class="q-cell"><small>Restant</small><b id="aq-left">—</b></div>
+          <div class="q-cell"><small>Expiration</small><b id="aq-exp">—</b></div>
+          <div class="q-cell"><small>Débit max</small><b id="aq-mode">—</b></div>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><small>Download ↓</small><b id="spd-down">0 o/s</b><span class="sub" id="sub-rx">Session: 0 o</span></div>
+        <div class="stat"><small>Upload ↑</small><b id="spd-up">0 o/s</b><span class="sub" id="sub-tx">Session: 0 o</span></div>
+        <div class="stat"><small>Session totale</small><b id="spd-tot">0 o</b><span class="sub" id="sub-dur">Durée: 00:00:00</span></div>
+        <div class="stat"><small>Quota serveur</small><b id="stat-quota">—</b><span class="sub" id="sub-plan">Aucun forfait</span></div>
+      </div>
+
+      <div class="logs" id="logs-mini"></div>
+    </section>
+
+    <!-- TAB 2: CONSOMMATION -->
+    <section id="tab-usage" class="tab-pane">
+      <div class="card-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <div>
+            <b style="font-size:14px">Trafic en temps réel (60 dernières secondes)</b>
+            <div style="font-size:11.5px;color:var(--mut)">Download (cyan) vs Upload (violet)</div>
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--mut)" id="chart-peak">Pic: 0 o/s</div>
+        </div>
+        <canvas id="spd-chart" width="640" height="150"></canvas>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><small>Reçu (Session)</small><b id="u-rx">0 o</b><span class="sub">Trafic entrant</span></div>
+        <div class="stat"><small>Envoyé (Session)</small><b id="u-tx">0 o</b><span class="sub">Trafic sortant</span></div>
+        <div class="stat"><small>Total Appareil (Quota)</small><b id="u-dev-used">0 o</b><span class="sub" id="u-dev-left">Restant: —</span></div>
+        <div class="stat"><small>Configs actives</small><b id="u-cfg-count">0</b><span class="sub">Synchronisées</span></div>
+      </div>
+
+      <div class="card-box" style="flex:1;overflow-y:auto">
+        <b style="font-size:14px;display:block;margin-bottom:10px">Détail par configuration</b>
+        <table>
+          <thead>
+            <tr>
+              <th>Nom / Hôte</th>
+              <th>Forfait</th>
+              <th>Consommé / Quota</th>
+              <th>Expiration</th>
+              <th>État</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="usage-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: JOURNAUX -->
+    <section id="tab-logs" class="tab-pane">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px">
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('all')">Tous</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('ok')">Succès</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('warn')">Alertes / Erreurs</button>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="copyLogs()">📋 Copier</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="clearLogs()">🗑 Effacer</button>
+        </div>
+      </div>
+      <div class="logs" id="logs-full" style="min-height:300px"></div>
+    </section>
+
+    <!-- TAB 4: MISES À JOUR -->
+    <section id="tab-updates" class="tab-pane">
+      <div class="card-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
+          <div>
+            <b style="font-size:15px">Centre de mises à jour Devs-Vpn</b>
+            <div style="font-size:12px;color:var(--mut)">Vérifiez si une nouvelle version Windows (.exe) est disponible sur le serveur.</div>
+          </div>
+          <span id="upd-badge" class="mono" style="font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(16,185,129,.14);color:var(--ok)">À jour</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv"><small>Version installée</small><b class="mono" id="upd-cur-ver">—</b></div>
+          <div class="kv"><small>Dernière version serveur</small><b class="mono" id="upd-lat-ver">—</b></div>
+          <div class="kv"><small>Version minimale requise</small><b class="mono" id="upd-min-ver">—</b></div>
+          <div class="kv"><small>Délai / Statut</small><b id="upd-deadline">Aucune restriction</b></div>
+        </div>
+        <div class="kv" style="margin-top:10px">
+          <small>Notes de version (Changelog)</small>
+          <b id="upd-changelog" style="font-weight:500;color:var(--mut)">—</b>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn" onclick="checkAppUpdate()">🔄 Rechercher une mise à jour</button>
+          <button class="btn sec" id="upd-dl-btn" style="display:none" onclick="openUpdateUrl()">⬇️ Télécharger la nouvelle version</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: INFOS & RÉSEAU -->
+    <section id="tab-info" class="tab-pane">
+      <div class="card-box">
+        <b style="font-size:14.5px;display:block;margin-bottom:12px">Informations système & tunnel</b>
+        <div class="kv-list">
+          <div class="kv"><small>HWID Appareil</small><b class="mono" id="info-hwid">—</b></div>
+          <div class="kv"><small>Nom d'hôte (Machine)</small><b class="mono" id="info-host">—</b></div>
+          <div class="kv"><small>Version Application</small><b id="info-ver">—</b></div>
+          <div class="kv"><small>Proxy Local SOCKS5</small><b class="mono" id="info-socks">127.0.0.1:10808</b></div>
+          <div class="kv"><small>Control Center</small><b class="mono" id="info-panel">—</b></div>
+          <div class="kv"><small>Protocole & Chiffrement</small><b>SSH-2 + Payload/TLS-SNI · AES-256-GCM v2</b></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn" onclick="openPanelUrl()">🌐 Ouvrir le Control Center</button>
+          <button class="btn sec" onclick="copyHwid()">📋 Copier mon HWID</button>
+          <button class="btn sec" onclick="pingSelected()">⚡ Tester Ping serveur</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="social-fab" id="social-fab">
+    <button type="button" id="soc-wa" class="soc-btn soc-wa" title="WhatsApp" onclick="openSocial('whatsapp')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.47 0 .12 5.35.12 11.94c0 2.1.55 4.16 1.6 5.97L0 24l6.26-1.64a11.9 11.9 0 0 0 5.8 1.48h.01c6.59 0 11.94-5.35 11.94-11.94 0-3.19-1.24-6.19-3.49-8.42zM12.07 21.8h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.71.97.99-3.62-.24-.37a9.84 9.84 0 0 1-1.51-5.25C2.2 6.46 6.62 2.04 12.07 2.04c2.63 0 5.1 1.03 6.96 2.89a9.8 9.8 0 0 1 2.88 6.97c0 5.45-4.43 9.9-9.84 9.9zm5.4-7.38c-.3-.15-1.75-.86-2.02-.96-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.38-1.47-.88-.78-1.47-1.75-1.64-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.57-.09 1.75-.71 2-1.4.25-.69.25-1.28.17-1.4-.07-.13-.27-.2-.57-.35z"/></svg>
+    </button>
+    <button type="button" id="soc-tg" class="soc-btn soc-tg" title="Telegram" onclick="openSocial('telegram')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>
+    </button>
+    <button type="button" id="soc-fb" class="soc-btn soc-fb" title="Facebook" onclick="openSocial('facebook')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M22.675 0h-21.35C.597 0 0 .597 0 1.326v21.348C0 23.403.597 24 1.326 24h11.495v-9.294H9.691v-3.622h3.13V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116C23.403 24 24 23.403 24 22.674V1.326C24 .597 23.403 0 22.675 0z"/></svg>
+    </button>
+  </div>
+
+  <div id="ov-update" class="overlay">
+    <div class="card">
+      <div class="logo" style="width:60px;height:60px;margin:0 auto 14px;font-size:22px">⬆️</div>
+      <h2 style="margin:0 0 8px">Mise à jour obligatoire</h2>
+      <p id="upd-txt" style="color:var(--mut);margin:0 0 18px"></p>
+      <button class="btn" style="width:100%;padding:14px;font-size:15px" onclick="openUpdateUrl()">Mettre à jour</button>
+    </div>
+  </div>
+
+  <div id="ov-block" class="overlay">
+    <div class="card" style="border-color:var(--bad)">
+      <div style="font-size:40px;margin-bottom:10px">⛔</div>
+      <h2 id="blk-title" style="margin:0 0 8px;color:var(--bad)">Accès restreint</h2>
+      <p id="blk-txt" style="color:var(--mut);margin:0"></p>
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      hwid: "", hostname: "", panelUrl: "", configs: [], activeCid: null,
+      connected: false, connectedAt: null, updateUrl: "",
+      panelTotalBytes: 0, panelLeftBytes: 0,
+      socials: {},
+      logs: [], logFilter: "all",
+      chartDown: new Array(60).fill(0),
+      chartUp: new Array(60).fill(0),
+    };
+
+    function fmtBytes(b){
+      b = Math.max(0, Number(b) || 0);
+      if(b>=1073741824) return (b/1073741824).toFixed(2)+' Go';
+      if(b>=1048576) return (b/1048576).toFixed(1)+' Mo';
+      if(b>=1024) return (b/1024).toFixed(1)+' Ko';
+      return Math.round(b)+' o';
+    }
+    function fmtDuration(ms){
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const h = String(Math.floor(s / 3600)).padStart(2, "0");
+      const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+      const sec = String(s % 60).padStart(2, "0");
+      return `${h}:${m}:${sec}`;
+    }
+    function fmtExpiry(exp){
+      if(!exp || exp <= 0) return "Illimitée";
+      const diff = exp - Math.floor(Date.now() / 1000);
+      if(diff <= 0) return "Expirée";
+      const d = Math.floor(diff / 86400);
+      const h = Math.floor((diff % 86400) / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      if(d > 0) return `${d}j ${h}h ${m}m`;
+      if(h > 0) return `${h}h ${m}m`;
+      return `${m} min`;
+    }
+    function esc(s){
+      return String(s || "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+    }
+
+    function switchTab(name){
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("on", p.id === "tab-" + name));
+      if(name === "usage") drawChart();
+    }
+
+    function renderConfigs(){
+      const el = document.getElementById("cfg-list");
+      if(!state.configs.length){
+        el.innerHTML = '<div style="color:var(--mut);font-size:13px;padding:12px 0">Aucune configuration. Saisissez un code ou demandez à l\'admin d\'assigner votre HWID.</div>';
+      } else {
+        el.innerHTML = state.configs.map(c => {
+          const total = c.gb ? c.gb * 1073741824 : 0;
+          const used = c.used || 0;
+          const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+          const barCls = pct >= 95 ? "bad" : pct >= 80 ? "warn" : "";
+          return `
+            <div class="cfg-item ${c.cid === state.activeCid ? 'on' : ''}" onclick="selectCfg(${c.cid})">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <b>${esc(c.name)}</b>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span style="font-size:11px;color:${c.state==='actif'?'var(--ok)':'var(--warn)'}">${esc(c.state)}</span>
+                  <button type="button" class="btn sec" style="padding:2px 6px;font-size:10px" onclick="event.stopPropagation(); delCfg(${c.cid})" title="Supprimer">✕</button>
+                </div>
+              </div>
+              <div style="font-size:11.5px;color:var(--mut);margin-top:2px">${c.gb ? fmtBytes(used)+' / '+c.gb+' Go' : fmtBytes(used)+' / Illimité'}</div>
+              ${total > 0 ? `<div class="pbar ${barCls}"><i style="width:${pct}%"></i></div>` : ''}
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ac);margin-top:3px">
+                <span>${esc(c.plan || 'Standard')}</span>
+                <span style="color:var(--mut)">${fmtExpiry(c.exp)}</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+      renderActiveQuota();
+      renderUsageTable();
+    }
+
+    function renderActiveQuota(){
+      const c = state.configs.find(x => x.cid === state.activeCid) || state.configs[0];
+      if(!c){
+        document.getElementById("aq-title").textContent = "Aucune configuration sélectionnée";
+        document.getElementById("aq-pct").textContent = "—";
+        document.getElementById("aq-used").textContent = "—";
+        document.getElementById("aq-left").textContent = "—";
+        document.getElementById("aq-exp").textContent = "—";
+        document.getElementById("aq-mode").textContent = "—";
+        document.getElementById("stat-quota").textContent = "—";
+        document.getElementById("sub-plan").textContent = "Aucun forfait";
+        return;
+      }
+      const total = c.gb ? c.gb * 1073741824 : 0;
+      const used = c.used || 0;
+      const left = total > 0 ? Math.max(0, total - used) : 0;
+      const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+      const bar = document.getElementById("aq-bar");
+      bar.className = "pbar " + (pct >= 95 ? "bad" : pct >= 80 ? "warn" : "");
+      bar.firstElementChild.style.width = (total > 0 ? pct : 100) + "%";
+
+      document.getElementById("aq-title").textContent = `${c.name} · ${c.plan || 'Forfait Standard'}`;
+      document.getElementById("aq-pct").textContent = total > 0 ? `${pct.toFixed(1)}% utilisé` : "Illimité";
+      document.getElementById("aq-used").textContent = fmtBytes(used);
+      document.getElementById("aq-left").textContent = total > 0 ? fmtBytes(left) : "Illimité";
+      document.getElementById("aq-exp").textContent = fmtExpiry(c.exp);
+      const spdTxt = (c.down_mbps || c.up_mbps) ? `${c.down_mbps||'∞'}/${c.up_mbps||'∞'} Mbps` : "Débit libre";
+      document.getElementById("aq-mode").textContent = spdTxt;
+
+      document.getElementById("stat-quota").textContent = total > 0 ? `${fmtBytes(used)} / ${c.gb} Go` : fmtBytes(used);
+      document.getElementById("sub-plan").textContent = total > 0 ? `Restant: ${fmtBytes(left)}` : "Quota illimité";
+    }
+
+    function renderUsageTable(){
+      document.getElementById("u-cfg-count").textContent = String(state.configs.length);
+      let totUsed = 0, totCap = 0;
+      for(const c of state.configs){
+        totUsed += (c.used || 0);
+        if(c.gb) totCap += c.gb * 1073741824;
+      }
+      const dispUsed = state.panelTotalBytes > 0 ? Math.max(0, state.panelTotalBytes - state.panelLeftBytes) : totUsed;
+      document.getElementById("u-dev-used").textContent = fmtBytes(dispUsed);
+      document.getElementById("u-dev-left").textContent = state.panelTotalBytes > 0
+        ? `Restant: ${fmtBytes(state.panelLeftBytes)}`
+        : (totCap > 0 ? `Restant: ${fmtBytes(Math.max(0, totCap - totUsed))}` : "Quota illimité");
+
+      const tbody = document.getElementById("usage-tbody");
+      if(!state.configs.length){
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--mut);text-align:center;padding:18px">Aucune configuration</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.configs.map(c => {
+        const used = c.used || 0;
+        const quota = c.gb ? `${fmtBytes(used)} / ${c.gb} Go` : `${fmtBytes(used)} / Illimité`;
+        return `
+          <tr>
+            <td><b>${esc(c.name)}</b><div style="font-size:11px;color:var(--mut)">Tunnel chiffré</div></td>
+            <td>${esc(c.plan || 'Standard')}</td>
+            <td>${quota}</td>
+            <td>${fmtExpiry(c.exp)}</td>
+            <td style="color:${c.state==='actif'?'var(--ok)':'var(--warn)'}">${esc(c.state)}</td>
+            <td><button class="btn sec" style="padding:4px 9px;font-size:11px" onclick="selectCfg(${c.cid});switchTab('tunnel')">Choisir</button></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function drawChart(){
+      const cv = document.getElementById("spd-chart");
+      if(!cv) return;
+      const ctx = cv.getContext("2d");
+      const w = cv.width, h = cv.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const maxVal = Math.max(10240, ...state.chartDown, ...state.chartUp);
+      document.getElementById("chart-peak").textContent = "Pic: " + fmtBytes(maxVal) + "/s";
+
+      ctx.strokeStyle = "rgba(148,163,184,0.12)";
+      ctx.lineWidth = 1;
+      for(let i = 1; i <= 3; i++){
+        const y = (h / 4) * i;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      const plot = (arr, stroke, fill) => {
+        ctx.beginPath();
+        arr.forEach((v, i) => {
+          const x = (i / (arr.length - 1)) * w;
+          const y = h - Math.max(2, (v / maxVal) * (h - 10));
+          if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+      plot(state.chartDown, "#00e5ff", "rgba(0,229,255,0.12)");
+      plot(state.chartUp, "#6c5ce7", "rgba(108,92,231,0.12)");
+    }
+
+    function selectCfg(cid){ state.activeCid = cid; renderConfigs(); }
+    function copyHwid(){ navigator.clipboard.writeText(state.hwid); addLog("HWID copié : " + state.hwid, "ok"); }
+
+    function renderLogs(){
+      const mini = document.getElementById("logs-mini");
+      const full = document.getElementById("logs-full");
+      document.getElementById("log-cnt").textContent = state.logs.length ? `(${state.logs.length})` : "";
+      const makeHtml = (items) => items.map(l => `<div class="log-${esc(l.lvl)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join("");
+      mini.innerHTML = makeHtml(state.logs.slice(-40));
+      mini.scrollTop = mini.scrollHeight;
+
+      const filtered = state.logs.filter(l => {
+        if(state.logFilter === "ok") return l.lvl === "ok";
+        if(state.logFilter === "warn") return l.lvl === "warn" || l.lvl === "err";
+        return true;
+      });
+      full.innerHTML = makeHtml(filtered);
+      full.scrollTop = full.scrollHeight;
+    }
+    function addLog(msg, lvl="info"){
+      state.logs.push({ ts: new Date().toLocaleTimeString("fr-FR"), msg, lvl });
+      if(state.logs.length > 300) state.logs.shift();
+      renderLogs();
+    }
+    function setLogFilter(f){ state.logFilter = f; renderLogs(); }
+    function copyLogs(){
+      const txt = state.logs.map(l => `[${l.ts}] ${l.msg}`).join("\n");
+      navigator.clipboard.writeText(txt);
+      addLog("Journaux copiés dans le presse-papiers", "ok");
+    }
+    function clearLogs(){ state.logs = []; renderLogs(); }
+
+    async function importConfigFile(){
+      const res = await window.devsVpn.importFile();
+      if(res.canceled) return;
+      if(!res.ok){ addLog("Erreur import : " + res.error, "warn"); return; }
+      state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs();
+      addLog("Fichier importé : " + res.entry.name, "ok");
+    }
+    async function manualSync(){
+      addLog("Synchronisation manuelle...", "info");
+      const h = await window.devsVpn.hello();
+      if(h && h.ok) addLog("Synchronisé (" + (h.assigned_configs ? h.assigned_configs.length : 0) + " config(s) assignée(s))", "ok");
+      else addLog("Échec sync : " + (h && h.error ? h.error : "erreur réseau"), "warn");
+    }
+    async function redeemCode(){
+      const inp = document.getElementById("code-in");
+      const code = inp.value.trim();
+      if(!code) return false;
+      const res = await window.devsVpn.redeem(code);
+      if(!res.ok){ addLog("Erreur code : " + res.error, "warn"); return false; }
+      inp.value = "";
+      if(res.configs){ state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs(); addLog("Config activée : " + res.entry.name, "ok"); }
+      else { addLog("Recharge Data appliquée !", "ok"); }
+      return false;
+    }
+    async function toggleConnect(){
+      if(state.connected){
+        await window.devsVpn.disconnect();
+      } else {
+        if(!state.activeCid && state.configs.length) state.activeCid = state.configs[0].cid;
+        if(!state.activeCid){ addLog("Sélectionnez une configuration d'abord", "warn"); return; }
+        const res = await window.devsVpn.connect(state.activeCid);
+        if(!res.ok) addLog("Échec connexion : " + res.error, "warn");
+      }
+    }
+    function toggleProxy(v){ window.devsVpn.setProxyMode(v); }
+    async function delCfg(cid){
+      const r = await window.devsVpn.deleteConfig(cid);
+      if(r && r.ok){ state.configs = r.configs; state.activeCid = r.activeCid; renderConfigs(); }
+    }
+    async function pingSelected(){
+      const cid = state.activeCid || (state.configs[0] && state.configs[0].cid);
+      if(!cid){ addLog("Sélectionnez une config pour tester le ping", "warn"); return; }
+      addLog("Test ping TCP en cours...", "info");
+      const r = await window.devsVpn.pingServer(cid);
+      if(r.ok) addLog(`⚡ Ping serveur : ${r.ms} ms`, "ok");
+      else addLog(`Ping échoué : ${r.error}`, "warn");
+    }
+    function openUpdateUrl(){ window.devsVpn.installUpdate(state.updateUrl); }
+    function openPanelUrl(){ window.devsVpn.openUrl(state.panelUrl || "https://devs-vpn-panel.vercel.app"); }
+    async function checkAppUpdate(){
+      addLog("Recherche de mise à jour...", "info");
+      const h = await window.devsVpn.hello();
+      if(!h || !h.ok){ addLog("Impossible de contacter le serveur de mise à jour", "warn"); return; }
+      const u = h.update;
+      if(u && (u.update_available || u.must_update || u.warning_update)){
+        addLog(`Nouvelle version disponible : v${u.latest_version}`, "warn");
+      } else {
+        addLog("Votre application est à jour !", "ok");
+      }
+    }
+
+    function applyPanelStatus(d){
+      document.getElementById("ov-block").style.display = d.blocked ? "flex" : "none";
+      if(d.blocked){
+        document.getElementById("blk-title").textContent = d.banned ? "Appareil banni" : "Appareil suspendu";
+        document.getElementById("blk-txt").textContent = (d.error || "") + (d.device_message ? " — " + d.device_message : "");
+        return;
+      }
+      const u = d.update || null;
+      const banUpd = document.getElementById("ban-upd");
+      const dlBtn = document.getElementById("upd-dl-btn");
+      const dot = document.getElementById("upd-dot");
+      if(u){
+        state.updateUrl = (u.download_url && !/github\.com/i.test(u.download_url)) ? u.download_url : "https://devs-vpn-panel.vercel.app/telecharger?platform=windows";
+        if(state.updateUrl.endsWith("/telecharger") || state.updateUrl.endsWith("/download")){
+          state.updateUrl += "?platform=windows";
+        }
+        document.getElementById("upd-lat-ver").textContent = "v" + (u.latest_version || "1.0.0");
+        document.getElementById("upd-min-ver").textContent = "v" + (u.min_version || "1.0.0");
+        document.getElementById("upd-changelog").textContent = u.changelog || "Aucune note de version.";
+        const hasNew = Boolean(u.update_available || u.must_update || u.warning_update);
+        dot.style.display = hasNew ? "inline" : "none";
+        dlBtn.style.display = hasNew ? "inline-flex" : "none";
+        const badge = document.getElementById("upd-badge");
+        if(u.must_update){
+          badge.textContent = "Obligatoire (bloquée)";
+          badge.style.color = "var(--bad)"; badge.style.background = "rgba(244,63,94,.16)";
+          document.getElementById("upd-deadline").textContent = "Délai expiré — mise à jour requise";
+        } else if(u.warning_update){
+          const hrs = Math.floor((u.seconds_left || 0) / 3600);
+          const mins = Math.floor(((u.seconds_left || 0) % 3600) / 60);
+          const remTxt = hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`;
+          badge.textContent = `Obligatoire dans ${remTxt}`;
+          badge.style.color = "var(--warn)"; badge.style.background = "rgba(245,158,11,.16)";
+          document.getElementById("upd-deadline").textContent = `Blocage dans ${remTxt}`;
+          banUpd.innerHTML = `⚠️ <b>Mise à jour v${esc(u.latest_version)} obligatoire</b> dans <b>${remTxt}</b> (après ce délai, l'ancienne version ne sera plus acceptée). <a href="#" onclick="event.preventDefault();openUpdateUrl()" style="color:#fff;font-weight:700;margin-left:6px">Mettre à jour maintenant →</a>`;
+          banUpd.style.display = "block";
+        } else if(u.update_available){
+          badge.textContent = `v${u.latest_version} disponible`;
+          badge.style.color = "var(--ac)"; badge.style.background = "rgba(0,229,255,.14)";
+          document.getElementById("upd-deadline").textContent = "Mise à jour optionnelle";
+          banUpd.style.display = "none";
+        } else {
+          badge.textContent = "À jour";
+          badge.style.color = "var(--ok)"; badge.style.background = "rgba(16,185,129,.14)";
+          document.getElementById("upd-deadline").textContent = "Aucune restriction";
+          banUpd.style.display = "none";
+        }
+      } else {
+        banUpd.style.display = "none";
+      }
+      if(u && u.must_update){
+        document.getElementById("upd-txt").textContent = `Cette version n'est plus prise en charge. La version ${u.latest_version} est obligatoire. ${u.changelog || ''}`;
+        document.getElementById("ov-update").style.display = "flex";
+      } else {
+        document.getElementById("ov-update").style.display = "none";
+      }
+      const ann = document.getElementById("ban-ann");
+      if(d.announcement){
+        let safe = String(d.announcement)
+          .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+          .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, "")
+          .replace(/javascript:/gi, "");
+        if(!/<a\s/i.test(safe)){
+          safe = safe.replace(/(https?:\/\/[^\s<]+)/gi, '<a href="$1">$1</a>');
+        }
+        ann.innerHTML = safe;
+        ann.querySelectorAll("a[href]").forEach(a => {
+          a.onclick = (ev) => { ev.preventDefault(); window.devsVpn.openUrl(a.getAttribute("href")); };
+        });
+        ann.style.display = "block";
+      } else {
+        ann.style.display = "none";
+      }
+      const dmsg = document.getElementById("ban-msg");
+      if(d.device_message){ dmsg.textContent = "💬 " + d.device_message; dmsg.style.display = "block"; } else { dmsg.style.display = "none"; }
+      if(typeof d.total_bytes === "number") state.panelTotalBytes = d.total_bytes;
+      if(typeof d.left_bytes === "number") state.panelLeftBytes = d.left_bytes;
+      if(d.configs){
+        state.configs = d.configs;
+        if(!state.activeCid && state.configs.length) state.activeCid = state.configs[0].cid;
+        renderConfigs();
+      }
+      if(d.socials) applySocials(d.socials);
+    }
+    function applySocials(s){
+      state.socials = s || {};
+      document.getElementById("soc-wa").style.display = state.socials.whatsapp ? "grid" : "none";
+      document.getElementById("soc-tg").style.display = state.socials.telegram ? "grid" : "none";
+      document.getElementById("soc-fb").style.display = state.socials.facebook ? "grid" : "none";
+    }
+    function openSocial(k){
+      if(state.socials && state.socials[k]) window.devsVpn.openUrl(state.socials[k]);
+    }
+    function initSig(){
+      const el = document.getElementById("sig-wrap");
+      if(!el) return;
+      const txt = "BY DEVS-DYLAN";
+      const offsets = [
+        [-28,-16,-35],[18,-22,28],[0,0,0],
+        [-22,14,-25],[14,-18,22],[-16,-24,-18],[24,12,30],
+        [10,-14,-12],[-18,-20,25],[22,16,-28],[-14,18,20],[16,-22,-24],[-26,14,32]
+      ];
+      if(el) el.innerHTML = [...txt].map((ch, idx) => {
+        if(ch === " ") return '<span class="sig-ch sp"></span>';
+        const [dx, dy, rot] = offsets[idx % offsets.length];
+        const cls = idx < 2 ? "sig-ch by" : "sig-ch";
+        return `<span class="${cls}" style="--i:${idx};--dx:${dx}px;--dy:${dy}px;--rot:${rot}deg">${ch}</span>`;
+      }).join("");
+      const sp = document.getElementById("splash-sig");
+      if(sp) sp.innerHTML = [...txt].map((ch, idx) => {
+        if(ch === " ") return '<span class="sp-ch sp"></span>';
+        const [dx, dy, rot] = offsets[idx % offsets.length];
+        const cls = idx < 2 ? "sp-ch by" : "sp-ch";
+        return `<span class="${cls}" style="--i:${idx};--dx:${dx*1.6}px;--dy:${dy*1.6}px;--rot:${rot}deg">${ch}</span>`;
+      }).join("");
+      setTimeout(() => { const s = document.getElementById("splash"); if(s) s.classList.add("hide"); }, 3650);
+    }
+
+    window.devsVpn.onState(async (s) => {
+      state.connected = s.connected;
+      state.connectedAt = s.connected ? (state.connectedAt || Date.now()) : null;
+      const btn = document.getElementById("pwr-btn");
+      btn.classList.toggle("on", s.connected);
+      btn.textContent = s.connected ? "DÉCONNECTER" : "CONNECTER";
+      document.getElementById("status-title").textContent = s.connected ? `Connecté · ${s.name || 'VPN'}` : "Déconnecté";
+      document.getElementById("status-sub").textContent = s.connected ? `Tunnel actif (SOCKS5 127.0.0.1:${s.socksPort})` : "Sélectionnez une configuration puis cliquez sur Connecter.";
+      document.getElementById("sess-timer").style.display = s.connected ? "inline" : "none";
+      const ipEl = document.getElementById("vpn-ip-lbl");
+      if(s.connected){
+        ipEl.textContent = "IP: ...";
+        const r = await window.devsVpn.getVpnIp();
+        ipEl.textContent = r && r.ok ? `IP VPN: ${r.ip}` : "";
+      } else {
+        ipEl.textContent = "";
+      }
+    });
+    window.devsVpn.onLog((l) => addLog(l.msg, l.level));
+    window.devsVpn.onPanelStatus(applyPanelStatus);
+    window.devsVpn.onSpeed((sp) => {
+      document.getElementById("spd-down").textContent = fmtBytes(sp.downBps) + "/s";
+      document.getElementById("spd-up").textContent = fmtBytes(sp.upBps) + "/s";
+      document.getElementById("spd-tot").textContent = fmtBytes(sp.totalBytes);
+      document.getElementById("sub-rx").textContent = "Session: " + fmtBytes(sp.rxBytes || 0);
+      document.getElementById("sub-tx").textContent = "Session: " + fmtBytes(sp.txBytes || 0);
+      document.getElementById("u-rx").textContent = fmtBytes(sp.rxBytes || 0);
+      document.getElementById("u-tx").textContent = fmtBytes(sp.txBytes || 0);
+
+      const dur = sp.connectedAt ? fmtDuration(Date.now() - sp.connectedAt) : "00:00:00";
+      document.getElementById("sub-dur").textContent = "Durée: " + dur;
+      document.getElementById("sess-timer").textContent = "⏱ " + dur;
+
+      state.chartDown.push(sp.downBps || 0); if(state.chartDown.length > 60) state.chartDown.shift();
+      state.chartUp.push(sp.upBps || 0); if(state.chartUp.length > 60) state.chartUp.shift();
+      if(document.getElementById("tab-usage").classList.contains("on")) drawChart();
+    });
+
+    (async () => {
+      const init = await window.devsVpn.getInit();
+      state.hwid = init.hwid;
+      state.hostname = init.hostname || "Windows";
+      state.panelUrl = init.panelUrl;
+      state.configs = init.configs || [];
+      state.activeCid = init.activeCid;
+      state.connectedAt = init.connectedAt || null;
+      document.getElementById("hwid-txt").textContent = init.hwid;
+      document.getElementById("ver-lbl").textContent = "Windows · v" + init.version;
+      document.getElementById("info-hwid").textContent = init.hwid;
+      document.getElementById("info-host").textContent = state.hostname;
+      document.getElementById("info-ver").textContent = "Devs-Vpn Windows v" + init.version;
+      document.getElementById("upd-cur-ver").textContent = "v" + init.version;
+      document.getElementById("info-socks").textContent = `127.0.0.1:${init.socksPort || 10808}`;
+      document.getElementById("info-panel").textContent = init.panelUrl;
+      applySocials(init.socials || {});
+      renderConfigs();
+      initSig();
+      addLog("Synchronisation avec " + init.panelUrl + "...");
+      const h = await window.devsVpn.hello();
+      if(h && h.ok) addLog("Synchronisé avec Devs-Vpn Control Center", "ok");
+    })();
+  </script>
+</body>
+</html>

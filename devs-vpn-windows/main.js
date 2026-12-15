@@ -1,0 +1,817 @@
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const crypto = require("crypto");
+const fs = require("fs");
+const net = require("net");
+const os = require("os");
+const path = require("path");
+const { pipeline } = require("stream");
+const tls = require("tls");
+const zlib = require("zlib");
+const { spawn, execFile, execFileSync } = require("child_process");
+
+if (process.platform === "linux") {
+  app.commandLine.appendSwitch("no-sandbox");
+}
+
+const PANEL_URL = process.env.DEVS_VPN_URL || "https://devs-vpn-panel.vercel.app";
+const CODE_PEPPER = process.env.CODE_PEPPER || "DevsVpn_2026_Pepper_9xK4mQ2z";
+const APP_VERSION = app.getVersion() || "1.0.0";
+const SOCKS_PORT = 10808;
+const MAX_HEADER_BYTES = 16384;
+const SOCKET_HWM = 524288;
+const HANDSHAKE_TIMEOUT_MS = 10000;
+const MAX_CONFIGS = 200;
+
+let win = null;
+let sshProc = null;
+let relayServer = null;
+let askpassPath = null;
+let syncTimer = null;
+let speedTimer = null;
+let activeCid = null;
+let isConnected = false;
+let connectedAt = null;
+let manualDisconnect = false;
+let autoReconnectEnabled = true;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+let isConnecting = false;
+let systemProxyEnabled = true;
+
+let rxBytes = 0;
+let txBytes = 0;
+let lastRx = 0;
+let lastTx = 0;
+let reportedBytes = 0;
+
+function getHwid() {
+  let raw = "";
+  try {
+    const out = execFileSync(
+      "reg",
+      ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"],
+      { windowsHide: true, encoding: "utf8" }
+    );
+    const m = out.match(/MachineGuid\s+REG_SZ\s+([^\r\n]+)/i);
+    if (m && m[1]) raw = m[1].trim();
+  } catch {
+    raw = "";
+  }
+  if (!raw) raw = `${os.hostname()}-${os.userInfo().username}`;
+  const hex = crypto.createHash("sha256").update(`devsvpn:${raw}`).digest("hex").toUpperCase();
+  return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
+}
+
+const HWID = getHwid();
+
+function storePath() {
+  return path.join(app.getPath("userData"), "configs.json");
+}
+
+function loadStore() {
+  try {
+    return JSON.parse(fs.readFileSync(storePath(), "utf8"));
+  } catch {
+    return { configs: [], activeCid: null };
+  }
+}
+
+function saveStore(data) {
+  if (Array.isArray(data.configs) && data.configs.length > MAX_CONFIGS) {
+    data.configs = data.configs.slice(0, MAX_CONFIGS);
+  }
+  fs.writeFileSync(storePath(), JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
+}
+
+function decryptBlob(blob) {
+  if (typeof blob !== "string" || !blob.startsWith("BLKX1.") || blob.length > 65536) {
+    throw new Error("Format de configuration invalide");
+  }
+  const raw = Buffer.from(blob.slice(6), "base64url");
+  if (raw.length < 29) throw new Error("Blob corrompu");
+  const nonce = raw.subarray(0, 12);
+  const tag = raw.subarray(raw.length - 16);
+  const ct = raw.subarray(12, raw.length - 16);
+  const key = crypto.createHash("sha256").update(`${CODE_PEPPER}:${HWID}`).digest();
+  let plainBuf = null;
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, nonce);
+    decipher.setAuthTag(tag);
+    plainBuf = Buffer.concat([decipher.update(ct), decipher.final()]);
+    return JSON.parse(plainBuf.toString("utf8"));
+  } finally {
+    key.fill(0);
+    if (plainBuf) plainBuf.fill(0);
+  }
+}
+
+function decryptV2(uri) {
+  if (typeof uri !== "string" || !uri.startsWith("devsvpn://") || uri.length > 65536) {
+    throw new Error("Lien devsvpn:// invalide");
+  }
+  const pkt = Buffer.from(uri.slice(10).trim(), "base64url");
+  if (pkt.subarray(0, 3).toString("ascii") !== "DV2" || pkt.length < 75) {
+    throw new Error("En-tête DV2 corrompu");
+  }
+  const salt = pkt.subarray(3, 19);
+  const nonce1 = pkt.subarray(19, 31);
+  const nonce2 = pkt.subarray(31, 43);
+  const outer = pkt.subarray(43);
+  const outerTag = outer.subarray(outer.length - 16);
+  const outerCt = outer.subarray(0, outer.length - 16);
+
+  const kInner = crypto.createHmac("sha512", CODE_PEPPER).update(Buffer.concat([salt, Buffer.from(":INNER256")])).digest().subarray(0, 32);
+  const kOuter = crypto.createHmac("sha512", CODE_PEPPER).update(Buffer.concat([salt, Buffer.from(":OUTER256")])).digest().subarray(0, 32);
+  let inner = null;
+  let comp = null;
+  try {
+    const dOuter = crypto.createDecipheriv("aes-256-gcm", kOuter, nonce2);
+    dOuter.setAAD(Buffer.from("DV2-OUTER"));
+    dOuter.setAuthTag(outerTag);
+    inner = Buffer.concat([dOuter.update(outerCt), dOuter.final()]);
+    if (inner.length < 17) throw new Error("Paquet interne invalide");
+
+    const innerTag = inner.subarray(inner.length - 16);
+    const innerCt = inner.subarray(0, inner.length - 16);
+    const dInner = crypto.createDecipheriv("aes-256-gcm", kInner, nonce1);
+    dInner.setAAD(Buffer.from("DV2-INNER"));
+    dInner.setAuthTag(innerTag);
+    comp = Buffer.concat([dInner.update(innerCt), dInner.final()]);
+    const inflated = zlib.inflateSync(comp, { maxOutputLength: 131072 });
+    const parsed = JSON.parse(inflated.toString("utf8"));
+    inflated.fill(0);
+    return parsed;
+  } finally {
+    kInner.fill(0);
+    kOuter.fill(0);
+    if (inner) inner.fill(0);
+    if (comp) comp.fill(0);
+  }
+}
+
+function lockLocalBlob(cfg) {
+  const key = crypto.createHash("sha256").update(`${CODE_PEPPER}:${HWID}`).digest();
+  const nonce = crypto.randomBytes(12);
+  const plain = Buffer.from(JSON.stringify(cfg), "utf8");
+  try {
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
+    const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return "BLKX1." + Buffer.concat([nonce, ct, tag]).toString("base64url");
+  } finally {
+    key.fill(0);
+    plain.fill(0);
+  }
+}
+
+function importDevsvpnUri(uri) {
+  const cfg = decryptV2(uri);
+  const blob = lockLocalBlob(cfg);
+  const entry = upsertConfig(blob, { state: "actif" });
+  return { ok: true, entry, configs: loadStore().configs };
+}
+
+function upsertConfig(blob, extra = {}) {
+  const cfg = decryptBlob(blob);
+  const store = loadStore();
+  const entry = {
+    cid: cfg.cid,
+    name: cfg.name || "Devs-Vpn",
+    host: cfg.host,
+    port: cfg.port,
+    exp: cfg.exp || 0,
+    gb: cfg.gb || 0,
+    down_mbps: cfg.down_mbps || 0,
+    up_mbps: cfg.up_mbps || 0,
+    plan: cfg.plan || "",
+    mode: cfg.mode || "tcp",
+    hasSni: Boolean(cfg.sni),
+    hasPayload: Boolean(cfg.payload),
+    rev: extra.rev || 1,
+    state: extra.state || "actif",
+    used: extra.used || 0,
+    blob,
+  };
+  const idx = store.configs.findIndex((c) => c.cid === cfg.cid);
+  if (idx >= 0) store.configs[idx] = { ...store.configs[idx], ...entry };
+  else store.configs.unshift(entry);
+  if (!store.activeCid) store.activeCid = cfg.cid;
+  saveStore(store);
+  return entry;
+}
+
+async function apiPost(endpoint, body) {
+  const res = await fetch(`${PANEL_URL}${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+function sendToUI(channel, payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+}
+
+function logUI(msg, level = "info") {
+  const ts = new Date().toLocaleTimeString("fr-FR");
+  sendToUI("tunnel-log", { ts, msg, level });
+}
+
+function refreshWinInetProxy() {
+  const ps = [
+    "$sig='[DllImport(\"wininet.dll\")]public static extern bool InternetSetOption(IntPtr h,int o,IntPtr b,int l);';",
+    "$t=Add-Type -MemberDefinition $sig -Name WinInet -Namespace DevsVpn -PassThru;",
+    "$t::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0)|Out-Null;",
+    "$t::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0)|Out-Null;"
+  ].join("");
+  execFile("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true }, () => {});
+}
+
+function setGnomeProxy(enable) {
+  if (!systemProxyEnabled && enable) return;
+  const regKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+  try {
+    if (enable) {
+      execFileSync("reg", ["add", regKey, "/v", "ProxyServer", "/t", "REG_SZ", "/d", `socks=127.0.0.1:${SOCKS_PORT}`, "/f"], { windowsHide: true });
+      execFileSync("reg", ["add", regKey, "/v", "ProxyOverride", "/t", "REG_SZ", "/d", "localhost;127.*;10.*;172.16.*;192.168.*;*.local;<local>", "/f"], { windowsHide: true });
+      execFileSync("reg", ["add", regKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f"], { windowsHide: true });
+      refreshWinInetProxy();
+      logUI(`Proxy système Windows activé (SOCKS5 127.0.0.1:${SOCKS_PORT})`, "ok");
+    } else {
+      execFileSync("reg", ["add", regKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], { windowsHide: true });
+      refreshWinInetProxy();
+    }
+  } catch {
+    if (enable) logUI(`SOCKS5 prêt sur 127.0.0.1:${SOCKS_PORT} (proxy manuel)`, "info");
+  }
+}
+
+function cleanupTunnel(isManual = false) {
+  if (isManual) {
+    manualDisconnect = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  }
+  if (sshProc) {
+    try { sshProc.kill("SIGTERM"); } catch {}
+    sshProc = null;
+  }
+  if (relayServer) {
+    try { relayServer.close(); } catch {}
+    relayServer = null;
+  }
+  if (askpassPath) {
+    try {
+      const sz = fs.statSync(askpassPath).size;
+      fs.writeFileSync(askpassPath, Buffer.alloc(sz, 0));
+      fs.unlinkSync(askpassPath);
+    } catch {}
+    askpassPath = null;
+  }
+  setGnomeProxy(false);
+  isConnected = false;
+  connectedAt = null;
+  activeCid = null;
+  sendToUI("tunnel-state", { connected: false, socksPort: SOCKS_PORT });
+}
+
+function formatPayload(tpl, host, port, sni) {
+  return (tpl || "")
+    .replace(/\[crlf\]/gi, "\r\n")
+    .replace(/\[lf\]/gi, "\n")
+    .replace(/\[cr\]/gi, "\r")
+    .replace(/\[host_port\]/gi, `${host}:${port}`)
+    .replace(/\[host\]/gi, host)
+    .replace(/\[sni\]/gi, sni || host)
+    .replace(/\[ua\]/gi, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+}
+
+function startRelay(cfg) {
+  return new Promise((resolve, reject) => {
+    const portNum = Number(cfg.port);
+    if (!cfg.host || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return reject(new Error("Hôte ou port invalide"));
+    }
+    const useTls = cfg.mode !== "tcp" && (portNum === 443 || portNum === 8443) && Boolean(cfg.sni);
+    const server = net.createServer({ highWaterMark: SOCKET_HWM }, (clientSock) => {
+      clientSock.pause();
+      const opts = { host: cfg.host, port: portNum, highWaterMark: SOCKET_HWM };
+      const remote = useTls
+        ? tls.connect({ ...opts, servername: cfg.sni, rejectUnauthorized: false })
+        : net.connect(opts);
+
+      let handshaked = !cfg.payload;
+      let headerBuf = Buffer.alloc(0);
+      const hsTimer = setTimeout(() => {
+        if (!handshaked) {
+          logUI(`Timeout relais (${HANDSHAKE_TIMEOUT_MS / 1000}s) : serveur injoignable`, "err");
+          remote.destroy();
+          clientSock.destroy();
+        }
+      }, HANDSHAKE_TIMEOUT_MS);
+
+      const finishHandshake = (extra) => {
+        clearTimeout(hsTimer);
+        handshaked = true;
+        headerBuf = null;
+        if (extra && extra.length) clientSock.write(extra);
+        clientSock.on("data", (buf) => { txBytes += buf.length; });
+        remote.on("data", (buf) => { rxBytes += buf.length; });
+        pipeline(clientSock, remote, () => { remote.destroy(); });
+        pipeline(remote, clientSock, () => { clientSock.destroy(); });
+        clientSock.resume();
+      };
+
+      remote.on("connect", () => {
+        if (typeof remote.setNoDelay === "function") remote.setNoDelay(true);
+        if (!cfg.payload) {
+          finishHandshake(null);
+          return;
+        }
+        const reqStr = formatPayload(cfg.payload, cfg.host, portNum, cfg.sni);
+        const parts = reqStr.split(/(\[(?:delay_)?split\])/i);
+        let idx = 0;
+        const sendNext = () => {
+          if (remote.destroyed || idx >= parts.length) return;
+          const part = parts[idx++];
+          if (/^\[delay_split\]$/i.test(part)) {
+            setTimeout(sendNext, 150);
+          } else if (/^\[split\]$/i.test(part)) {
+            setTimeout(sendNext, 30);
+          } else {
+            if (part) remote.write(part);
+            sendNext();
+          }
+        };
+        sendNext();
+
+        const onHsData = (chunk) => {
+          headerBuf = Buffer.concat([headerBuf, chunk]);
+          if (headerBuf.length > MAX_HEADER_BYTES) {
+            remote.removeListener("data", onHsData);
+            clearTimeout(hsTimer);
+            headerBuf.fill(0);
+            remote.destroy();
+            clientSock.destroy();
+            return;
+          }
+          const sshIdx = headerBuf.indexOf("SSH-");
+          if (sshIdx !== -1) {
+            remote.removeListener("data", onHsData);
+            const pre = headerBuf.subarray(0, sshIdx).toString("utf8");
+            const lines = pre.split(/\r?\n/).filter((l) => l.startsWith("HTTP/"));
+            if (lines.length) logUI(`Réponse proxy : ${lines[lines.length - 1]}`, "ok");
+            finishHandshake(headerBuf.subarray(sshIdx));
+            return;
+          }
+          const str = headerBuf.toString("utf8");
+          const endOk = str.match(/HTTP\/1\.[01]\s+(?:101|200)[^\r\n]*[\s\S]*?\r\n\r\n/i);
+          if (endOk) {
+            remote.removeListener("data", onHsData);
+            const matchEnd = Buffer.byteLength(str.slice(0, endOk.index + endOk[0].length), "utf8");
+            logUI(`Réponse proxy : ${endOk[0].split(/\r?\n/)[0]}`, "ok");
+            finishHandshake(headerBuf.subarray(matchEnd));
+          }
+        };
+        remote.on("data", onHsData);
+        remote.once("close", () => {
+          if (!handshaked && headerBuf && headerBuf.length) {
+            const first = headerBuf.toString("utf8").split(/\r?\n/).find((l) => l.trim());
+            if (first && !manualDisconnect) logUI(`Connexion fermée (${first})`, "warn");
+          }
+        });
+      });
+
+      clientSock.setNoDelay(true);
+      clientSock.setKeepAlive(true, 5000);
+      remote.setNoDelay(true);
+      remote.setKeepAlive(true, 5000);
+
+      remote.on("error", (e) => {
+        clearTimeout(hsTimer);
+        if (!manualDisconnect) logUI(`Erreur relais : ${e.message}`, isConnected ? "warn" : "err");
+        clientSock.destroy();
+      });
+      clientSock.on("error", () => {
+        clearTimeout(hsTimer);
+        remote.destroy();
+      });
+    });
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      relayServer = server;
+      resolve(server.address().port);
+    });
+  });
+}
+
+async function connectConfig(cid) {
+  if (isConnecting) return;
+  isConnecting = true;
+  manualDisconnect = false;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  try {
+    await connectConfigInner(cid);
+  } catch (e) {
+    const msg = String(e && e.message ? e.message : e);
+    const isAuth = /permission denied|auth fail|introuvable/i.test(msg);
+    if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 4) {
+      const delayMs = 1000 * Math.pow(2, reconnectAttempts);
+      reconnectAttempts++;
+      logUI(`${msg} — nouvel essai (${reconnectAttempts}/4) dans ${Math.round(delayMs / 1000)}s...`, "warn");
+      reconnectTimer = setTimeout(() => { connectConfig(cid).catch(() => {}); }, delayMs);
+    } else {
+      reconnectAttempts = 0;
+      throw e;
+    }
+  } finally {
+    isConnecting = false;
+  }
+}
+
+async function connectConfigInner(cid) {
+  cleanupTunnel(false);
+  const store = loadStore();
+  const entry = store.configs.find((c) => c.cid === cid);
+  if (!entry) throw new Error("Configuration introuvable");
+  const cfg = decryptBlob(entry.blob);
+
+  logUI(`Connexion à ${cfg.name}...`);
+  let targetHost = cfg.host;
+  let targetPort = Number(cfg.port) || 22;
+
+  if (cfg.payload || cfg.sni || cfg.mode === "tcp") {
+    targetPort = await startRelay(cfg);
+    targetHost = "127.0.0.1";
+    logUI(`Relais ${cfg.sni ? "TLS/SNI" : "Payload TCP"} local prêt sur :${targetPort}`);
+  }
+
+  askpassPath = path.join(os.tmpdir(), `devsvpn-ask-${process.pid}.cmd`);
+  const escapedWinPass = String(cfg.pass || "").replace(/([\^&|<>()%!])/g, "^$1");
+  fs.writeFileSync(askpassPath, `@echo off\r\necho ${escapedWinPass}\r\n`, { mode: 0o700 });
+
+  const sysRoot = process.env.SystemRoot || "C:\\Windows";
+  const winSsh = path.join(sysRoot, "System32", "OpenSSH", "ssh.exe");
+  const sshBin = fs.existsSync(winSsh) ? winSsh : "ssh.exe";
+
+  const args = [
+    "-o", "StrictHostKeyChecking=no",
+    "-o", "UserKnownHostsFile=NUL",
+    "-o", "ExitOnForwardFailure=yes",
+    "-o", "LogLevel=ERROR",
+    "-o", "Compression=no",
+    "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
+    "-o", "ConnectTimeout=10",
+    "-o", "IPQoS=lowdelay",
+    "-o", "TCPKeepAlive=yes",
+    "-o", "ServerAliveInterval=5",
+    "-o", "ServerAliveCountMax=3",
+    "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
+    "-p", String(targetPort),
+    `${cfg.user}@${targetHost}`,
+  ];
+
+  let sshAuthDenied = false;
+  sshProc = spawn(sshBin, args, {
+    windowsHide: true,
+    env: { ...process.env, DISPLAY: "dummy:0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  sshProc.stderr.on("data", (d) => {
+    const txt = d.toString().trim();
+    if (!txt || txt.includes("Permanently added") || txt.includes("open failed")) return;
+    if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
+    logUI(txt, "warn");
+  });
+
+  sshProc.on("exit", (code) => {
+    const wasCid = activeCid;
+    const wasConnected = isConnected;
+    if (wasConnected || wasCid === cid) {
+      cleanupTunnel(false);
+      if (!manualDisconnect && autoReconnectEnabled && wasConnected && wasCid) {
+        const delayMs = Math.min(15000, 2000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
+        reconnectAttempts++;
+        logUI(`Coupure détectée — reconnexion automatique dans ${Math.round(delayMs / 1000)}s...`, "warn");
+        reconnectTimer = setTimeout(() => { connectConfig(wasCid).catch(() => {}); }, delayMs);
+      }
+    }
+  });
+
+  activeCid = cid;
+  logUI("Authentification SSH en cours...", "info");
+
+  await new Promise((resolve, reject) => {
+    let done = false;
+    const deadline = Date.now() + 20000;
+    const probe = () => {
+      if (done || !sshProc || sshProc.exitCode !== null) {
+        if (!done) { done = true; reject(new Error(sshAuthDenied ? "Permission denied (identifiants SSH)" : "Connexion SSH interrompue")); }
+        return;
+      }
+      const s = net.connect({ host: "127.0.0.1", port: SOCKS_PORT }, () => {
+        s.destroy();
+        if (!done) { done = true; resolve(); }
+      });
+      s.on("error", () => {
+        s.destroy();
+        if (Date.now() > deadline) {
+          if (!done) { done = true; reject(new Error("Délai de connexion dépassé")); }
+        } else {
+          setTimeout(probe, 250);
+        }
+      });
+    };
+    setTimeout(probe, 300);
+  });
+
+  isConnected = true;
+  connectedAt = Date.now();
+  setTimeout(() => { if (isConnected) reconnectAttempts = 0; }, 15000);
+  store.activeCid = cid;
+  saveStore(store);
+  setGnomeProxy(true);
+  sendToUI("tunnel-state", { connected: true, cid, socksPort: SOCKS_PORT, name: cfg.name });
+  logUI(`✅ VPN Connecté et opérationnel (${cfg.name} · SOCKS5 127.0.0.1:${SOCKS_PORT})`, "ok");
+}
+
+async function doHello() {
+  try {
+    const { status, data } = await apiPost("/api/hello", {
+      hwid: HWID,
+      platform: "windows",
+      version: APP_VERSION,
+    });
+    if (status === 403 && (data.banned || data.suspended)) {
+      cleanupTunnel();
+      sendToUI("panel-status", { blocked: true, ...data });
+      return data;
+    }
+    if (data.ok) {
+      if (Array.isArray(data.assigned_configs)) {
+        for (const item of data.assigned_configs) {
+          upsertConfig(item.blob, item);
+        }
+      }
+      if (data.socials) {
+        const st = loadStore();
+        st.socials = data.socials;
+        saveStore(st);
+      }
+      sendToUI("panel-status", {
+        blocked: false,
+        update: data.update || null,
+        announcement: data.announcement || "",
+        device_message: data.device_message || "",
+        socials: data.socials || loadStore().socials || {},
+        total_bytes: data.total_bytes || 0,
+        left_bytes: data.left_bytes || 0,
+        configs: loadStore().configs,
+      });
+    }
+    return data;
+  } catch (err) {
+    logUI(`Serveur injoignable : ${err.message}`, "warn");
+    return { ok: false, error: err.message };
+  }
+}
+
+async function doSync() {
+  const store = loadStore();
+  const cids = store.configs.map((c) => c.cid);
+  const revs = {};
+  for (const c of store.configs) revs[String(c.cid)] = c.rev || 1;
+  const totalNow = rxBytes + txBytes;
+  const delta = Math.max(0, totalNow - reportedBytes);
+  reportedBytes = totalNow;
+
+  try {
+    const { status, data } = await apiPost("/api/sync", {
+      hwid: HWID,
+      platform: "windows",
+      version: APP_VERSION,
+      cid: activeCid || 0,
+      cids,
+      revs,
+      used: delta,
+      connected: isConnected,
+      device: os.hostname(),
+    });
+    if (status === 403 || data.force_disconnect) {
+      if (isConnected) {
+        logUI(data.error || "Déconnexion demandée par le serveur", "warn");
+        cleanupTunnel();
+      }
+      if (status === 403) sendToUI("panel-status", { blocked: true, ...data });
+      return;
+    }
+    if (!data.ok) return;
+
+    if (Array.isArray(data.assigned_configs)) {
+      for (const item of data.assigned_configs) upsertConfig(item.blob, item);
+    }
+    let hotReloadCid = null;
+    if (data.codes) {
+      for (const [k, blob] of Object.entries(data.codes)) {
+        const cidNum = Number(k);
+        upsertConfig(blob, { rev: (data.revs && data.revs[k]) || 1 });
+        if (isConnected && activeCid === cidNum) hotReloadCid = cidNum;
+      }
+    }
+    const fresh = loadStore();
+    for (const c of fresh.configs) {
+      if (data.states && data.states[String(c.cid)]) c.state = data.states[String(c.cid)];
+      if (data.quotas && data.quotas[String(c.cid)]) {
+        const q = data.quotas[String(c.cid)];
+        c.used = Math.max(0, (q.total_bytes || 0) - (q.left_bytes || 0));
+      }
+    }
+    if (data.socials) fresh.socials = data.socials;
+    saveStore(fresh);
+    sendToUI("panel-status", {
+      blocked: false,
+      update: data.update || null,
+      announcement: data.announcement || "",
+      device_message: data.device_message || "",
+      socials: fresh.socials || {},
+      total_bytes: data.total_bytes || 0,
+      left_bytes: data.left_bytes || 0,
+      configs: fresh.configs,
+    });
+    if (hotReloadCid) {
+      logUI("Nouvelle configuration serveur reçue — bascule automatique...", "ok");
+      await connectConfig(hotReloadCid);
+    }
+  } catch {}
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 980,
+    height: 680,
+    minWidth: 820,
+    minHeight: 560,
+    backgroundColor: "#060911",
+    title: "Devs-Vpn",
+    icon: path.join(__dirname, "build", "icon.png"),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, "renderer", "index.html"));
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  syncTimer = setInterval(doSync, 15000);
+  speedTimer = setInterval(() => {
+    const downBps = Math.max(0, rxBytes - lastRx);
+    const upBps = Math.max(0, txBytes - lastTx);
+    lastRx = rxBytes;
+    lastTx = txBytes;
+    sendToUI("speed-tick", { downBps, upBps, rxBytes, txBytes, totalBytes: rxBytes + txBytes, connectedAt });
+  }, 1000);
+});
+
+app.on("before-quit", () => {
+  clearInterval(syncTimer);
+  clearInterval(speedTimer);
+  cleanupTunnel(true);
+});
+process.on("SIGINT", () => { cleanupTunnel(true); process.exit(0); });
+process.on("SIGTERM", () => { cleanupTunnel(true); process.exit(0); });
+
+ipcMain.handle("get-init", async () => {
+  const store = loadStore();
+  return { hwid: HWID, hostname: os.hostname(), version: APP_VERSION, panelUrl: PANEL_URL, configs: store.configs, activeCid: store.activeCid, socials: store.socials || {}, connected: isConnected, connectedAt, socksPort: SOCKS_PORT };
+});
+
+ipcMain.handle("hello", () => doHello());
+
+ipcMain.handle("redeem", async (_e, code) => {
+  const raw = String(code || "").trim();
+  if (raw.startsWith("devsvpn://")) {
+    try {
+      return importDevsvpnUri(raw);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+  const { status, data } = await apiPost("/api/redeem", { hwid: HWID, platform: "windows", code: raw });
+  if (!data.ok) return { ok: false, error: data.error || `Erreur ${status}` };
+  if (data.blob) {
+    const entry = upsertConfig(data.blob);
+    return { ok: true, entry, configs: loadStore().configs };
+  }
+  return { ok: true, recharge: true, total_bytes: data.total_bytes, left_bytes: data.left_bytes };
+});
+
+ipcMain.handle("import-file", async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: "Importer un fichier .devsvpn",
+    filters: [{ name: "Config Devs-Vpn", extensions: ["devsvpn", "txt"] }],
+    properties: ["openFile"],
+  });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  try {
+    const content = fs.readFileSync(r.filePaths[0], "utf8").trim();
+    return importDevsvpnUri(content);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("connect", async (_e, cid) => {
+  try {
+    await connectConfig(cid);
+    return { ok: true };
+  } catch (err) {
+    cleanupTunnel();
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("disconnect", async () => {
+  cleanupTunnel(true);
+  logUI("Déconnecté", "info");
+  return { ok: true };
+});
+
+ipcMain.handle("set-proxy-mode", (_e, val) => {
+  systemProxyEnabled = Boolean(val);
+  return systemProxyEnabled;
+});
+
+ipcMain.handle("set-auto-reconnect", (_e, val) => {
+  autoReconnectEnabled = Boolean(val);
+  return autoReconnectEnabled;
+});
+
+ipcMain.handle("delete-config", (_e, cid) => {
+  const store = loadStore();
+  store.configs = store.configs.filter((c) => c.cid !== Number(cid));
+  if (store.activeCid === Number(cid)) store.activeCid = store.configs[0] ? store.configs[0].cid : null;
+  saveStore(store);
+  return { ok: true, configs: store.configs, activeCid: store.activeCid };
+});
+
+ipcMain.handle("ping-server", async (_e, cid) => {
+  const store = loadStore();
+  const entry = store.configs.find((c) => c.cid === Number(cid));
+  if (!entry) return { ok: false, error: "Config introuvable" };
+  const t0 = Date.now();
+  return new Promise((resolve) => {
+    const s = net.connect({ host: entry.host, port: Number(entry.port) }, () => {
+      const ms = Date.now() - t0;
+      s.destroy();
+      resolve({ ok: true, ms });
+    });
+    s.setTimeout(3500, () => { s.destroy(); resolve({ ok: false, error: "Timeout" }); });
+    s.on("error", (err) => { s.destroy(); resolve({ ok: false, error: err.message }); });
+  });
+});
+
+ipcMain.handle("get-vpn-ip", async () => {
+  if (!isConnected) return { ok: false };
+  return new Promise((resolve) => {
+    execFile("curl.exe", ["--socks5-hostname", `127.0.0.1:${SOCKS_PORT}`, "-m", "6", "-s", "https://api.ipify.org"], { windowsHide: true }, (err, stdout) => {
+      if (err || !stdout.trim()) resolve({ ok: false });
+      else resolve({ ok: true, ip: stdout.trim() });
+    });
+  });
+});
+
+ipcMain.handle("open-url", (_e, url) => {
+  if (/^https?:\/\//i.test(String(url || ""))) shell.openExternal(url);
+});
+
+ipcMain.handle("install-update", async (_e, url) => {
+  const targetUrl = String(url || `${PANEL_URL}/telecharger?platform=windows`).trim();
+  if (/\.exe(\?|$)/i.test(targetUrl)) {
+    try {
+      logUI("Téléchargement de la mise à jour Windows...", "info");
+      const res = await fetch(targetUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 1024 * 1024) throw new Error("Fichier .exe invalide");
+      const outPath = path.join(os.tmpdir(), "Devs-Vpn-Setup.exe");
+      fs.writeFileSync(outPath, buf);
+      logUI("Lancement de l'installateur...", "ok");
+      cleanupTunnel(true);
+      await shell.openPath(outPath);
+      app.exit(0);
+      return { ok: true };
+    } catch (err) {
+      logUI(`Mise à jour auto échouée (${err.message}) — ouverture de la page...`, "warn");
+    }
+  }
+  if (/^https?:\/\//i.test(targetUrl)) shell.openExternal(targetUrl);
+  return { ok: true, opened: true };
+});

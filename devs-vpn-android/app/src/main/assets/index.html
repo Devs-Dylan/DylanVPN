@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Devs-Vpn · Android</title>
+  <style>
+    :root {
+      --bg:#060911;--nav:#0b101d;--card:rgba(16,23,40,.95);--card2:#151f36;
+      --line:rgba(148,163,184,.16);--ac:#00e5ff;--ac2:#6c5ce7;--txt:#f1f5f9;
+      --mut:#94a3b8;--ok:#10b981;--warn:#f59e0b;--bad:#f43f5e;
+    }
+    body.light {
+      --bg:#f1f5f9;--nav:#ffffff;--card:#ffffff;--card2:#e2e8f0;
+      --line:rgba(15,23,42,.12);--txt:#0f172a;--mut:#475569;
+    }
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    body{
+      margin:0;color:var(--txt);font:13.5px/1.45 system-ui,-apple-system,Roboto,sans-serif;
+      background:radial-gradient(600px 320px at 80% -10%,rgba(0,229,255,.12),transparent 60%),var(--bg);
+      min-height:100vh;padding:12px 12px 118px;transition:background .2s,color .2s;
+    }
+    .hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+    .brand{display:flex;align-items:center;gap:10px}
+    .logo{
+      width:36px;height:36px;border-radius:11px;
+      background:linear-gradient(135deg,var(--ac),var(--ac2));
+      color:#041018;font-weight:900;font-size:13px;display:grid;place-items:center;
+      box-shadow:0 0 16px rgba(0,229,255,.25);
+    }
+    .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:10px}
+    .btn{
+      padding:9px 12px;border:0;border-radius:10px;
+      background:linear-gradient(90deg,var(--ac),var(--ac2));
+      color:#fff;font-weight:700;font-size:12.5px;
+    }
+    .btn.sec{background:var(--card2);border:1px solid var(--line);color:var(--txt)}
+    input{
+      width:100%;min-width:0;padding:10px 11px;border-radius:10px;
+      border:1px solid var(--line);background:var(--card2);color:var(--txt);font-size:13px;outline:none;
+    }
+    .pane{display:none}.pane.on{display:block}
+    .banner{
+      padding:9px 12px;border-radius:12px;font-size:12.5px;margin-bottom:10px;
+      background:rgba(0,229,255,.10);border:1px solid rgba(0,229,255,.35);display:none;
+    }
+    .banner a{color:var(--ac);text-decoration:underline}
+    .banner.msg{background:rgba(108,92,231,.15);border-color:rgba(108,92,231,.4)}
+
+    /* NPV-style Central Home */
+    .home-hero{text-align:center;padding:18px 14px}
+    .pwr-ring{
+      position:relative;width:140px;height:140px;margin:10px auto 12px;border-radius:50%;
+      display:flex;align-items:center;justify-content:center;
+      background:rgba(148,163,184,.15);transition:box-shadow .3s ease;
+    }
+    .pwr-ring::before{
+      content:"";position:absolute;inset:0;border-radius:50%;
+      background:conic-gradient(from 0deg,rgba(0,229,255,.35),rgba(108,92,231,.35),rgba(0,229,255,.35));
+      opacity:.45;transition:opacity .3s;
+    }
+    .pwr-ring.busy::before{
+      opacity:1;
+      background:conic-gradient(from 0deg,var(--ac),transparent 40%,var(--ac2),transparent 85%,var(--ac));
+      animation:spinRing 1.1s linear infinite;
+    }
+    .pwr-ring.on{
+      box-shadow:0 0 36px rgba(16,185,129,.42);
+    }
+    .pwr-ring.on::before{
+      opacity:1;
+      background:conic-gradient(from 0deg,var(--ok),var(--ac),var(--ok));
+      animation:spinRing 4s linear infinite;
+    }
+    @keyframes spinRing{to{transform:rotate(360deg)}}
+    .pwr-btn{
+      position:relative;z-index:2;width:124px;height:124px;border-radius:50%;border:0;
+      background:radial-gradient(circle at 30% 30%,#18233a,#0b101d);
+      color:#f1f5f9;font-weight:800;font-size:12px;letter-spacing:.6px;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+      box-shadow:inset 0 0 18px rgba(0,0,0,.55);transition:transform .15s ease;
+    }
+    .pwr-btn:active{transform:scale(.95)}
+    body.light .pwr-btn{background:radial-gradient(circle at 30% 30%,#1e293b,#0f172a)}
+    .pwr-btn.on{color:var(--ok)}
+    .pill-row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .pill{
+      padding:5px 10px;border-radius:99px;background:var(--card2);border:1px solid var(--line);
+      font-size:11.5px;display:inline-flex;align-items:center;gap:5px;
+    }
+
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+    .stat{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:10px 12px}
+    .stat small{display:block;color:var(--mut);font-size:10.5px;text-transform:uppercase}
+    .stat b{font-size:16px;display:block;margin-top:2px}
+    .stat span{font-size:11px;color:var(--mut)}
+    .pbar{height:6px;border-radius:99px;background:rgba(148,163,184,.18);overflow:hidden;margin-top:6px}
+    .pbar>i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2))}
+    .pbar.warn>i{background:var(--warn)}.pbar.bad>i{background:var(--bad)}
+
+    .cfg-item{
+      padding:11px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line);
+      margin-top:8px;
+    }
+    .cfg-item.on{border-color:var(--ac);background:rgba(0,229,255,.10)}
+    .ping-badge{
+      font-size:10.5px;padding:2px 7px;border-radius:99px;background:rgba(16,185,129,.15);
+      color:var(--ok);font-family:ui-monospace,monospace;
+    }
+    .ping-badge.bad{background:rgba(244,63,94,.15);color:var(--bad)}
+
+    .logs{
+      height:320px;background:#070b14;color:#cbd5e1;border:1px solid var(--line);border-radius:12px;
+      padding:10px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;
+    }
+    .log-ok{color:var(--ok)}.log-warn{color:var(--warn)}.log-err{color:var(--bad)}.log-info{color:#94a3b8}
+
+    /* Bottom Navigation Bar (NPV Tunnel style) */
+    .bnav{
+      position:fixed;left:0;right:0;bottom:0;height:60px;background:var(--nav);
+      border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);
+      z-index:50;padding-bottom:env(safe-area-inset-bottom);
+    }
+    .bnav button{
+      border:0;background:transparent;color:var(--mut);font-size:10.5px;font-weight:600;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    }
+    .bnav button.on{color:var(--ac)}
+    .bnav button span.ico{font-size:17px;line-height:1}
+
+    /* Bottom-left animation & Bottom-right socials above bnav */
+    .sig-foot{position:fixed;left:12px;bottom:68px;z-index:35;pointer-events:none}
+    .sig-wrap{display:inline-flex;gap:1px;font-weight:900;font-size:11px;letter-spacing:1.4px;font-family:ui-monospace,monospace}
+    .sig-ch{display:inline-block;color:var(--ac);text-shadow:0 0 8px rgba(0,229,255,.45);animation:sigJump 4.2s cubic-bezier(.34,1.56,.64,1) infinite;animation-delay:calc(var(--i)*55ms)}
+    .sig-ch.sp{width:5px;animation:none}.sig-ch.by{color:var(--mut);text-shadow:none}
+    @keyframes sigJump{
+      0%,10%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(.7);opacity:.25}
+      26%{transform:translateY(-9px) scale(1.1);opacity:1}
+      38%,74%{transform:translate(0,0) rotate(0deg) scale(1);opacity:1}
+      84%{transform:translateY(-7px) scale(1.05);opacity:.9}
+      95%,100%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(.7);opacity:.25}
+    }
+    .social-fab{position:fixed;right:12px;bottom:66px;display:flex;gap:8px;z-index:40}
+    .soc-btn{
+      width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.18);
+      display:none;place-items:center;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.45);font-size:11px;font-weight:800;
+    }
+    .soc-wa{background:#25D366}.soc-tg{background:#26A5E4}.soc-fb{background:#1877F2}
+
+    .overlay{
+      position:fixed;inset:0;background:rgba(6,9,17,.95);z-index:90;
+      display:none;align-items:center;justify-content:center;padding:20px;
+    }
+    .overlay .ocard{
+      width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);
+      border-radius:20px;padding:24px;text-align:center;
+    }
+    #splash{
+      position:fixed;inset:0;z-index:999;background:radial-gradient(600px 360px at 50% 25%,rgba(0,229,255,.16),transparent 65%),#060911;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+      transition:opacity .45s ease, visibility .45s ease;
+    }
+    #splash.hide{opacity:0;visibility:hidden;pointer-events:none}
+    .sp-bar{width:220px;height:6px;border-radius:99px;background:rgba(148,163,184,.18);overflow:hidden}
+    .sp-bar>i{display:block;height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,var(--ac),var(--ac2));animation:spLoad 3.5s ease-out forwards}
+    @keyframes spLoad{0%{width:0%}40%{width:52%}80%{width:88%}100%{width:100%}}
+    .sp-ch{
+      display:inline-block;color:var(--ac);font-weight:900;font-size:15px;letter-spacing:2px;
+      font-family:ui-monospace,monospace;text-shadow:0 0 12px rgba(0,229,255,.55);
+      animation:spJump 1.15s cubic-bezier(.34,1.56,.64,1) 3 forwards;animation-delay:calc(var(--i)*35ms);
+    }
+    .sp-ch.sp{width:8px;animation:none}.sp-ch.by{color:#94a3b8;text-shadow:none}
+    @keyframes spJump{
+      0%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(.6);opacity:.2}
+      45%{transform:translateY(-12px) scale(1.12);opacity:1}
+      75%,100%{transform:translate(0,0) rotate(0deg) scale(1);opacity:1}
+    }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="logo" style="width:68px;height:68px;border-radius:20px;font-size:24px">&lt;/&gt;</div>
+    <div id="splash-sig" style="display:inline-flex;gap:2px"></div>
+    <div class="sp-bar"><i></i></div>
+    <div style="font-size:12px;color:#94a3b8">Initialisation sécurisée...</div>
+  </div>
+  <div class="hdr">
+    <div class="brand">
+      <div class="logo">&lt;/&gt;</div>
+      <div><b style="font-size:15.5px;display:block">Devs-Vpn</b><span id="ver-lbl" style="font-size:11px;color:var(--mut)">Android · v1.1.0</span></div>
+    </div>
+    <button class="btn sec" style="padding:6px 10px;font-size:11px" onclick="copyHwid()">HWID: <span id="hwid-short" class="mono">...</span></button>
+  </div>
+
+  <div id="ban-ann" class="banner"></div>
+  <div id="ban-msg" class="banner msg"></div>
+  <div id="ban-upd" class="banner" style="background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.45);color:#fde68a"></div>
+
+  <!-- TAB 1: ACCUEIL (NPV-STYLE) -->
+  <section id="tab-tunnel" class="pane on">
+    <div class="card home-hero">
+      <div style="font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:1px">
+        <span id="st-badge">Déconnecté</span>
+        <span id="sess-timer" class="mono" style="color:var(--ok);display:none"> · 00:00:00</span>
+      </div>
+      <div id="pwr-ring" class="pwr-ring">
+        <button id="pwr-btn" class="pwr-btn" onclick="toggleConnect()">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+          <span id="pwr-txt">CONNECTER</span>
+        </button>
+      </div>
+      <div id="st-sub" style="font-size:12.5px;color:var(--mut)">Aucune configuration sélectionnée</div>
+      <div class="pill-row">
+        <span class="pill">↓ <b id="spd-down" class="mono">0 o/s</b></span>
+        <span class="pill">↑ <b id="spd-up" class="mono">0 o/s</b></span>
+        <button id="home-ping-btn" class="pill" style="color:var(--ac)" onclick="pingSel()">⚡ Ping</button>
+        <button id="home-sync-btn" class="pill" style="color:var(--txt)" onclick="manualSync()">↻ Sync</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b id="aq-title" style="font-size:13px">Forfait &amp; Quota actif</b>
+        <span id="aq-pct" class="mono" style="font-size:11.5px;color:var(--ac)">—</span>
+      </div>
+      <div class="pbar" id="aq-bar"><i style="width:0%"></i></div>
+      <div class="grid2" style="margin-top:10px;margin-bottom:0">
+        <div><small style="color:var(--mut);font-size:10.5px">Consommé</small><br><b id="aq-used">—</b></div>
+        <div><small style="color:var(--mut);font-size:10.5px">Restant</small><br><b id="aq-left">—</b></div>
+        <div><small style="color:var(--mut);font-size:10.5px">Expiration</small><br><b id="aq-exp">—</b></div>
+        <div><small style="color:var(--mut);font-size:10.5px">Débit max</small><br><b id="aq-mode">—</b></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: CONFIGS (UNIFIED MANAGER) -->
+  <section id="tab-configs" class="pane">
+    <div class="card">
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <input id="code-in" placeholder="Code BLK-USER-..., DATA-... ou devsvpn://..." />
+        <button class="btn" onclick="redeemCode()">OK</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn sec" style="flex:1;font-size:11.5px" onclick="AndroidVpn.importFile()">📁 Fichier .devsvpn</button>
+        <button class="btn sec" style="flex:1;font-size:11.5px" onclick="pasteClip()">📋 Presse-papiers</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center">
+        <input id="cfg-search" placeholder="🔍 Filtrer les serveurs..." oninput="renderConfigs()" />
+        <button class="btn sec" style="white-space:nowrap;font-size:11px" onclick="pingAll()">⚡ Ping tous</button>
+      </div>
+      <div id="cfg-list"></div>
+    </div>
+  </section>
+
+  <!-- TAB 3: CONSO -->
+  <section id="tab-usage" class="pane">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <b>Trafic temps réel (60s)</b>
+        <span id="chart-peak" class="mono" style="font-size:11.5px;color:var(--mut)">Pic: 0 o/s</span>
+      </div>
+      <canvas id="spd-chart" width="340" height="130" style="width:100%;height:130px"></canvas>
+    </div>
+    <div class="grid2">
+      <div class="stat"><small>Session Reçu ↓</small><b id="u-rx">0 o</b></div>
+      <div class="stat"><small>Session Envoyé ↑</small><b id="u-tx">0 o</b></div>
+      <div class="stat"><small>Quota Appareil</small><b id="u-dev-used">0 o</b><span id="u-dev-left">—</span></div>
+      <div class="stat"><small>Configs</small><b id="u-cfg-count">0</b></div>
+    </div>
+  </section>
+
+  <!-- TAB 4: LOGS -->
+  <section id="tab-logs" class="pane">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <b>Console de diagnostic</b>
+        <div style="display:flex;gap:6px">
+          <button class="btn sec" style="padding:4px 9px;font-size:11px" onclick="copyLogs()">Copier</button>
+          <button class="btn sec" style="padding:4px 9px;font-size:11px" onclick="state.logs=[];renderLogs()">Effacer</button>
+        </div>
+      </div>
+      <div class="logs" id="logs-box"></div>
+    </div>
+  </section>
+
+  <!-- TAB 5: RÉGLAGES & MAJ -->
+  <section id="tab-settings" class="pane">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <b>⬆️ Centre de mises à jour</b>
+        <span id="upd-badge" class="mono" style="font-size:11.5px;color:var(--ok)">À jour</span>
+      </div>
+      <div class="grid2">
+        <div><small style="color:var(--mut);font-size:11px">Installée</small><br><b id="upd-cur" class="mono">v1.1.0</b></div>
+        <div><small style="color:var(--mut);font-size:11px">Serveur</small><br><b id="upd-lat" class="mono">—</b></div>
+      </div>
+      <div style="font-size:12px;color:var(--mut);margin:6px 0 6px" id="upd-chg">—</div>
+      <div id="upd-msg" style="font-size:12px;color:var(--ac);margin-bottom:10px;display:none"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="upd-chk-btn" class="btn" onclick="checkUpd()">🔄 Rechercher une mise à jour</button>
+        <button class="btn sec" id="upd-dl-btn" style="display:none" onclick="openUpd()">⬇️ Télécharger</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <b>🎨 Apparence (Thème)</b>
+        <button class="btn sec" style="padding:6px 11px;font-size:11.5px" onclick="toggleTheme()">🌙 / ☀️ Changer</button>
+      </div>
+      <div style="font-size:12px;color:var(--mut)">HWID complet :</div>
+      <div class="mono" id="info-hwid" style="margin-bottom:8px;word-break:break-all;font-size:12px">—</div>
+      <div style="font-size:12px;color:var(--mut)">Modèle : <b id="info-mod" style="color:var(--txt)">—</b></div>
+      <div style="font-size:12px;color:var(--mut);margin-top:4px">Panel : <b id="info-pan" style="color:var(--txt)">—</b></div>
+      <button class="btn sec" style="margin-top:10px;width:100%" onclick="copyHwid()">📋 Copier mon HWID</button>
+    </div>
+  </section>
+
+  <div class="sig-foot"><div class="sig-wrap" id="sig-wrap"></div></div>
+
+  <div class="social-fab">
+    <button id="soc-wa" class="soc-btn soc-wa" onclick="openSoc('whatsapp')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.47 0 .12 5.35.12 11.94c0 2.1.55 4.16 1.6 5.97L0 24l6.26-1.64a11.9 11.9 0 0 0 5.8 1.48h.01c6.59 0 11.94-5.35 11.94-11.94 0-3.19-1.24-6.19-3.49-8.42z"/></svg>
+    </button>
+    <button id="soc-tg" class="soc-btn soc-tg" onclick="openSoc('telegram')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>
+    </button>
+    <button id="soc-fb" class="soc-btn soc-fb" onclick="openSoc('facebook')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M22.675 0h-21.35C.597 0 0 .597 0 1.326v21.348C0 23.403.597 24 1.326 24h11.495v-9.294H9.691v-3.622h3.13V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116C23.403 24 24 23.403 24 22.674V1.326C24 .597 23.403 0 22.675 0z"/></svg>
+    </button>
+  </div>
+
+  <nav class="bnav">
+    <button class="on" data-tab="tunnel" onclick="switchTab('tunnel')"><span class="ico">🏠</span>Accueil</button>
+    <button data-tab="configs" onclick="switchTab('configs')"><span class="ico">📁</span>Configs</button>
+    <button data-tab="usage" onclick="switchTab('usage')"><span class="ico">📊</span>Conso</button>
+    <button data-tab="logs" onclick="switchTab('logs')"><span class="ico">📜</span>Logs</button>
+    <button data-tab="settings" onclick="switchTab('settings')"><span class="ico">⚙️</span>Réglages <span id="upd-dot" style="display:none;color:var(--warn)">●</span></button>
+  </nav>
+
+  <div id="ov-update" class="overlay">
+    <div class="ocard">
+      <div style="font-size:36px;margin-bottom:8px">⬆️</div>
+      <h2 style="margin:0 0 8px">Mise à jour obligatoire</h2>
+      <p id="upd-txt" style="color:var(--mut);font-size:13px;margin:0 0 16px"></p>
+      <button class="btn" style="width:100%;padding:13px" onclick="openUpd()">Mettre à jour</button>
+    </div>
+  </div>
+
+  <div id="ov-block" class="overlay">
+    <div class="ocard" style="border-color:var(--bad)">
+      <div style="font-size:36px;margin-bottom:8px">⛔</div>
+      <h2 id="blk-title" style="margin:0 0 8px;color:var(--bad)">Accès restreint</h2>
+      <p id="blk-txt" style="color:var(--mut);font-size:13px;margin:0"></p>
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      hwid:"", configs:[], activeCid:null, connected:false, connectedAt:0,
+      updateUrl:"https://devs-vpn-panel.vercel.app/telecharger?platform=android",
+      socials:{}, logs:[], pings:{}, chartDown:new Array(60).fill(0), chartUp:new Array(60).fill(0),
+      panelTotalBytes:0, panelLeftBytes:0
+    };
+    function fmtBytes(b){
+      b=Math.max(0,Number(b)||0);
+      if(b>=1073741824) return (b/1073741824).toFixed(2)+' Go';
+      if(b>=1048576) return (b/1048576).toFixed(1)+' Mo';
+      if(b>=1024) return (b/1024).toFixed(1)+' Ko';
+      return Math.round(b)+' o';
+    }
+    function fmtDur(ms){
+      const s=Math.max(0,Math.floor(ms/1000));
+      return [Math.floor(s/3600),Math.floor((s%3600)/60),s%60].map(v=>String(v).padStart(2,'0')).join(':');
+    }
+    function fmtExp(exp){
+      if(!exp||exp<=0) return "Illimitée";
+      const d=exp-Math.floor(Date.now()/1000);
+      if(d<=0) return "Expirée";
+      const j=Math.floor(d/86400),h=Math.floor((d%86400)/3600),m=Math.floor((d%3600)/60);
+      return j>0?`${j}j ${h}h`:(h>0?`${h}h ${m}m`:`${m}m`);
+    }
+    function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+    function switchTab(t){
+      document.querySelectorAll(".bnav button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
+      document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id==="tab-"+t));
+      if(t==="usage") drawChart();
+    }
+    function toggleTheme(){
+      document.body.classList.toggle("light");
+      localStorage.setItem("theme", document.body.classList.contains("light") ? "light" : "dark");
+    }
+    if(localStorage.getItem("theme")==="light") document.body.classList.add("light");
+
+    function addLog(msg,lvl="info"){
+      state.logs.push({ts:new Date().toLocaleTimeString("fr-FR"),msg,lvl});
+      if(state.logs.length>200) state.logs.shift();
+      renderLogs();
+    }
+    function renderLogs(){
+      const b=document.getElementById("logs-box");
+      b.innerHTML=state.logs.map(l=>`<div class="log-${esc(l.lvl)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join("");
+      b.scrollTop=b.scrollHeight;
+    }
+    function copyLogs(){
+      const txt=state.logs.map(l=>`[${l.ts}] ${l.msg}`).join("\n");
+      navigator.clipboard&&navigator.clipboard.writeText(txt);
+      addLog("Logs copiés","ok");
+    }
+    async function pasteClip(){
+      try{
+        const t=await navigator.clipboard.readText();
+        if(t){document.getElementById("code-in").value=t.trim();redeemCode();}
+      }catch(_){addLog("Collez le code dans le champ ci-dessus","info");}
+    }
+    function pingAll(){
+      state.configs.forEach(c=>AndroidVpn.pingServer(c.cid));
+      addLog("Test ping de tous les serveurs...","info");
+    }
+    function renderConfigs(){
+      const q=(document.getElementById("cfg-search")?.value||"").trim().toLowerCase();
+      const el=document.getElementById("cfg-list");
+      document.getElementById("u-cfg-count").textContent=state.configs.length;
+      const list=state.configs.filter(c=>!q||c.name.toLowerCase().includes(q)||(c.plan||"").toLowerCase().includes(q));
+      if(!list.length){
+        el.innerHTML='<div style="color:var(--mut);font-size:12.5px;padding:10px 0">Aucune configuration.</div>';
+      } else {
+        el.innerHTML=list.map(c=>{
+          const tot=c.gb?c.gb*1073741824:0,used=c.used||0,pct=tot>0?Math.min(100,Math.round(used/tot*100)):0;
+          const p=state.pings[c.cid];
+          const pHtml=p?(p.ok?`<span class="ping-badge">${p.ms} ms</span>`:`<span class="ping-badge bad">HS</span>`):"";
+          return `<div class="cfg-item ${c.cid===state.activeCid?'on':''}" onclick="state.activeCid=${c.cid};renderConfigs();switchTab('tunnel')">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <b>${esc(c.name)}</b>
+              <div style="display:flex;gap:6px;align-items:center">
+                ${pHtml}
+                <span style="font-size:11px;color:${c.state==='actif'?'var(--ok)':'var(--warn)'}">${esc(c.state)}</span>
+                <button class="btn sec" style="padding:2px 6px;font-size:10px" onclick="event.stopPropagation();delCfg(${c.cid})">✕</button>
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:var(--mut);margin-top:2px">${esc(c.plan||'Tunnel sécurisé')} · ${c.gb?fmtBytes(used)+' / '+c.gb+' Go':'Illimité'} · ${fmtExp(c.exp)}</div>
+            ${tot>0?`<div class="pbar ${pct>=95?'bad':pct>=80?'warn':''}"><i style="width:${pct}%"></i></div>`:''}
+          </div>`;
+        }).join("");
+      }
+      const c=state.configs.find(x=>x.cid===state.activeCid)||state.configs[0];
+      if(c){
+        if(!state.connected) document.getElementById("st-sub").textContent=`Prêt · ${c.name}`;
+        const tot=c.gb?c.gb*1073741824:0,used=c.used||0,pct=tot>0?Math.min(100,used/tot*100):0;
+        document.getElementById("aq-title").textContent=`${c.name} · ${c.plan||'Standard'}`;
+        document.getElementById("aq-pct").textContent=tot>0?pct.toFixed(1)+'%':'Illimité';
+        const bar=document.getElementById("aq-bar");
+        bar.className="pbar "+(pct>=95?'bad':pct>=80?'warn':'');
+        bar.firstElementChild.style.width=(tot>0?pct:100)+'%';
+        document.getElementById("aq-used").textContent=fmtBytes(used);
+        document.getElementById("aq-left").textContent=tot>0?fmtBytes(Math.max(0,tot-used)):'Illimité';
+        document.getElementById("aq-exp").textContent=fmtExp(c.exp);
+        document.getElementById("aq-mode").textContent=(c.down_mbps||c.up_mbps)?`${c.down_mbps||'∞'}/${c.up_mbps||'∞'} Mbps`:'Illimité';
+      }
+      const dUsed=state.panelTotalBytes>0?Math.max(0,state.panelTotalBytes-state.panelLeftBytes):0;
+      document.getElementById("u-dev-used").textContent=fmtBytes(dUsed);
+      document.getElementById("u-dev-left").textContent=state.panelTotalBytes>0?'Restant: '+fmtBytes(state.panelLeftBytes):'Illimité';
+    }
+    function drawChart(){
+      const cv=document.getElementById("spd-chart"); if(!cv) return;
+      const pw=cv.parentElement?cv.parentElement.clientWidth-28:320;
+      if(pw>100 && cv.width!==pw) cv.width=pw;
+      const ctx=cv.getContext("2d"),w=cv.width,h=cv.height;
+      ctx.clearRect(0,0,w,h);
+      ctx.strokeStyle="rgba(148,163,184,0.14)";
+      ctx.lineWidth=1;
+      for(let i=1;i<=3;i++){const y=(h/4)*i;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+      const max=Math.max(10240,...state.chartDown,...state.chartUp);
+      document.getElementById("chart-peak").textContent="Pic: "+fmtBytes(max)+"/s";
+      const plot=(arr,col,fill)=>{
+        ctx.beginPath();
+        arr.forEach((v,i)=>{const x=(i/(arr.length-1))*w,y=h-Math.max(2,(v/max)*(h-10));if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+        ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke();
+        ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();
+        ctx.fillStyle=fill;ctx.fill();
+      };
+      plot(state.chartDown,"#00e5ff","rgba(0,229,255,0.15)");
+      plot(state.chartUp,"#6c5ce7","rgba(108,92,231,0.14)");
+    }
+    function copyHwid(){navigator.clipboard&&navigator.clipboard.writeText(state.hwid);addLog("HWID copié : "+state.hwid,"ok");}
+    function redeemCode(){const v=document.getElementById("code-in").value.trim();if(v)AndroidVpn.redeem(v);}
+    function manualSync(){
+      const b=document.getElementById("home-sync-btn"); if(b) b.textContent="↻ ...";
+      addLog("Synchronisation...","info"); AndroidVpn.hello();
+    }
+    function checkUpd(){
+      const m=document.getElementById("upd-msg"), b=document.getElementById("upd-chk-btn");
+      if(b) b.textContent="🔄 Vérification...";
+      if(m){ m.style.display="block"; m.style.color="var(--ac)"; m.textContent="Connexion au serveur de mise à jour..."; }
+      addLog("Recherche de mise à jour...","info"); AndroidVpn.hello();
+    }
+    function openUpd(){AndroidVpn.openUrl(state.updateUrl);}
+    function pingSel(){
+      const cid=state.activeCid||(state.configs[0]&&state.configs[0].cid);
+      if(!cid){ addLog("Aucune configuration à tester","warn"); return; }
+      const b=document.getElementById("home-ping-btn");
+      if(b){ b.textContent="⚡ ..."; b.style.color="var(--ac)"; }
+      AndroidVpn.pingServer(cid);
+    }
+    function delCfg(cid){const r=JSON.parse(AndroidVpn.deleteConfig(cid));state.configs=r.configs||[];state.activeCid=r.activeCid;renderConfigs();}
+    function toggleConnect(){
+      if(state.connected) AndroidVpn.disconnect();
+      else {
+        if(!state.activeCid&&state.configs.length) state.activeCid=state.configs[0].cid;
+        if(!state.activeCid){addLog("Ajoutez ou sélectionnez une config","warn");switchTab("configs");return;}
+        document.getElementById("pwr-ring").classList.add("busy");
+        document.getElementById("pwr-txt").textContent="CONNEXION...";
+        document.getElementById("st-badge").textContent="Connexion en cours...";
+        AndroidVpn.connect(state.activeCid);
+      }
+    }
+    function applySocials(s){
+      state.socials=s||{};
+      document.getElementById("soc-wa").style.display=state.socials.whatsapp?"grid":"none";
+      document.getElementById("soc-tg").style.display=state.socials.telegram?"grid":"none";
+      document.getElementById("soc-fb").style.display=state.socials.facebook?"grid":"none";
+    }
+    function openSoc(k){if(state.socials[k])AndroidVpn.openUrl(state.socials[k]);}
+    function initSig(){
+      const txt="BY DEVS-DYLAN",off=[[-20,-12,-28],[14,-16,22],[0,0,0],[-16,10,-20],[12,-14,18],[-12,-18,-14],[18,10,24],[8,-10,-10],[-14,-16,20],[16,12,-22],[-10,14,16],[12,-18,-18],[-18,10,24]];
+      const el=document.getElementById("sig-wrap");
+      if(el) el.innerHTML=[...txt].map((ch,i)=>ch===" "?'<span class="sig-ch sp"></span>':`<span class="${i<2?'sig-ch by':'sig-ch'}" style="--i:${i};--dx:${off[i][0]}px;--dy:${off[i][1]}px;--rot:${off[i][2]}deg">${ch}</span>`).join("");
+      const sp=document.getElementById("splash-sig");
+      if(sp) sp.innerHTML=[...txt].map((ch,i)=>ch===" "?'<span class="sp-ch sp"></span>':`<span class="${i<2?'sp-ch by':'sp-ch'}" style="--i:${i};--dx:${off[i][0]*1.6}px;--dy:${off[i][1]*1.6}px;--rot:${off[i][2]}deg">${ch}</span>`).join("");
+      setTimeout(()=>{const s=document.getElementById("splash");if(s)s.classList.add("hide");},3650);
+    }
+    window.onAndroidEvent = function(name, d){
+      if(name==="log") addLog(d.msg,d.level);
+      else if(name==="pingResult"){
+        state.pings[d.cid]=d; renderConfigs();
+        const cur=state.activeCid||(state.configs[0]&&state.configs[0].cid);
+        if(d.cid===cur){
+          const b=document.getElementById("home-ping-btn");
+          if(b){ b.textContent=d.ok?`⚡ ${d.ms} ms`:"⚡ HS"; b.style.color=d.ok?"var(--ok)":"var(--bad)"; }
+        }
+      } else if(name==="helloDone"){
+        const sb=document.getElementById("home-sync-btn"); if(sb) sb.textContent="↻ Sync";
+        const ub=document.getElementById("upd-chk-btn"); if(ub) ub.textContent="🔄 Rechercher une mise à jour";
+        const m=document.getElementById("upd-msg");
+        if(m && m.style.display==="block"){
+          if(!d.ok){ m.style.color="var(--bad)"; m.textContent="❌ Serveur injoignable"; }
+          else if(d.update&&(d.update.update_available||d.update.must_update||d.update.warning_update)){
+            m.style.color="var(--warn)"; m.textContent=`⬆️ Nouvelle version v${d.update.latest_version} disponible !`;
+          } else {
+            m.style.color="var(--ok)"; m.textContent="✅ Vous utilisez déjà la dernière version.";
+          }
+        }
+      }
+      else if(name==="importResult"||name==="redeemResult"){
+        if(!d.ok){addLog("Erreur : "+d.error,"warn");return;}
+        document.getElementById("code-in").value="";
+        if(d.configs){state.configs=d.configs;state.activeCid=d.entry.cid;renderConfigs();addLog("Config ajoutée : "+d.entry.name,"ok");}
+        else addLog("Recharge Data appliquée !","ok");
+      } else if(name==="state"){
+        state.connected=d.connected;state.connectedAt=d.connectedAt||0;
+        const ring=document.getElementById("pwr-ring");
+        ring.classList.remove("busy");
+        ring.classList.toggle("on",d.connected);
+        document.getElementById("pwr-btn").classList.toggle("on",d.connected);
+        document.getElementById("pwr-txt").textContent=d.connected?"DÉCONNECTER":"CONNECTER";
+        document.getElementById("st-badge").textContent=d.connected?("Connecté · "+(d.name||"VPN")):"Déconnecté";
+        document.getElementById("st-sub").textContent=d.connected?"Tunnel Android actif (TUN + SOCKS5)":"Prêt à connecter";
+        document.getElementById("sess-timer").style.display=d.connected?"inline":"none";
+      } else if(name==="speed"){
+        document.getElementById("spd-down").textContent=fmtBytes(d.downBps)+"/s";
+        document.getElementById("spd-up").textContent=fmtBytes(d.upBps)+"/s";
+        document.getElementById("u-rx").textContent=fmtBytes(d.rxBytes);
+        document.getElementById("u-tx").textContent=fmtBytes(d.txBytes);
+        if(d.connectedAt) document.getElementById("sess-timer").textContent=" · "+fmtDur(Date.now()-d.connectedAt);
+        state.chartDown.push(d.downBps||0);if(state.chartDown.length>60)state.chartDown.shift();
+        state.chartUp.push(d.upBps||0);if(state.chartUp.length>60)state.chartUp.shift();
+        if(document.getElementById("tab-usage").classList.contains("on"))drawChart();
+      } else if(name==="panelStatus"){
+        document.getElementById("ov-block").style.display=d.blocked?"flex":"none";
+        if(d.blocked){document.getElementById("blk-title").textContent=d.banned?"Appareil banni":"Appareil suspendu";document.getElementById("blk-txt").textContent=(d.error||"")+" "+(d.device_message||"");return;}
+        const u=d.update;
+        if(u){
+          state.updateUrl=(u.download_url&&!/github\.com/i.test(u.download_url))?u.download_url:"https://devs-vpn-panel.vercel.app/telecharger?platform=android";
+          if(state.updateUrl.endsWith("/telecharger")) state.updateUrl+="?platform=android";
+          document.getElementById("upd-lat").textContent="v"+(u.latest_version||"1.0.0");
+          document.getElementById("upd-chg").textContent=u.changelog||"—";
+          const hasNew=Boolean(u.update_available||u.must_update||u.warning_update);
+          document.getElementById("upd-dot").style.display=hasNew?"inline":"none";
+          document.getElementById("upd-dl-btn").style.display=hasNew?"inline-block":"none";
+          document.getElementById("upd-badge").textContent=u.must_update?"Obligatoire":(hasNew?"Disponible":"À jour");
+          const bu=document.getElementById("ban-upd");
+          if(u.warning_update){
+            const h=Math.floor((u.seconds_left||0)/3600),m=Math.floor(((u.seconds_left||0)%3600)/60);
+            bu.innerHTML=`⚠️ Mise à jour v${esc(u.latest_version)} obligatoire dans ${h}h ${m}m <a href="#" onclick="event.preventDefault();openUpd()">Mettre à jour</a>`;
+            bu.style.display="block";
+          } else bu.style.display="none";
+          document.getElementById("ov-update").style.display=u.must_update?"flex":"none";
+          if(u.must_update) document.getElementById("upd-txt").textContent=`Version ${u.latest_version} requise. ${u.changelog||''}`;
+        }
+        const ann=document.getElementById("ban-ann");
+        if(d.announcement){
+          let safe=String(d.announcement).replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi,"").replace(/\son\w+\s*=\s*(['"]).*?\1/gi,"").replace(/javascript:/gi,"");
+          if(!/<a\s/i.test(safe)) safe=safe.replace(/(https?:\/\/[^\s<]+)/gi,'<a href="$1">$1</a>');
+          ann.innerHTML=safe;ann.querySelectorAll("a[href]").forEach(a=>{a.onclick=(e)=>{e.preventDefault();AndroidVpn.openUrl(a.getAttribute("href"));};});
+          ann.style.display="block";
+        } else ann.style.display="none";
+        const dm=document.getElementById("ban-msg");
+        if(d.device_message){dm.textContent="💬 "+d.device_message;dm.style.display="block";} else dm.style.display="none";
+        if(typeof d.total_bytes==="number")state.panelTotalBytes=d.total_bytes;
+        if(typeof d.left_bytes==="number")state.panelLeftBytes=d.left_bytes;
+        if(d.configs){state.configs=d.configs;if(!state.activeCid&&state.configs.length)state.activeCid=state.configs[0].cid;renderConfigs();}
+        if(d.socials)applySocials(d.socials);
+      }
+    };
+    (()=>{
+      const init=JSON.parse(AndroidVpn.getInit());
+      state.hwid=init.hwid;state.configs=init.configs||[];state.activeCid=init.activeCid;
+      document.getElementById("hwid-short").textContent=init.hwid;
+      document.getElementById("info-hwid").textContent=init.hwid;
+      document.getElementById("info-mod").textContent=init.deviceModel;
+      document.getElementById("info-pan").textContent=init.panelUrl;
+      document.getElementById("ver-lbl").textContent="Android · v"+init.version;
+      document.getElementById("upd-cur").textContent="v"+init.version;
+      applySocials(init.socials||{});
+      renderConfigs();initSig();
+      addLog("Synchronisation avec "+init.panelUrl+"...","info");
+      AndroidVpn.hello();
+    })();
+  </script>
+</body>
+</html>

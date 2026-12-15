@@ -1,0 +1,275 @@
+package com.devsdylan.devsvpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import hev.sockstun.TProxyService
+import org.json.JSONObject
+import java.io.File
+import java.util.Timer
+import java.util.TimerTask
+
+class DevsVpnService : VpnService() {
+
+    companion object {
+        const val ACTION_CONNECT = "com.devsdylan.devsvpn.CONNECT"
+        const val ACTION_DISCONNECT = "com.devsdylan.devsvpn.DISCONNECT"
+        const val EXTRA_CID = "cid"
+        const val SOCKS_PORT = 10808
+
+        @Volatile var isRunning = false
+        @Volatile var activeCid: Long? = null
+        @Volatile var activeName: String = ""
+        @Volatile var connectedAt: Long = 0L
+        @Volatile var rxBytes: Long = 0L
+        @Volatile var txBytes: Long = 0L
+        @Volatile var downBps: Long = 0L
+        @Volatile var upBps: Long = 0L
+
+        var onLog: ((String, String) -> Unit)? = null
+        var onStateChange: ((Boolean, Long?, String) -> Unit)? = null
+        var onStatsTick: (() -> Unit)? = null
+    }
+
+    private var tunFd: ParcelFileDescriptor? = null
+    private var relay: PayloadRelay? = null
+    private var sshSocks: SshSocksServer? = null
+    private var statsTimer: Timer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var manualDisconnect = false
+    @Volatile private var retryAttempt = 0
+    private var lastRx = 0L
+    private var lastTx = 0L
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_DISCONNECT -> {
+                manualDisconnect = true
+                disconnect()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_CONNECT -> {
+                val cid = intent.getLongExtra(EXTRA_CID, -1L)
+                if (cid > 0) {
+                    manualDisconnect = false
+                    retryAttempt = 0
+                    val notif = buildNotif("Connexion en cours...")
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        startForeground(1, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                    } else {
+                        startForeground(1, notif)
+                    }
+                    Thread { connect(cid) }.start()
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun log(msg: String, lvl: String = "info") {
+        val cb = onLog
+        if (cb != null) cb.invoke(msg, lvl) else android.util.Log.d("DevsVpn", "[$lvl] $msg")
+    }
+
+    private fun connect(cid: Long) {
+        disconnect(notify = false)
+        try {
+            val store = ConfigStore.load(this)
+            val arr = store.optJSONArray("configs")
+            var blob: String? = null
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    if (o.optLong("cid") == cid) {
+                        blob = o.optString("blob", "")
+                        break
+                    }
+                }
+            }
+            if (blob.isNullOrEmpty()) throw IllegalStateException("Configuration introuvable")
+            val cfg = DevsCrypto.decryptBlob(blob, DevsCrypto.getHwid(this))
+            val name = cfg.optString("name", "Devs-Vpn")
+            val host = cfg.optString("host", "")
+            val port = cfg.optInt("port", 22)
+            val user = cfg.optString("user", "")
+            val pass = cfg.optString("pass", "")
+            val payload = cfg.optString("payload", "")
+            val sni = cfg.optString("sni", "")
+            val mode = cfg.optString("mode", "tcp")
+
+            log("Connexion à $name...", "info")
+            var targetHost = host
+            var targetPort = port
+            if (payload.isNotEmpty() || sni.isNotEmpty() || mode == "tcp") {
+                val r = PayloadRelay(this, host, port, sni, mode, payload) { m, l -> log(m, l) }
+                targetPort = r.start()
+                targetHost = "127.0.0.1"
+                relay = r
+                log("Relais ${if (sni.isNotEmpty()) "TLS/SNI" else "Payload TCP"} prêt sur :$targetPort", "info")
+            }
+
+            log("Authentification SSH en cours...", "info")
+            val ssh = SshSocksServer(this, targetHost, targetPort, user, pass, SOCKS_PORT)
+            ssh.start()
+            sshSocks = ssh
+
+            val builder = Builder()
+                .setSession("Devs-Vpn")
+                .setMtu(8500)
+                .addAddress("10.8.0.2", 24)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer("198.18.0.2")
+            if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
+            try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
+            val fd = builder.establish() ?: throw IllegalStateException("Impossible de créer l'interface TUN")
+            tunFd = fd
+
+            val ymlFile = File(filesDir, "hev-tunnel.yml")
+            ymlFile.writeText(
+                "tunnel:\n  mtu: 8500\n" +
+                "socks5:\n  port: $SOCKS_PORT\n  address: '127.0.0.1'\n  udp: 'udp'\n  pipeline: true\n" +
+                "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n" +
+                "misc:\n  task-stack-size: 81920\n  tcp-buffer-size: 131072\n  connect-timeout: 10000\n  tcp-read-write-timeout: 300000\n  limit-nofile: 65535\n"
+            )
+            val tStarted = TProxyService.TProxyStartService(ymlFile.absolutePath, fd.fd)
+            if (!tStarted) {
+                throw IllegalStateException("Échec démarrage TUN natif (TProxyService)")
+            }
+
+            isRunning = true
+            retryAttempt = 0
+            activeCid = cid
+            activeName = name
+            connectedAt = System.currentTimeMillis()
+            rxBytes = 0L; txBytes = 0L; lastRx = 0L; lastTx = 0L
+            try {
+                val pm = getSystemService(PowerManager::class.java)
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DevsVpn:TunnelLock").apply {
+                    setReferenceCounted(false)
+                    acquire(12 * 3600 * 1000L)
+                }
+            } catch (_: Exception) {}
+            store.put("activeCid", cid)
+            ConfigStore.save(this, store)
+
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(1, buildNotif("Connecté · $name"))
+            onStateChange?.invoke(true, cid, name)
+            log("✅ VPN Connecté ($name · TUN actif)", "ok")
+
+            statsTimer = Timer().apply {
+                scheduleAtFixedRate(object : TimerTask() {
+                    override fun run() {
+                        if (!isRunning) return
+                        if (sshSocks?.isAlive() != true || !TProxyService.TProxyIsRunning()) {
+                            val retryCid = activeCid
+                            if (!manualDisconnect && retryCid != null) {
+                                scheduleReconnect(retryCid, "Coupure détectée")
+                            } else {
+                                log("⚠️ Tunnel SSH fermé par le serveur", "warn")
+                                disconnect(notify = true)
+                                stopSelf()
+                            }
+                            return
+                        }
+                        try {
+                            var curTx = sshSocks?.txCounter?.get() ?: 0L
+                            var curRx = sshSocks?.rxCounter?.get() ?: 0L
+                            val st = TProxyService.TProxyGetStats()
+                            if (st != null && st.size >= 4) {
+                                curTx = maxOf(curTx, st[1])
+                                curRx = maxOf(curRx, st[3])
+                            }
+                            txBytes = curTx
+                            rxBytes = curRx
+                            downBps = maxOf(0L, rxBytes - lastRx)
+                            upBps = maxOf(0L, txBytes - lastTx)
+                            lastRx = rxBytes
+                            lastTx = txBytes
+                            onStatsTick?.invoke()
+                        } catch (_: Exception) {}
+                    }
+                }, 1000L, 1000L)
+            }
+        } catch (e: Exception) {
+            val msg = e.message ?: "Erreur inconnue"
+            log("Échec connexion : $msg", "err")
+            val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) || msg.contains("introuvable", true)
+            if (!manualDisconnect && !isAuthErr && retryAttempt < 5) {
+                scheduleReconnect(cid, "Nouvel essai")
+            } else {
+                retryAttempt = 0
+                disconnect(notify = true)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun scheduleReconnect(cid: Long, reason: String) {
+        retryAttempt += 1
+        val delays = longArrayOf(1500L, 3000L, 5000L, 8000L, 12000L)
+        val waitMs = delays[minOf(retryAttempt - 1, delays.lastIndex)]
+        log("⚠️ $reason — reconnexion (${retryAttempt}/5) dans ${waitMs / 1000.0}s...", "warn")
+        disconnect(notify = true)
+        Thread {
+            try { Thread.sleep(waitMs) } catch (_: Exception) {}
+            if (!manualDisconnect) connect(cid)
+        }.start()
+    }
+
+    private fun disconnect(notify: Boolean = true) {
+        statsTimer?.cancel(); statsTimer = null
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
+        try { TProxyService.TProxyStopService() } catch (_: Exception) {}
+        try { tunFd?.close() } catch (_: Exception) {}
+        tunFd = null
+        try { sshSocks?.stop() } catch (_: Exception) {}
+        sshSocks = null
+        try { relay?.stop() } catch (_: Exception) {}
+        relay = null
+        isRunning = false
+        connectedAt = 0L
+        downBps = 0L; upBps = 0L
+        if (notify) onStateChange?.invoke(false, null, "")
+    }
+
+    private fun buildNotif(text: String): Notification {
+        val chanId = "devs_vpn_channel"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(chanId, "Devs-Vpn Tunnel", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, chanId) else Notification.Builder(this)
+        return b.setContentTitle("Devs-Vpn")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onRevoke() {
+        manualDisconnect = true
+        disconnect(notify = true)
+        stopSelf()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        manualDisconnect = true
+        disconnect(notify = true)
+        super.onDestroy()
+    }
+}

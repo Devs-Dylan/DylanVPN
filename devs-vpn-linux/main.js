@@ -18,8 +18,8 @@ const CODE_PEPPER = process.env.CODE_PEPPER || "DevsVpn_2026_Pepper_9xK4mQ2z";
 const APP_VERSION = app.getVersion() || "1.0.0";
 const SOCKS_PORT = 10808;
 const MAX_HEADER_BYTES = 16384;
-const SOCKET_HWM = 262144;
-const HANDSHAKE_TIMEOUT_MS = 15000;
+const SOCKET_HWM = 524288;
+const HANDSHAKE_TIMEOUT_MS = 10000;
 const MAX_CONFIGS = 200;
 
 let win = null;
@@ -34,6 +34,8 @@ let connectedAt = null;
 let manualDisconnect = false;
 let autoReconnectEnabled = true;
 let reconnectTimer = null;
+let reconnectAttempts = 0;
+let isConnecting = false;
 let systemProxyEnabled = true;
 
 let rxBytes = 0;
@@ -294,7 +296,7 @@ function startRelay(cfg) {
       let headerBuf = Buffer.alloc(0);
       const hsTimer = setTimeout(() => {
         if (!handshaked) {
-          logUI(`Timeout relais (${HANDSHAKE_TIMEOUT_MS / 1000}s) : aucune réponse de ${cfg.host}:${portNum}`, "err");
+          logUI(`Timeout relais (${HANDSHAKE_TIMEOUT_MS / 1000}s) : serveur injoignable`, "err");
           remote.destroy();
           clientSock.destroy();
         }
@@ -307,8 +309,8 @@ function startRelay(cfg) {
         if (extra && extra.length) clientSock.write(extra);
         clientSock.on("data", (buf) => { txBytes += buf.length; });
         remote.on("data", (buf) => { rxBytes += buf.length; });
-        pipeline(clientSock, remote, () => {});
-        pipeline(remote, clientSock, () => {});
+        pipeline(clientSock, remote, () => { remote.destroy(); });
+        pipeline(remote, clientSock, () => { clientSock.destroy(); });
         clientSock.resume();
       };
 
@@ -355,24 +357,31 @@ function startRelay(cfg) {
             return;
           }
           const str = headerBuf.toString("utf8");
-          const end101 = str.match(/HTTP\/1\.[01]\s+101[^\r\n]*[\s\S]*?\r\n\r\n/i);
-          if (end101) {
+          const endOk = str.match(/HTTP\/1\.[01]\s+(?:101|200)[^\r\n]*[\s\S]*?\r\n\r\n/i);
+          if (endOk) {
             remote.removeListener("data", onHsData);
-            const matchEnd = Buffer.byteLength(str.slice(0, end101.index + end101[0].length), "utf8");
-            logUI(`Réponse proxy : ${end101[0].split(/\r?\n/)[0]}`, "ok");
+            const matchEnd = Buffer.byteLength(str.slice(0, endOk.index + endOk[0].length), "utf8");
+            logUI(`Réponse proxy : ${endOk[0].split(/\r?\n/)[0]}`, "ok");
             finishHandshake(headerBuf.subarray(matchEnd));
           }
         };
         remote.on("data", onHsData);
+        remote.once("close", () => {
+          if (!handshaked && headerBuf && headerBuf.length) {
+            const first = headerBuf.toString("utf8").split(/\r?\n/).find((l) => l.trim());
+            if (first && !manualDisconnect) logUI(`Connexion fermée (${first})`, "warn");
+          }
+        });
       });
 
       clientSock.setNoDelay(true);
+      clientSock.setKeepAlive(true, 5000);
       remote.setNoDelay(true);
-      remote.setKeepAlive(true, 10000);
+      remote.setKeepAlive(true, 5000);
 
       remote.on("error", (e) => {
         clearTimeout(hsTimer);
-        if (!manualDisconnect) logUI(`Erreur relais (${cfg.host}:${portNum}) : ${e.message}`, isConnected ? "warn" : "err");
+        if (!manualDisconnect) logUI(`Erreur relais : ${e.message}`, isConnected ? "warn" : "err");
         clientSock.destroy();
       });
       clientSock.on("error", () => {
@@ -389,15 +398,37 @@ function startRelay(cfg) {
 }
 
 async function connectConfig(cid) {
+  if (isConnecting) return;
+  isConnecting = true;
   manualDisconnect = false;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  try {
+    await connectConfigInner(cid);
+  } catch (e) {
+    const msg = String(e && e.message ? e.message : e);
+    const isAuth = /permission denied|auth fail|introuvable/i.test(msg);
+    if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 4) {
+      const delayMs = 1000 * Math.pow(2, reconnectAttempts);
+      reconnectAttempts++;
+      logUI(`${msg} — nouvel essai (${reconnectAttempts}/4) dans ${Math.round(delayMs / 1000)}s...`, "warn");
+      reconnectTimer = setTimeout(() => { connectConfig(cid).catch(() => {}); }, delayMs);
+    } else {
+      reconnectAttempts = 0;
+      throw e;
+    }
+  } finally {
+    isConnecting = false;
+  }
+}
+
+async function connectConfigInner(cid) {
   cleanupTunnel(false);
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === cid);
   if (!entry) throw new Error("Configuration introuvable");
   const cfg = decryptBlob(entry.blob);
 
-  logUI(`Connexion à ${cfg.name} (${cfg.host}:${cfg.port})...`);
+  logUI(`Connexion à ${cfg.name}...`);
   let targetHost = cfg.host;
   let targetPort = Number(cfg.port) || 22;
 
@@ -417,15 +448,18 @@ async function connectConfig(cid) {
     "-o", "ExitOnForwardFailure=yes",
     "-o", "LogLevel=ERROR",
     "-o", "Compression=no",
-    "-c", "chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com",
+    "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
+    "-o", "ConnectTimeout=10",
+    "-o", "IPQoS=lowdelay",
     "-o", "TCPKeepAlive=yes",
-    "-o", "ServerAliveInterval=10",
+    "-o", "ServerAliveInterval=5",
     "-o", "ServerAliveCountMax=3",
     "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
     "-p", String(targetPort),
     `${cfg.user}@${targetHost}`,
   ];
 
+  let sshAuthDenied = false;
   sshProc = spawn("/usr/bin/ssh", args, {
     env: { ...process.env, DISPLAY: ":0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -434,6 +468,7 @@ async function connectConfig(cid) {
   sshProc.stderr.on("data", (d) => {
     const txt = d.toString().trim();
     if (!txt || txt.includes("Permanently added") || txt.includes("open failed")) return;
+    if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
     logUI(txt, "warn");
   });
 
@@ -443,8 +478,10 @@ async function connectConfig(cid) {
     if (wasConnected || wasCid === cid) {
       cleanupTunnel(false);
       if (!manualDisconnect && autoReconnectEnabled && wasConnected && wasCid) {
-        logUI("Coupure détectée — reconnexion automatique dans 2s...", "warn");
-        reconnectTimer = setTimeout(() => { connectConfig(wasCid).catch(() => {}); }, 2000);
+        const delayMs = Math.min(15000, 2000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
+        reconnectAttempts++;
+        logUI(`Coupure détectée — reconnexion automatique dans ${Math.round(delayMs / 1000)}s...`, "warn");
+        reconnectTimer = setTimeout(() => { connectConfig(wasCid).catch(() => {}); }, delayMs);
       }
     }
   });
@@ -457,7 +494,7 @@ async function connectConfig(cid) {
     const deadline = Date.now() + 20000;
     const probe = () => {
       if (done || !sshProc || sshProc.exitCode !== null) {
-        if (!done) { done = true; reject(new Error("Échec de l'authentification SSH")); }
+        if (!done) { done = true; reject(new Error(sshAuthDenied ? "Permission denied (identifiants SSH)" : "Connexion SSH interrompue")); }
         return;
       }
       const s = net.connect({ host: "127.0.0.1", port: SOCKS_PORT }, () => {
@@ -478,6 +515,7 @@ async function connectConfig(cid) {
 
   isConnected = true;
   connectedAt = Date.now();
+  setTimeout(() => { if (isConnected) reconnectAttempts = 0; }, 15000);
   store.activeCid = cid;
   saveStore(store);
   setGnomeProxy(true);

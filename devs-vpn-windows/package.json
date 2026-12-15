@@ -1,0 +1,31 @@
+{
+  "name": "devs-vpn",
+  "version": "1.1.0",
+  "description": "Devs-Vpn Desktop Client for Windows",
+  "main": "main.js",
+  "author": "Devs-Dylan <yomec774@gmail.com>",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.devsdylan.devsvpn",
+    "productName": "Devs-Vpn",
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}
