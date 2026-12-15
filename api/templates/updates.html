@@ -7,9 +7,9 @@
 
 <div class="grid g3">
   {% for plat, title, icon, placeholder in [
-    ('android', 'Android (.apk)', '🤖', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/DevsVpn.apk'),
-    ('ubuntu', 'Ubuntu / Linux (.deb)', '🐧', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/devs-vpn_amd64.deb'),
-    ('windows', 'Windows (.exe)', '🪟', 'https://github.com/Devs-Dylan/Devs-Vpn/releases/latest/download/DevsVpn-Setup.exe')
+    ('android', 'Android (.apk)', '🤖', 'https://github.com/Devs-Dylan/DylanVPN/releases/latest/download/DevsVpn.apk'),
+    ('ubuntu', 'Ubuntu / Linux (.AppImage)', '🐧', 'https://github.com/Devs-Dylan/DylanVPN/releases/latest/download/Devs-Vpn-1.1.0.AppImage'),
+    ('windows', 'Windows (.exe)', '🪟', 'https://github.com/Devs-Dylan/DylanVPN/releases/latest/download/DevsVpn-Setup.exe')
   ] %}
   {% set u = rows.get(plat, {}) %}
   <div class="card">
@@ -26,6 +26,13 @@
       </div>
       <div class="f"><label>URL de téléchargement</label><input name="download_url" value="{{ u.get('download_url', '') }}" placeholder="{{ placeholder }}"></div>
       <div class="f"><label>Notes de version (changelog)</label><input name="changelog" value="{{ u.get('changelog', '') }}" placeholder="Corrections et nouveaux protocoles"></div>
+      <div class="f">
+        <label>Délai avant blocage obligatoire (heures · 0 = immédiat)</label>
+        <input name="deadline_hours" type="number" min="0" max="720" value="0" placeholder="Ex. 24">
+        {% if u.get('deadline_at') %}
+        <span class="m" style="font-size:11px">Échéance actuelle : {{ u.get('deadline_at')|ts }}</span>
+        {% endif %}
+      </div>
       <div class="f">
         <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
           <input type="checkbox" name="force_update" value="1" {{ 'checked' if u.get('force_update') else '' }} style="width:auto;margin:0">

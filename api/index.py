@@ -487,13 +487,21 @@ def get_update_info(platform, cur_ver=""):
         return None
     below_min = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["min_version"]))
     below_latest = bool(cur_ver and _ver_tuple(cur_ver) < _ver_tuple(u["latest_version"]))
-    must_update = bool(u["force_update"] and (below_latest or below_min)) or below_min
+    deadline_at = int(u["deadline_at"] or 0)
+    needs_update = bool(u["force_update"] and (below_latest or below_min)) or below_min
+    grace_active = bool(needs_update and deadline_at > 0 and now_sec() < deadline_at)
+    must_update = bool(needs_update and not grace_active)
+    warning_update = bool(needs_update and grace_active)
     return {
         "platform": plat,
         "latest_version": u["latest_version"],
         "min_version": u["min_version"],
         "force_update": bool(u["force_update"]),
+        "update_available": below_latest,
+        "warning_update": warning_update,
         "must_update": must_update,
+        "deadline_at": deadline_at,
+        "seconds_left": max(0, deadline_at - now_sec()) if grace_active else 0,
         "download_url": u["download_url"],
         "changelog": u["changelog"],
     }
@@ -589,6 +597,8 @@ def api_hello():
     plat = (j.get("platform") or "").strip().lower()
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
+    if upd and upd.get("must_update"):
+        force_disc = True
     assigned = get_assigned_configs(hwid)
     return jsonify(
         ok=True, update=upd, assigned_configs=assigned, socials=get_socials(),
@@ -782,6 +792,8 @@ def api_sync():
     plat = (j.get("platform") or "").strip().lower()
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
+    if upd and upd.get("must_update"):
+        force_disc = True
     assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
     d_final = device(hwid)
     return jsonify(
@@ -1372,13 +1384,15 @@ def updates():
             force_u = bool(f.get("force_update"))
             dl_url = (f.get("download_url") or "").strip()[:400]
             changelog = (f.get("changelog") or "").strip()[:500]
+            dl_hours = parse_int(f.get("deadline_hours"), 0, 0, 720)
+            dl_at = (now_sec() + dl_hours * 3600) if dl_hours > 0 else 0
             db().execute(
-                "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,updated_at) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
+                "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,deadline_at,updated_at) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
                 "latest_version=EXCLUDED.latest_version, min_version=EXCLUDED.min_version, "
                 "force_update=EXCLUDED.force_update, download_url=EXCLUDED.download_url, "
-                "changelog=EXCLUDED.changelog, updated_at=EXCLUDED.updated_at",
-                (plat, latest_v, min_v, force_u, dl_url, changelog, now_sec()),
+                "changelog=EXCLUDED.changelog, deadline_at=EXCLUDED.deadline_at, updated_at=EXCLUDED.updated_at",
+                (plat, latest_v, min_v, force_u, dl_url, changelog, dl_at, now_sec()),
             )
             audit("MAJ App configurée", plat, f"v{latest_v} (obligatoire={force_u})")
             db().commit()

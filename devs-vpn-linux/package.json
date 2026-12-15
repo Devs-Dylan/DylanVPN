@@ -1,0 +1,27 @@
+{
+  "name": "devs-vpn",
+  "version": "1.1.0",
+  "description": "Devs-Vpn Desktop Client for Linux (AppImage)",
+  "main": "main.js",
+  "author": "Devs-Dylan <yomec774@gmail.com>",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --linux AppImage"
+  },
+  "build": {
+    "appId": "com.devsdylan.devsvpn",
+    "productName": "Devs-Vpn",
+    "afterPack": "build/afterPack.js",
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "executableArgs": ["--no-sandbox"]
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}
