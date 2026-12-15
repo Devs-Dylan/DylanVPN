@@ -390,15 +390,15 @@ def lock(payload, hwid):
 
 
 def lock_v2(payload):
-    """Chiffrement multicouche propriétaire : zlib(9) -> ChaCha20-Poly1305 -> AES-256-GCM (clés HMAC-SHA512)."""
+    """Chiffrement multicouche propriétaire : zlib(9) -> AES-256-GCM (inner) -> AES-256-GCM (outer) avec clés HMAC-SHA512."""
     salt = secrets.token_bytes(16)
     nonce1 = secrets.token_bytes(12)
     nonce2 = secrets.token_bytes(12)
-    k_inner = hmac.new(PEPPER.encode(), salt + b":CHACHA20", hashlib.sha512).digest()[:32]
-    k_outer = hmac.new(PEPPER.encode(), salt + b":AESGCM", hashlib.sha512).digest()[:32]
+    k_inner = hmac.new(PEPPER.encode(), salt + b":INNER256", hashlib.sha512).digest()[:32]
+    k_outer = hmac.new(PEPPER.encode(), salt + b":OUTER256", hashlib.sha512).digest()[:32]
     raw = json.dumps(payload, separators=(",", ":")).encode()
     comp = zlib.compress(raw, 9)
-    inner_ct = ChaCha20Poly1305(k_inner).encrypt(nonce1, comp, b"DV2-INNER")
+    inner_ct = AESGCM(k_inner).encrypt(nonce1, comp, b"DV2-INNER")
     outer_ct = AESGCM(k_outer).encrypt(nonce2, inner_ct, b"DV2-OUTER")
     packet = b"DV2" + salt + nonce1 + nonce2 + outer_ct
     return "devsvpn://" + base64.urlsafe_b64encode(packet).decode().rstrip("=")
