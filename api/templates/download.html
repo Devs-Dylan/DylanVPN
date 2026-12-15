@@ -33,12 +33,12 @@
       <p class="sub">Centre officiel de téléchargement &amp; mises à jour</p>
     </div>
 
-    <div class="grid">
+    <div class="grid" {% if only_plat %}style="max-width:440px;margin:0 auto"{% endif %}>
       {% for plat, title, icon, desc in [
         ('ubuntu', 'Linux (AppImage)', '🐧', 'Remplacez simplement votre ancien fichier .AppImage par la nouvelle version.'),
         ('android', 'Android (.apk)', '🤖', 'Installez par-dessus votre application existante pour conserver vos configurations.'),
         ('windows', 'Windows (.exe)', '🪟', 'Lancez l\'installeur pour mettre à jour votre client Windows.')
-      ] %}
+      ] if (not only_plat or only_plat == plat) %}
       {% set u = rows.get(plat, {}) %}
       {% set url = u.get('download_url', '') %}
       {% set is_self = ('/telecharger' in url or '/download' in url) %}

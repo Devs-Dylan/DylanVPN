@@ -1682,8 +1682,11 @@ def client_file(token):
 @app.get("/telecharger.html")
 @app.get("/download")
 def telecharger():
+    plat = (request.args.get("platform") or "").strip().lower()
+    if plat not in ("ubuntu", "android", "windows"):
+        plat = ""
     rows = {r["platform"]: dict(r) for r in query_all("SELECT * FROM app_updates")}
-    return render_template("download.html", rows=rows)
+    return render_template("download.html", rows=rows, only_plat=plat)
 
 
 if __name__ == "__main__":

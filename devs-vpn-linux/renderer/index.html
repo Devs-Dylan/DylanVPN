@@ -714,7 +714,10 @@
       const dlBtn = document.getElementById("upd-dl-btn");
       const dot = document.getElementById("upd-dot");
       if(u){
-        state.updateUrl = u.download_url || "https://devs-vpn-panel.vercel.app/telecharger";
+        state.updateUrl = (u.download_url && !/github\.com/i.test(u.download_url)) ? u.download_url : "https://devs-vpn-panel.vercel.app/telecharger?platform=ubuntu";
+        if(state.updateUrl.endsWith("/telecharger") || state.updateUrl.endsWith("/download")){
+          state.updateUrl += "?platform=ubuntu";
+        }
         document.getElementById("upd-lat-ver").textContent = "v" + (u.latest_version || "1.0.0");
         document.getElementById("upd-min-ver").textContent = "v" + (u.min_version || "1.0.0");
         document.getElementById("upd-changelog").textContent = u.changelog || "Aucune note de version.";
