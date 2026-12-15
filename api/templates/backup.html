@@ -29,11 +29,36 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="save_notice" value="1">
       <div class="f">
-        <label>Message d'annonce (laisser vide pour désactiver)</label>
-        <input name="announcement" value="{{ announcement }}" placeholder="Ex. Maintenance serveur France ce soir à 02h00">
+        <label>Message d'annonce (HTML, CSS inline, emojis et liens supportés — laisser vide pour désactiver)</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <button type="button" class="ib" onclick="insAnn('📢 <b>Info :</b> ')">📢 Info</button>
+          <button type="button" class="ib" onclick="insAnn('🎁 <span style=&quot;color:#00e5ff;font-weight:700&quot;>Cadeau :</span> ')">🎁 Cadeau</button>
+          <button type="button" class="ib" onclick="insAnn('<a href=&quot;https://t.me/devsvpn&quot; style=&quot;color:#00e5ff;text-decoration:underline&quot;>Rejoindre Telegram</a>')">🔗 Lien</button>
+        </div>
+        <textarea id="ann-in" name="announcement" rows="6" oninput="updAnnPrev()" placeholder="Ex. 📢 <b>Nouveau serveur dispo !</b> <a href=&quot;https://...&quot;>Voir ici</a>">{{ announcement }}</textarea>
+      </div>
+      <div style="margin-bottom:14px">
+        <label style="font-size:11px;color:var(--mut);text-transform:uppercase;display:block;margin-bottom:6px">Aperçu en direct</label>
+        <div id="ann-prev" style="padding:10px 14px;border-radius:12px;background:rgba(0,229,255,.10);border:1px solid rgba(0,229,255,.35);font-size:13px;min-height:40px"></div>
       </div>
       <button class="btn full">Enregistrer l'annonce</button>
     </form>
   </div>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+function insAnn(snippet){
+  var el = document.getElementById('ann-in');
+  var s = el.selectionStart || el.value.length, e = el.selectionEnd || el.value.length;
+  el.value = el.value.slice(0, s) + snippet + el.value.slice(e);
+  el.focus(); updAnnPrev();
+}
+function updAnnPrev(){
+  var raw = document.getElementById('ann-in').value || '';
+  var clean = raw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '');
+  document.getElementById('ann-prev').innerHTML = clean || '<span class="m">Aucune annonce active</span>';
+}
+updAnnPrev();
+</script>
 {% endblock %}
