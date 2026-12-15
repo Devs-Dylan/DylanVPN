@@ -916,6 +916,19 @@ def servers():
             db().execute("UPDATE configs SET state='srvdel', online_ts=0 WHERE server_id=%s AND revoked=FALSE AND state!='revoque'", (sid,))
             db().execute("DELETE FROM servers WHERE id=%s", (sid,))
             audit("Serveur supprimé", f"ID {sid}")
+        elif f.get("migrate_from") and f.get("migrate_to"):
+            src_id = parse_int(f.get("migrate_from"), 0)
+            dst_id = parse_int(f.get("migrate_to"), 0)
+            dst = query_one("SELECT id, name FROM servers WHERE id=%s", (dst_id,))
+            if dst and src_id and src_id != dst_id:
+                now = now_sec()
+                cur = db().execute(
+                    "UPDATE configs SET server_id=%s, server_name=%s, state='actif', rev=COALESCE(rev,1)+1 "
+                    "WHERE server_id=%s AND revoked=FALSE AND state NOT IN ('revoque','expire','epuise') "
+                    "AND (expires=0 OR expires>%s) AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)",
+                    (dst["id"], dst["name"], src_id, now),
+                )
+                audit("Migration clients", f"Serveur #{src_id} -> {dst['name']} (#{dst['id']})", f"{cur.rowcount} config(s)")
         elif f.get("tog"):
             sid = parse_int(f["tog"], 0)
             db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s", (sid,))

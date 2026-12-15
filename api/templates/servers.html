@@ -10,7 +10,16 @@
 
 <div class="card {{ '' if e else 'hide' }}" id="addbox">
   <h2>{{ 'Modifier le serveur' if e else 'Nouveau serveur VPN' }}</h2>
-  <form method="post">
+  {% if not e %}
+  <div class="f" style="background:rgba(0,229,255,.05);border:1px dashed rgba(0,229,255,.3);border-radius:12px;padding:12px;margin-bottom:14px">
+    <label style="color:var(--ac)">📋 Coller une config brute (SSH Extracted Info / HTTP Injector / host:port@user:pass)</label>
+    <textarea id="raw-srv-in" rows="4" placeholder="Collez ici le bloc complet (NAME, HOST, PORT, USER, PASS, PAYLOAD...) ou host:port@user:pass" style="width:100%;margin-top:6px"></textarea>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px">
+      <button type="button" class="btn sec" onclick="parseRawServer()">⚡ Remplir automatiquement</button>
+    </div>
+  </div>
+  {% endif %}
+  <form method="post" id="srv-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     {% if e %}<input type="hidden" name="sid" value="{{ e.id }}">{% endif %}
     <div class="grid g2">
@@ -61,10 +70,72 @@
     </tbody>
   </table>
 </div>
+
+{% if rows|length >= 2 %}
+<div class="card" style="margin-top:16px">
+  <h2>🔄 Basculer les clients actifs vers un nouveau serveur</h2>
+  <p class="sub" style="margin:0 0 12px">Si un serveur lâche alors que des clients ont encore du quota et une date valide, migrez leurs configs en 1 clic : leurs apps Linux/Android recevront automatiquement le nouveau serveur à la prochaine synchro (15s).</p>
+  <form method="post" onsubmit="return confirm('Migrer toutes les configs actives (non expirées et quota non épuisé) vers le serveur de destination ?')" class="grid g3" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="f">
+      <label>Serveur source (en panne)</label>
+      <select name="migrate_from" required>
+        {% for s in rows %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }}:{{ s.port }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="f">
+      <label>Nouveau serveur de secours</label>
+      <select name="migrate_to" required>
+        {% for s in rows %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }}:{{ s.port }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="f">
+      <button class="btn full">Migrer les clients actifs</button>
+    </div>
+  </form>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script>
+function parseRawServer(){
+  var raw = (document.getElementById('raw-srv-in').value || '').trim();
+  if(!raw){ toast('Collez une configuration d\'abord'); return; }
+  var form = document.getElementById('srv-form');
+  var pick = function(re){
+    var m = raw.match(re);
+    return m ? m[1].trim() : '';
+  };
+  var name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
+  var host = pick(/(?:IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
+  var port = pick(/PORT\s*:\s*(\d+)/i);
+  var user = pick(/USER(?:NAME)?\s*:\s*([^\r\n]+)/i);
+  var pass = pick(/PASS(?:WORD)?\s*:\s*([^\r\n]+)/i);
+  var sni = pick(/SNI\s*:\s*([^\r\n]+)/i);
+  var inject = pick(/INJECT\s*:\s*([^\r\n]+)/i);
+  var payMatch = raw.match(/PAYLOAD\s*:\s*[\r\n]+([^\r\n]+)/i) || raw.match(/PAYLOAD\s*:\s*([^\r\n]+)/i);
+  var payload = payMatch ? payMatch[1].trim() : '';
+
+  var readyMatch = raw.match(/([a-zA-Z0-9.-]+):(\d+)@([^:\s]+):([^\s,]+)/);
+  if(readyMatch){
+    if(!host) host = readyMatch[1];
+    if(!port) port = readyMatch[2];
+    if(!user) user = readyMatch[3];
+    if(!pass) pass = readyMatch[4];
+  }
+
+  if(name) form.name.value = name;
+  if(!form.country.value) form.country.value = 'CM';
+  if(host) form.host.value = host;
+  if(port) form.port.value = port;
+  if(user) form.user.value = user;
+  if(pass) form.pass.value = pass;
+  if(sni && !/^\(vide/i.test(sni)) form.sni.value = sni;
+  if(payload) form.payload.value = payload;
+  if(payload || /payload/i.test(inject)) form.mode.value = 'tcp';
+  toast('Champs remplis automatiquement — vérifiez et enregistrez !');
+}
 function probeSrv(id, btn){
   var old = btn.textContent; btn.textContent = '...';
   fetch('/servers/probe/' + id, {method:'POST', credentials:'same-origin'})
