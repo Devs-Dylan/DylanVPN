@@ -198,6 +198,7 @@ async function apiPost(endpoint, body) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
   });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, data };
@@ -264,6 +265,11 @@ function cleanupTunnel(isManual = false) {
   isConnected = false;
   connectedAt = null;
   activeCid = null;
+  rxBytes = 0;
+  txBytes = 0;
+  lastRx = 0;
+  lastTx = 0;
+  reportedBytes = 0;
   sendToUI("tunnel-state", { connected: false, socksPort: SOCKS_PORT });
 }
 
@@ -612,7 +618,6 @@ async function doSync() {
   const totalNow = rxBytes + txBytes;
   if (totalNow < reportedBytes) reportedBytes = 0;
   const delta = Math.max(0, totalNow - reportedBytes);
-  reportedBytes = totalNow;
 
   try {
     const { status, data } = await apiPost("/api/sync", {
@@ -626,6 +631,9 @@ async function doSync() {
       connected: isConnected,
       device: os.hostname(),
     });
+    if (status === 200 && data && data.ok) {
+      reportedBytes = totalNow;
+    }
     if (status === 403 || data.force_disconnect) {
       if (isConnected) {
         logUI(data.error || "Déconnexion demandée par le serveur", "warn");

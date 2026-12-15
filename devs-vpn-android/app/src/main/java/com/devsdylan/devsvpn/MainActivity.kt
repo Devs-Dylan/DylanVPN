@@ -233,7 +233,6 @@ class MainActivity : AppCompatActivity() {
             val totalNow = DevsVpnService.rxBytes + DevsVpnService.txBytes
             if (totalNow < reportedBytes) reportedBytes = 0L
             val delta = maxOf(0L, totalNow - reportedBytes)
-            reportedBytes = totalNow
 
             val (status, data) = apiPost("/api/sync", JSONObject().apply {
                 put("hwid", hwid)
@@ -246,6 +245,9 @@ class MainActivity : AppCompatActivity() {
                 put("connected", DevsVpnService.isRunning)
                 put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
             })
+            if (status == 200 && data.optBoolean("ok")) {
+                reportedBytes = totalNow
+            }
             if (status == 403 || data.optBoolean("force_disconnect")) {
                 if (DevsVpnService.isRunning) {
                     emitLog(data.optString("error", "Déconnexion demandée par le serveur"), "warn")
