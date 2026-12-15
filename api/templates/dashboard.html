@@ -56,7 +56,8 @@
 
 <div class="grid g4" style="margin-bottom:18px">
   <div class="gauge-card">
-    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-quota-c" class="fg" cx="40" cy="40" r="32" stroke="var(--ac)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * q.pct / 100) }}"/></svg><span id="g-quota-t">{{ q.pct }}%</span></div>
+    {% set q_vis = 2.0 if (q.used and q.pct < 2) else q.pct %}
+    <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle id="g-quota-c" class="fg" cx="40" cy="40" r="32" stroke="var(--ac)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * q_vis / 100) }}"/></svg><span id="g-quota-t">{{ '<0.01' if (q.used and q.pct < 0.01) else q.pct }}%</span></div>
     <div class="gmeta"><small>Trafic Global</small><b id="g-quota-b">{{ q.used_fmt }}</b><em id="g-quota-e">sur {{ q.alloc_fmt }}</em></div>
   </div>
   <div class="gauge-card">
@@ -178,7 +179,10 @@ function renderStats(s){
   document.getElementById('sys-db').textContent=sys.db_engine;
   document.getElementById('sys-ms').textContent=sys.db_ms+' ms';
   document.getElementById('sys-up').textContent=sys.uptime;
-  setGauge('g-quota', q.pct, q.used_fmt, 'sur '+q.alloc_fmt);
+  var qVis = (q.used > 0 && q.pct < 2) ? 2 : q.pct;
+  var qLbl = (q.used > 0 && q.pct < 0.01) ? '<0.01' : q.pct;
+  setGauge('g-quota', qVis, q.used_fmt, 'sur '+q.alloc_fmt);
+  document.getElementById('g-quota-t').textContent = qLbl + '%';
   setGauge('g-on', c.actif?Math.min(100,Math.round(100*c.online/c.actif)):0, c.online, 'sur '+c.actif+' actif(s)');
   setGauge('g-srv', c.servers_total?Math.min(100,Math.round(100*c.servers_active/c.servers_total)):0, c.servers_active+'/'+c.servers_total);
   setGauge('g-code', c.clients?Math.min(100,Math.round(100*c.actif/c.clients)):0, c.actif+'/'+c.clients, c.devices+' appareils');

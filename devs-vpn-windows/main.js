@@ -417,7 +417,7 @@ async function connectConfig(cid) {
     await connectConfigInner(cid);
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
-    const isAuth = /permission denied|auth fail|introuvable/i.test(msg);
+    const isAuth = /permission denied|auth fail|introuvable|expir|révoqu|épuis/i.test(msg);
     if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 4) {
       const delayMs = 1000 * Math.pow(2, reconnectAttempts);
       reconnectAttempts++;
@@ -437,7 +437,16 @@ async function connectConfigInner(cid) {
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === cid);
   if (!entry) throw new Error("Configuration introuvable");
+  if (["revoque", "srvdel", "deleted"].includes(entry.state)) throw new Error("Configuration révoquée ou supprimée");
+  if (entry.state === "quota") throw new Error("Quota épuisé pour cette configuration");
   const cfg = decryptBlob(entry.blob);
+  if (cfg.exp && cfg.exp > 0 && Math.floor(Date.now() / 1000) > Number(cfg.exp)) {
+    throw new Error("Configuration expirée");
+  }
+  const gbLim = Number(entry.gb || cfg.gb || 0);
+  if (gbLim > 0 && Number(entry.used || 0) >= gbLim * 1073741824) {
+    throw new Error("Quota épuisé pour cette configuration");
+  }
 
   logUI(`Connexion à ${cfg.name}...`);
   let targetHost = cfg.host;

@@ -30,7 +30,7 @@
       {% if plan_name %}<div class="r"><span>Forfait</span><b>{{ plan_name }}</b></div>{% endif %}
       <div class="r"><span>Validité</span><b>{{ expires or 'Illimitée' }}</b></div>
       <div class="r"><span>Consommation</span><b>{{ used|fmt }}{% if gb %} / {{ '%g'|format(gb) }} Go{% else %} · Illimité{% endif %}</b></div>
-      {% if gb %}<div class="bar"><i style="width:{{ pct }}%"></i></div>{% endif %}
+      {% if gb %}<div class="bar"><i style="width:{{ 2 if (used and pct < 2) else pct }}%"></i></div>{% endif %}
       {% if down_mbps or up_mbps %}<div class="r"><span>Débit max</span><b>↓ {{ '%g'|format(down_mbps) }} / ↑ {{ '%g'|format(up_mbps) }} Mbps</b></div>{% endif %}
       <div class="r"><span>Appareils</span><b>{{ devs }}</b></div>
       <div class="r"><span>En ligne</span><b>{{ online }}</b></div>

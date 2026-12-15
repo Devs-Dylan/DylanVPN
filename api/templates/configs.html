@@ -44,8 +44,15 @@
       </div>
     </div>
 
-    <div class="grid g3">
+    <div class="grid g4">
       <div class="f"><label>Quota (Go · 0 = illimité)</label><input id="in-gb" name="gb" type="number" step="0.1" min="0" value="10"></div>
+      <div class="f">
+        <label>Mode de quota (multi-appareils)</label>
+        <select name="quota_mode">
+          <option value="common">Quota commun (partagé entre tous)</option>
+          <option value="individual">Quota individuel (par appareil)</option>
+        </select>
+      </div>
       <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input id="in-down" name="down_mbps" type="number" step="0.5" min="0" value="0"></div>
       <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input id="in-up" name="up_mbps" type="number" step="0.5" min="0" value="0"></div>
     </div>
@@ -100,11 +107,16 @@
           <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}</span>
           <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
         </td>
-        <td class="m mono">{% if r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}</td>
+        <td class="m mono">
+          {% if r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}
+          {% if (r.max_users or 1) > 1 or r.is_broadcast %}
+          <br><span class="pill" style="font-size:10px">{{ 'Individuel' if r.quota_mode == 'individual' else 'Commun' }}</span>
+          {% endif %}
+        </td>
         <td>
           <span>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</span>
           {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
-          {% if r.gb %}<div class="bar"><i style="width:{{ [100*(r.used or 0)/(r.gb*1073741824),100]|min }}%"></i></div>{% endif %}
+          {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
         </td>
         <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>

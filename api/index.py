@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS configs (
   down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
   plan_name TEXT NOT NULL DEFAULT '',
   client TEXT NOT NULL DEFAULT '', code9 TEXT UNIQUE, state TEXT NOT NULL DEFAULT 'actif',
-  used INTEGER NOT NULL DEFAULT 0, max_users INTEGER NOT NULL DEFAULT 1,
+  used INTEGER NOT NULL DEFAULT 0, quota_mode TEXT NOT NULL DEFAULT 'common', max_users INTEGER NOT NULL DEFAULT 1,
   online_ts INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1,
   is_broadcast INTEGER NOT NULL DEFAULT 0,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS config_online (
 CREATE TABLE IF NOT EXISTS config_devices (
   config_id INTEGER NOT NULL, hwid TEXT NOT NULL, created TEXT NOT NULL,
   device_type TEXT NOT NULL DEFAULT 'unknown',
+  used INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (config_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS codes (
@@ -378,6 +379,17 @@ def dj(d):
     return {"total_bytes": d["total"], "left_bytes": d["left"]}
 
 
+def cfg_used_for(r, hwid=None):
+    """Retourne la consommation applicable selon quota_mode ('common' ou 'individual')."""
+    if not r:
+        return 0
+    qmode = (r.get("quota_mode") or "common") if isinstance(r, dict) else (r["quota_mode"] if "quota_mode" in r.keys() else "common")
+    if qmode == "individual" and hwid:
+        row = query_one("SELECT used FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
+        return int(row["used"] or 0) if row else 0
+    return int(r["used"] or 0)
+
+
 def cstatus(r):
     if r["revoked"] or r["state"] == "revoque":
         return "revoque"
@@ -454,10 +466,20 @@ def fcode(c):
 
 @app.template_filter("fmt")
 def fmt(b):
-    for u, s in (("Go", 1024**3), ("Mo", MB), ("Ko", 1024)):
+    b = max(0, int(b or 0))
+    for u, s, d in (("Go", 1024**3, 2), ("Mo", MB, 1), ("Ko", 1024, 1)):
         if b >= s:
-            return f"{b/s:.1f} {u}"
+            return f"{b/s:.{d}f} {u}"
     return f"{b} o"
+
+
+@app.template_filter("fmt_left")
+def fmt_left(left, used=0):
+    left = max(0, int(left or 0))
+    if left >= 1024**3 and (used or 0) > 0:
+        val = int((left / 1024**3) * 100) / 100
+        return f"{val:.2f} Go"
+    return fmt(left)
 
 
 @app.template_filter("ts")
@@ -525,7 +547,8 @@ def get_assigned_configs(hwid):
         if st not in ("actif", "pause"):
             continue
         gb_val = r["gb"] or 0
-        if gb_val > 0 and (r["used"] or 0) >= int(gb_val * 1024**3):
+        u_val = cfg_used_for(r, hwid)
+        if gb_val > 0 and u_val >= int(gb_val * 1024**3):
             continue
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
@@ -545,7 +568,7 @@ def get_assigned_configs(hwid):
             "rev": (r["rev"] or 1) + (srv["rev"] or 1),
             "expires": r["expires"] or "",
             "gb": gb_val,
-            "used": r["used"] or 0,
+            "used": u_val,
             "down_mbps": r["down_mbps"] or 0,
             "up_mbps": r["up_mbps"] or 0,
             "blob": blob,
@@ -664,6 +687,9 @@ def api_redeem():
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
         if st == "expire":
             return jsonify(ok=False, error="Code expiré"), 400
+        gb_r = r["gb"] or 0
+        if gb_r > 0 and cfg_used_for(r, hwid) >= int(gb_r * 1024**3):
+            return jsonify(ok=False, error="Quota épuisé pour ce code"), 403
         if is_shared(r) and not r["is_broadcast"]:
             known = query_one("SELECT device_type FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
             if not known:
@@ -740,12 +766,20 @@ def api_sync():
     used = parse_int(j.get("used"), default=0, min_val=0, max_val=5 * 1024**3)
     cid = parse_int(j.get("cid"), default=0, min_val=0)
     cids = [v for x in (j.get("cids") or [])[:50] if (v := parse_int(x, default=None)) is not None]
+    plat_in = (j.get("platform") or "").strip().lower()
 
     own = get_cfg(cid, hwid) if cid else None
     if used:
         db().execute('UPDATE devices SET "left"=GREATEST(0,"left"-%s) WHERE hwid=%s', (used, hwid))
         if own:
             db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (used, cid))
+            qmode = (own.get("quota_mode") or "common") if isinstance(own, dict) else (own["quota_mode"] if "quota_mode" in own.keys() else "common")
+            if qmode == "individual":
+                db().execute(
+                    "INSERT INTO config_devices(config_id,hwid,created,device_type,used) VALUES(%s,%s,%s,%s,%s) "
+                    "ON CONFLICT(config_id,hwid) DO UPDATE SET used=COALESCE(config_devices.used,0)+EXCLUDED.used",
+                    (cid, hwid, now(), device_kind(plat_in), used),
+                )
         now_utc = datetime.now(timezone.utc)
         day_s = now_utc.strftime("%Y-%m-%d")
         hr = now_utc.hour
@@ -774,16 +808,27 @@ def api_sync():
 
     states, codes, quotas, messages, revs = {}, {}, {}, {}, {}
     known_revs = j.get("revs") or {}
+    quota_exceeded_active = False
     for c in cids:
         r = get_cfg(c, hwid)
         st = cstatus(r) if r else "deleted"
-        states[str(c)] = st
-        if st == "srvdel":
-            messages[str(c)] = SRV_MSG
         if r:
             g_val = r["gb"] or 0
             tot = int(g_val * 1024**3)
-            quotas[str(c)] = {"total_bytes": tot, "left_bytes": max(0, tot - (r["used"] or 0)), "unlimited": g_val <= 0}
+            u_val = cfg_used_for(r, hwid)
+            if g_val > 0 and u_val >= tot and st == "actif":
+                st = "quota"
+                if c == cid and cid > 0:
+                    quota_exceeded_active = True
+            quotas[str(c)] = {
+                "total_bytes": tot,
+                "left_bytes": max(0, tot - u_val),
+                "used_bytes": u_val,
+                "unlimited": g_val <= 0,
+            }
+        states[str(c)] = st
+        if st == "srvdel":
+            messages[str(c)] = SRV_MSG
         if r and st in ("actif", "pause"):
             srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
             if srv:
@@ -803,11 +848,15 @@ def api_sync():
     upd = get_update_info(plat, ver) if plat else None
     if upd and upd.get("must_update"):
         force_disc = True
+    if quota_exceeded_active:
+        force_disc = True
     assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
     d_final = device(hwid)
     return jsonify(
         ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
-        revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc, socials=get_socials(),
+        revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
+        error=("Quota épuisé" if quota_exceeded_active else ""),
+        socials=get_socials(),
         announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
     )
 
@@ -828,7 +877,7 @@ def collect_stats():
     real = sum((r["used"] or 0) for r in cf)
     alloc = int(sum((r["gb"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]) * 1024**3)
     used = int(sum((r["used"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]))
-    pct = min(100, round(100 * used / alloc)) if alloc else 0
+    pct = min(100.0, round(100 * used / alloc, 2)) if alloc else 0.0
 
     now_utc = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     h24_keys = [(now_utc - timedelta(hours=i)).strftime("%Y-%m-%d %H") for i in range(23, -1, -1)]
@@ -1211,6 +1260,7 @@ def configs():
         if f.get("reset"):
             cid = parse_int(f["reset"], 0)
             db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
+            db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
             audit("Trafic réinitialisé", f"ID {cid}")
             db().commit()
             return redirect(url_for("configs"))
@@ -1240,6 +1290,7 @@ def configs():
             return redirect(url_for("configs"))
         if f.get("reset_all"):
             db().execute("UPDATE configs SET used=0")
+            db().execute("UPDATE config_devices SET used=0")
             audit("Reset trafic global", "Tous les clients")
             db().commit()
             return redirect(url_for("configs"))
@@ -1250,10 +1301,11 @@ def configs():
                 c_code = gen_code9()
                 c_tok = secrets.token_urlsafe(16)
                 c_name = f"{src['client']} (copie)" if src["client"] else "Copie"
+                qmode_s = src["quota_mode"] if "quota_mode" in src.keys() and src["quota_mode"] else "common"
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    ("", src["server_id"], src["server_name"], now_sec(), src["expires"], src["gb"], src["down_mbps"], src["up_mbps"], src["plan_name"], c_name, c_code, src["max_users"], c_tok, src["npvs"], src["npvs_name"]),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", src["server_id"], src["server_name"], now_sec(), src["expires"], src["gb"], src["down_mbps"], src["up_mbps"], src["plan_name"], c_name, c_code, src["max_users"], qmode_s, c_tok, src["npvs"], src["npvs_name"]),
                 )
                 audit("Compte dupliqué", c_name, c_code)
                 db().commit()
@@ -1297,6 +1349,7 @@ def configs():
             exp_s = calc_expires(days, hours, minutes, seconds)
             cname = (f.get("client") or "").strip()
             is_bcast = bool(f.get("is_broadcast"))
+            qmode = "individual" if f.get("quota_mode") == "individual" else "common"
             if is_bcast:
                 hwid = ""
             created_codes = []
@@ -1305,9 +1358,9 @@ def configs():
                 tok_i = secrets.token_urlsafe(16)
                 label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else cname
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,is_broadcast,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, is_bcast, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
@@ -1751,7 +1804,7 @@ def client_page(token):
         "client_portal.html",
         name=(r["client"] or "").strip() or BRAND_NAME,
         cls=cls, label=label, expires=r["expires"], used=r["used"] or 0,
-        gb=gb, pct=round(pct, 1), devs=devs, online=on, created=r["created"],
+        gb=gb, pct=round(pct, 2), devs=devs, online=on, created=r["created"],
         down_mbps=r["down_mbps"] or 0, up_mbps=r["up_mbps"] or 0, plan_name=r["plan_name"] or "",
         can_dl=can_dl, file_url=url_for("client_file", token=token), msg=msg,
     )

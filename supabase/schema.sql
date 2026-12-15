@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS configs (
   code9 TEXT UNIQUE,
   state TEXT NOT NULL DEFAULT 'actif',
   used BIGINT NOT NULL DEFAULT 0,
+  quota_mode TEXT NOT NULL DEFAULT 'common',
   max_users INTEGER NOT NULL DEFAULT 1,
   online_ts BIGINT NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
@@ -114,6 +115,8 @@ CREATE TABLE IF NOT EXISTS config_devices (
   config_id BIGINT NOT NULL REFERENCES configs(id) ON DELETE CASCADE,
   hwid TEXT NOT NULL,
   created TEXT NOT NULL,
+  device_type TEXT NOT NULL DEFAULT 'unknown',
+  used BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (config_id, hwid)
 );
 

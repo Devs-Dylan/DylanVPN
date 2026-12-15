@@ -30,7 +30,7 @@
           </div>
         </td>
         <td data-label="Promo" class="mono">{{ d.promo }}</td>
-        <td data-label="Solde">{{ d.left_b|fmt }} / {{ d.total|fmt }}</td>
+        <td data-label="Solde">{{ d.left_b|fmt_left(d.total - d.left_b) }} / {{ d.total|fmt }}</td>
         <td data-label="Configs"><div><b>{{ d.nb }}</b> config(s)<br><span class="m">{{ d.used|fmt }} utilisés</span></div></td>
         <td data-label="">
           <div class="act">

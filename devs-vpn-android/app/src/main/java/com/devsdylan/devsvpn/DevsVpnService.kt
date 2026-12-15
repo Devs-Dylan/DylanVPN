@@ -84,17 +84,35 @@ class DevsVpnService : VpnService() {
             val store = ConfigStore.load(this)
             val arr = store.optJSONArray("configs")
             var blob: String? = null
+            var entryObj: JSONObject? = null
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     if (o.optLong("cid") == cid) {
                         blob = o.optString("blob", "")
+                        entryObj = o
                         break
                     }
                 }
             }
             if (blob.isNullOrEmpty()) throw IllegalStateException("Configuration introuvable")
+            val stLocal = entryObj?.optString("state", "actif") ?: "actif"
+            if (stLocal == "revoque" || stLocal == "srvdel" || stLocal == "deleted") {
+                throw IllegalStateException("Configuration révoquée ou supprimée")
+            }
+            if (stLocal == "quota") {
+                throw IllegalStateException("Quota épuisé pour cette configuration")
+            }
             val cfg = DevsCrypto.decryptBlob(blob, DevsCrypto.getHwid(this))
+            val expTs = cfg.optLong("exp", 0L)
+            if (expTs > 0L && (System.currentTimeMillis() / 1000L) > expTs) {
+                throw IllegalStateException("Configuration expirée")
+            }
+            val gbLim = entryObj?.optDouble("gb", cfg.optDouble("gb", 0.0)) ?: 0.0
+            val usedLocal = entryObj?.optLong("used", 0L) ?: 0L
+            if (gbLim > 0.0 && usedLocal >= (gbLim * 1073741824.0).toLong()) {
+                throw IllegalStateException("Quota épuisé pour cette configuration")
+            }
             val name = cfg.optString("name", "Devs-Vpn")
             val host = cfg.optString("host", "")
             val port = cfg.optInt("port", 22)
@@ -201,7 +219,9 @@ class DevsVpnService : VpnService() {
         } catch (e: Exception) {
             val msg = e.message ?: "Erreur inconnue"
             log("Échec connexion : $msg", "err")
-            val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) || msg.contains("introuvable", true)
+            val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) ||
+                msg.contains("introuvable", true) || msg.contains("expir", true) ||
+                msg.contains("révoqu", true) || msg.contains("épuis", true)
             if (!manualDisconnect && !isAuthErr && retryAttempt < 5) {
                 scheduleReconnect(cid, "Nouvel essai")
             } else {
