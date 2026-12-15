@@ -967,14 +967,23 @@ def servers():
             dst_id = parse_int(f.get("migrate_to"), 0)
             dst = query_one("SELECT id, name FROM servers WHERE id=%s", (dst_id,))
             if dst and src_id and src_id != dst_id:
-                now = now_sec()
-                cur = db().execute(
-                    "UPDATE configs SET server_id=%s, server_name=%s, state='actif', rev=COALESCE(rev,1)+1 "
+                cur_ts = now_sec()
+                cands = query_all(
+                    "SELECT id, expires FROM configs "
                     "WHERE server_id=%s AND revoked=FALSE AND state NOT IN ('revoque','expire','epuise') "
-                    "AND (expires=0 OR expires>%s) AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)",
-                    (dst["id"], dst["name"], src_id, now),
+                    "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)",
+                    (src_id,),
                 )
-                audit("Migration clients", f"Serveur #{src_id} -> {dst['name']} (#{dst['id']})", f"{cur.rowcount} config(s)")
+                moved = 0
+                for c in cands:
+                    exp_ts = ts_of(c["expires"])
+                    if exp_ts == 0 or exp_ts > cur_ts:
+                        db().execute(
+                            "UPDATE configs SET server_id=%s, server_name=%s, state='actif', rev=COALESCE(rev,1)+1 WHERE id=%s",
+                            (dst["id"], dst["name"], c["id"]),
+                        )
+                        moved += 1
+                audit("Migration clients", f"Serveur #{src_id} -> {dst['name']} (#{dst['id']})", f"{moved} config(s)")
         elif f.get("tog"):
             sid = parse_int(f["tog"], 0)
             db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s", (sid,))
