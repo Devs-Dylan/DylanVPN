@@ -432,8 +432,31 @@ async function connectConfig(cid) {
   }
 }
 
+function scanActiveNetwork() {
+  const ifs = os.networkInterfaces();
+  const cands = [];
+  for (const [name, addrs] of Object.entries(ifs)) {
+    if (/loopback|vethernet|wsl|vmware|virtualbox|tun|tap/i.test(name)) continue;
+    for (const a of addrs || []) {
+      if (a.family === "IPv4" && !a.internal) {
+        let kind = "Modem / Ethernet";
+        if (/wi-fi|wifi|wlan|wireless/i.test(name)) kind = "Wi-Fi / Modem";
+        else if (/cell|wwan|mobile|lte|4g|5g|rndis|usb/i.test(name)) kind = "Cellulaire / Modem USB";
+        cands.push({ name, ip: a.address, kind });
+      }
+    }
+  }
+  if (!cands.length) {
+    throw new Error("Aucun réseau actif détecté (Wi-Fi, Ethernet ou Modem déconnecté)");
+  }
+  const primary = cands[0];
+  return `${primary.kind} (${primary.name}) · IP ${primary.ip}`;
+}
+
 async function connectConfigInner(cid) {
   cleanupTunnel(false);
+  const netInfo = scanActiveNetwork();
+  logUI(`🌐 Scan réseau : ${netInfo}`, "info");
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === cid);
   if (!entry) throw new Error("Configuration introuvable");

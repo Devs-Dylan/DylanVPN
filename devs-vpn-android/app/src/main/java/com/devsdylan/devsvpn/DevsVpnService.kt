@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import hev.sockstun.TProxyService
 import org.json.JSONObject
 import java.io.File
@@ -73,6 +76,29 @@ class DevsVpnService : VpnService() {
         return START_STICKY
     }
 
+    private fun scanActiveNetwork(): String {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val net = cm?.activeNetwork
+            ?: throw IllegalStateException("Aucun réseau actif détecté (activez Wi-Fi ou Données mobiles)")
+        val nc = cm.getNetworkCapabilities(net)
+            ?: throw IllegalStateException("Réseau indisponible")
+        val lp = cm.getLinkProperties(net)
+        val kind = when {
+            nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+                val tm = getSystemService(TelephonyManager::class.java)
+                val op = try { tm?.networkOperatorName?.trim().orEmpty() } catch (_: Exception) { "" }
+                if (op.isNotEmpty()) "Cellulaire ($op)" else "Cellulaire"
+            }
+            nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi / Modem"
+            nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Modem / Ethernet"
+            else -> "Réseau actif"
+        }
+        val iface = lp?.interfaceName ?: "iface"
+        val ip4 = lp?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress ?: "—"
+        val dns = lp?.dnsAddresses?.firstOrNull { it is java.net.Inet4Address }?.hostAddress ?: "—"
+        return "$kind · $iface · IP $ip4 · DNS $dns"
+    }
+
     private fun log(msg: String, lvl: String = "info") {
         val cb = onLog
         if (cb != null) cb.invoke(msg, lvl) else android.util.Log.d("DevsVpn", "[$lvl] $msg")
@@ -122,6 +148,8 @@ class DevsVpnService : VpnService() {
             val sni = cfg.optString("sni", "")
             val mode = cfg.optString("mode", "tcp")
 
+            val netInfo = scanActiveNetwork()
+            log("🌐 Scan réseau : $netInfo", "info")
             log("Connexion à $name...", "info")
             var targetHost = host
             var targetPort = port

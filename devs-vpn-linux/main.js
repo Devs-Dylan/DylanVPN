@@ -421,8 +421,39 @@ async function connectConfig(cid) {
   }
 }
 
+function scanActiveNetwork() {
+  try {
+    const out = execFileSync("ip", ["route", "get", "1.1.1.1"], { encoding: "utf8", timeout: 2500 }).trim();
+    const devM = out.match(/\bdev\s+(\S+)/);
+    const srcM = out.match(/\bsrc\s+(\S+)/);
+    const viaM = out.match(/\bvia\s+(\S+)/);
+    const iface = devM ? devM[1] : "";
+    const ip = srcM ? srcM[1] : "—";
+    const gw = viaM ? viaM[1] : "—";
+    if (!iface) throw new Error("no-route");
+    let kind = "Modem / Ethernet";
+    if (/^(wl|wlan)/i.test(iface)) kind = "Wi-Fi / Modem";
+    else if (/^(wwan|usb|ppp|rmnet)/i.test(iface)) kind = "Cellulaire / Modem USB";
+    return `${kind} (${iface}) · IP ${ip} · Passerelle ${gw}`;
+  } catch {
+    const ifs = os.networkInterfaces();
+    for (const [name, addrs] of Object.entries(ifs)) {
+      if (name === "lo" || /^(tun|tap|wg|docker|br-)/i.test(name)) continue;
+      for (const a of addrs || []) {
+        if (a.family === "IPv4" && !a.internal) {
+          const kind = /^(wl|wlan)/i.test(name) ? "Wi-Fi / Modem" : /^(wwan|usb|ppp)/i.test(name) ? "Cellulaire / Modem USB" : "Modem / Ethernet";
+          return `${kind} (${name}) · IP ${a.address}`;
+        }
+      }
+    }
+    throw new Error("Aucun réseau actif détecté (Wi-Fi, Ethernet ou Modem déconnecté)");
+  }
+}
+
 async function connectConfigInner(cid) {
   cleanupTunnel(false);
+  const netInfo = scanActiveNetwork();
+  logUI(`🌐 Scan réseau : ${netInfo}`, "info");
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === cid);
   if (!entry) throw new Error("Configuration introuvable");
