@@ -1763,8 +1763,11 @@ def devices():
     nowts = int(time.time())
     rows = query_all(
         "SELECT d.hwid, d.promo, d.total, d.\"left\" AS left_b, d.created, d.banned, d.suspend_until, d.device_message, d.note, "
-        "((SELECT COUNT(*) FROM configs c WHERE c.hwid=d.hwid) + (SELECT COUNT(*) FROM config_devices x WHERE x.hwid=d.hwid)) AS nb, "
-        "GREATEST(COALESCE(d.used_bytes,0), (SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid)) AS used, "
+        "((SELECT COUNT(*) FROM configs c WHERE c.hwid=d.hwid OR c.is_broadcast=TRUE) + "
+        "(SELECT COUNT(*) FROM config_devices x JOIN configs c ON c.id=x.config_id WHERE x.hwid=d.hwid AND c.hwid!=d.hwid AND c.is_broadcast=FALSE)) AS nb, "
+        "GREATEST(COALESCE(d.used_bytes,0), GREATEST(0, d.total - d.\"left\"), "
+        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid), "
+        "(SELECT COALESCE(SUM(used),0) FROM config_devices x WHERE x.hwid=d.hwid)) AS used, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.hwid=d.hwid AND o.online_ts>%s) AS is_online, "
         "(SELECT model FROM config_online o WHERE o.hwid=d.hwid ORDER BY o.last_seen DESC LIMIT 1) AS model "
         "FROM devices d ORDER BY is_online DESC, d.created DESC LIMIT 300",
