@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS config_online (
 );
 CREATE TABLE IF NOT EXISTS config_devices (
   config_id INTEGER NOT NULL, hwid TEXT NOT NULL, created TEXT NOT NULL,
+  device_type TEXT NOT NULL DEFAULT 'unknown',
   PRIMARY KEY (config_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS codes (
@@ -348,6 +349,13 @@ def device(hwid):
         db().commit()
         d = query_one("SELECT * FROM devices WHERE hwid=%s", (hwid,))
     return d
+
+
+def device_kind(platform):
+    plat = (platform or "").strip().lower()
+    if plat in ("android", "ios", "mobile"):
+        return "mobile"
+    return "desktop"
 
 
 def is_shared(r):
@@ -637,15 +645,25 @@ def api_redeem():
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
         if st == "expire":
             return jsonify(ok=False, error="Code expiré"), 400
-        if is_shared(r):
-            known = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
+        if is_shared(r) and not r["is_broadcast"]:
+            known = query_one("SELECT device_type FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
             if not known:
+                max_u = max(1, r["max_users"] or 1)
                 n = query_one("SELECT COUNT(*) AS cnt FROM config_devices WHERE config_id=%s", (r["id"],))["cnt"]
-                if n >= max(1, r["max_users"] or 1):
-                    return jsonify(ok=False, error="Nombre maximum de personnes atteint pour ce fichier"), 403
+                if n >= max_u:
+                    return jsonify(ok=False, error="Nombre maximum d'appareils atteint pour ce code"), 403
+                kind = device_kind(j.get("platform"))
+                if max_u == 2:
+                    same_kind = query_one(
+                        "SELECT 1 FROM config_devices WHERE config_id=%s AND device_type=%s",
+                        (r["id"], kind),
+                    )
+                    if same_kind:
+                        label = "téléphone" if kind == "mobile" else "ordinateur"
+                        return jsonify(ok=False, error=f"Ce code est déjà lié à un {label} (1 téléphone + 1 ordinateur max)"), 403
                 db().execute(
-                    "INSERT INTO config_devices(config_id,hwid,created) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
-                    (r["id"], hwid, now()),
+                    "INSERT INTO config_devices(config_id,hwid,created,device_type) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                    (r["id"], hwid, now(), kind),
                 )
                 db().commit()
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
