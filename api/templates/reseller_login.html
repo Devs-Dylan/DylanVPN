@@ -1,12 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Portail Revendeur · {{ BRAND_NAME }}{% endblock %}
+{% set sc = site_cfg() %}
+{% block title %}Portail Revendeur · {{ sc.site_brand }}{% endblock %}
 {% block public_content %}
 <div style="min-height:100vh;display:grid;place-items:center;padding:20px">
-  <div class="card" style="width:100%;max-width:400px;padding:32px">
-    <div class="brand" style="justify-content:center;border:0;padding:0 0 24px">
+  <div class="card" style="width:100%;max-width:410px;padding:32px">
+    <div class="brand" style="justify-content:center;border:0;padding:0 0 20px">
       <div class="logo" style="width:48px;height:48px;font-size:18px">&lt;/&gt;</div>
-      <div><b style="font-size:20px">{{ BRAND_NAME }}</b><span>Espace Revendeur</span></div>
+      <div><b style="font-size:20px">{{ sc.site_brand }}</b><span>Espace Revendeur</span></div>
     </div>
+    {% if sc.login_message %}
+    <div style="padding:10px 12px;border-radius:10px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.25);font-size:12.5px;margin-bottom:16px;text-align:center;color:var(--txt)">
+      {{ sc.login_message }}
+    </div>
+    {% endif %}
     <form method="post">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <div class="f">
@@ -20,6 +26,11 @@
       <button class="btn full">Accéder à mon espace</button>
       {% if err %}<p class="err" style="text-align:center">{{ err }}</p>{% endif %}
     </form>
+    {% if sc.login_phone %}
+    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);text-align:center;font-size:12.5px;color:var(--mut)">
+      📞 Contact Admin : <b class="mono" style="color:var(--ac)">{{ sc.login_phone }}</b>
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

@@ -1,11 +1,46 @@
 {% extends "base.html" %}
 {% block content %}
 <div style="margin-bottom:18px">
-  <h1>Backup & Annonces</h1>
-  <p class="sub" style="margin:0">Exportez/restaurez votre configuration (style 3X-UI) et diffusez une annonce dans les apps VPN.</p>
+  <h1>Paramètres, Backup &amp; Annonces</h1>
+  <p class="sub" style="margin:0">Modifiez à tout moment les textes, numéros de contact, numéros OM/MoMo, annonces et sauvegardes du site.</p>
 </div>
 
 {% if msg %}<div class="card" style="border-color:var(--ok);color:var(--ok);padding:14px 18px"><b>{{ msg }}</b></div>{% endif %}
+
+<div class="grid g2" style="margin-bottom:16px">
+  <div class="card" style="margin:0">
+    <h2>🎨 Page de connexion &amp; Identité du site</h2>
+    <p class="m">Personnalisez le nom du site, le sous-titre, le message et le numéro affiché sur les pages de connexion (Admin &amp; Revendeur).</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_site_cfg" value="1">
+      <div class="grid g2">
+        <div class="f"><label>Nom du site / Marque</label><input name="site_brand" value="{{ scfg.site_brand }}" placeholder="Devs-Vpn"></div>
+        <div class="f"><label>Sous-titre connexion</label><input name="login_subtitle" value="{{ scfg.login_subtitle }}" placeholder="Devs-Dylan Control Center"></div>
+      </div>
+      <div class="f"><label>Numéro support / contact (page connexion)</label><input name="login_phone" value="{{ scfg.login_phone }}" placeholder="Ex. +237 699 00 00 00"></div>
+      <div class="f"><label>Message sur la page de connexion (optionnel)</label><textarea name="login_message" rows="2" placeholder="Ex. Bienvenue sur Devs-Vpn ! Contactez le support en cas de besoin.">{{ scfg.login_message }}</textarea></div>
+      <button class="btn full">Enregistrer la page de connexion</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin:0">
+    <h2>💳 Numéros &amp; Messages OM / MTN MoMo</h2>
+    <p class="m">Modifiables à tout moment — mis à jour instantanément dans l'onglet Forfaits des apps Android, Linux et Windows.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_payment" value="1">
+      <div class="grid g2">
+        <div class="f"><label>🟠 Numéro Orange Money</label><input name="om_number" value="{{ pay.om_number }}" placeholder="Ex. 699 00 00 00"></div>
+        <div class="f"><label>Nom compte OM</label><input name="om_name" value="{{ pay.om_name }}" placeholder="Ex. Devs-Dylan"></div>
+        <div class="f"><label>🟡 Numéro MTN MoMo</label><input name="momo_number" value="{{ pay.momo_number }}" placeholder="Ex. 677 00 00 00"></div>
+        <div class="f"><label>Nom compte MoMo</label><input name="momo_name" value="{{ pay.momo_name }}" placeholder="Ex. Devs-Dylan"></div>
+      </div>
+      <div class="f"><label>Message / Consignes de paiement</label><input name="payment_instructions" value="{{ pay.instructions }}"></div>
+      <button class="btn full">Enregistrer les numéros OM / MoMo</button>
+    </form>
+  </div>
+</div>
 
 <div class="grid g2">
   <div class="card">

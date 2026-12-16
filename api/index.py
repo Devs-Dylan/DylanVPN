@@ -583,10 +583,28 @@ def pending_orders_count():
         return 0
 
 
+def get_site_config():
+    try:
+        return {
+            "site_brand": get_setting("site_brand", BRAND_NAME) or BRAND_NAME,
+            "login_subtitle": get_setting("login_subtitle", "Devs-Dylan Control Center"),
+            "login_message": get_setting("login_message", ""),
+            "login_phone": get_setting("login_phone", ""),
+        }
+    except Exception:
+        return {
+            "site_brand": BRAND_NAME,
+            "login_subtitle": "Devs-Dylan Control Center",
+            "login_message": "",
+            "login_phone": "",
+        }
+
+
 app.jinja_env.globals.update(
     csrf_token=csrf_token,
     cstatus=cstatus,
     pending_orders_count=pending_orders_count,
+    site_cfg=get_site_config,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
 )
@@ -1721,11 +1739,22 @@ def edit_config(cid):
             return "CSRF invalide", 403
         f = request.form
         s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(f.get("server"), 0),))
+        bs_raw = (f.get("backup_server") or "auto").strip().lower()
+        bs = None
+        if bs_raw not in ("", "auto", "none"):
+            bs = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(bs_raw, 0),))
         gb = max(0.0, parse_float(f.get("gb"), 0.0))
         down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
         up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
         max_u = parse_int(f.get("max_users"), 1, 1, 500)
         cname = (f.get("client") or "").strip()
+        hwid_new = (f.get("hwid") or "").strip().upper()
+        if hwid_new and not HWID_RE.match(hwid_new):
+            hwid_new = r["hwid"] or ""
+        qmode_new = "individual" if f.get("quota_mode") == "individual" else "common"
+        is_bcast_new = bool(f.get("is_broadcast"))
+        if is_bcast_new:
+            hwid_new = ""
         dur_mode = f.get("dur_mode", "keep")
         exp_s = r["expires"]
         if dur_mode == "unlimited":
@@ -1740,9 +1769,12 @@ def edit_config(cid):
 
         srv_id = s["id"] if s else r["server_id"]
         srv_name = s["name"] if s else r["server_name"]
+        bs_id = bs["id"] if (bs and bs["id"] != srv_id) else None
+        bs_name = bs["name"] if (bs and bs["id"] != srv_id) else ""
         db().execute(
-            "UPDATE configs SET client=%s,server_id=%s,server_name=%s,gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (cname, srv_id, srv_name, gb, down_m, up_m, max_u, exp_s, cid),
+            "UPDATE configs SET client=%s,hwid=%s,server_id=%s,server_name=%s,backup_server_id=%s,backup_server_name=%s,"
+            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, exp_s, cid),
         )
         audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}")
         db().commit()
@@ -2155,6 +2187,23 @@ def backup():
             audit("Annonce globale", "Mise à jour")
             db().commit()
             msg = "Annonce enregistrée."
+        elif "save_site_cfg" in f:
+            set_setting("site_brand", (f.get("site_brand") or BRAND_NAME).strip()[:60])
+            set_setting("login_subtitle", (f.get("login_subtitle") or "").strip()[:120])
+            set_setting("login_message", (f.get("login_message") or "").strip()[:400])
+            set_setting("login_phone", (f.get("login_phone") or "").strip()[:60])
+            audit("Paramètres site & connexion", "Mise à jour")
+            db().commit()
+            msg = "Paramètres du site et de la page de connexion enregistrés !"
+        elif "save_payment" in f:
+            set_setting("om_number", (f.get("om_number") or "").strip()[:60])
+            set_setting("om_name", (f.get("om_name") or "").strip()[:80])
+            set_setting("momo_number", (f.get("momo_number") or "").strip()[:60])
+            set_setting("momo_name", (f.get("momo_name") or "").strip()[:80])
+            set_setting("payment_instructions", (f.get("payment_instructions") or "").strip()[:300])
+            audit("Paiements configurés", "OM / MoMo")
+            db().commit()
+            msg = "Numéros et messages de paiement OM / MoMo enregistrés !"
         elif "save_socials" in f:
             for k in ("whatsapp", "telegram", "facebook"):
                 val = (f.get(f"social_{k}") or "").strip()[:400]
@@ -2184,7 +2233,14 @@ def backup():
                 msg = "Sauvegarde importée avec succès !"
             except Exception as exc:
                 msg = f"Erreur d'import : {exc}"
-    return render_template("backup.html", announcement=get_setting("announcement", ""), socials=get_socials(), msg=msg)
+    return render_template(
+        "backup.html",
+        announcement=get_setting("announcement", ""),
+        socials=get_socials(),
+        scfg=get_site_config(),
+        pay=get_payment_settings(),
+        msg=msg,
+    )
 
 
 @app.get("/backup/export.json")
@@ -2369,6 +2425,26 @@ def resellers():
                 audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
                 db().commit()
             return redirect(url_for("resellers"))
+        if f.get("rid"):
+            rid = parse_int(f["rid"], 0)
+            dname = (f.get("display_name") or "").strip()[:60]
+            cgb = max(0.0, parse_float(f.get("credit_gb"), 0.0))
+            mcodes = max(1, parse_int(f.get("max_codes"), 100))
+            note = (f.get("note") or "").strip()[:160]
+            pw = (f.get("password") or "").strip()
+            if pw:
+                db().execute(
+                    "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s,password_hash=%s WHERE id=%s",
+                    (dname, cgb, mcodes, note, _hash_pw(pw), rid),
+                )
+            else:
+                db().execute(
+                    "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s WHERE id=%s",
+                    (dname, cgb, mcodes, note, rid),
+                )
+            audit("Revendeur modifié", f"ID {rid}", f"{dname} · {cgb} Go")
+            db().commit()
+            return redirect(url_for("resellers"))
         uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
         pw = (f.get("password") or "").strip()
         dname = (f.get("display_name") or uname).strip()[:60]
@@ -2392,7 +2468,9 @@ def resellers():
         "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
         "FROM resellers r ORDER BY r.id DESC"
     )
-    return render_template("resellers.html", rows=rows, err=err, portal_url=base_url() + "reseller/login")
+    edit_id = parse_int(request.args.get("edit"), 0)
+    edit_res = query_one("SELECT * FROM resellers WHERE id=%s", (edit_id,)) if edit_id else None
+    return render_template("resellers.html", rows=rows, err=err, e=edit_res, portal_url=base_url() + "reseller/login")
 
 
 @app.route("/reseller/login", methods=["GET", "POST"])

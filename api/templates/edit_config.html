@@ -13,16 +13,37 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     <div class="grid g2">
       <div class="f"><label>Nom du client</label><input name="client" value="{{ r.client }}"></div>
+      <div class="f"><label>HWID (vide = partagé)</label><input name="hwid" value="{{ r.hwid or '' }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
       <div class="f">
-        <label>Serveur VPN</label>
+        <label>Serveur principal</label>
         <select name="server">
           {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
         </select>
       </div>
+      <div class="f">
+        <label>Serveur de secours (failover auto)</label>
+        <select name="backup_server">
+          <option value="auto" {{ 'selected' if not r.backup_server_id else '' }}>⚡ Automatique (2ème meilleur serveur)</option>
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.backup_server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
       <div class="f"><label>Quota (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ r.gb or 0 }}"></div>
+      <div class="f">
+        <label>Mode de quota</label>
+        <select name="quota_mode">
+          <option value="common" {{ 'selected' if (r.quota_mode or 'common') == 'common' else '' }}>Quota commun (partagé)</option>
+          <option value="individual" {{ 'selected' if r.quota_mode == 'individual' else '' }}>Quota individuel (par appareil)</option>
+        </select>
+      </div>
       <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
       <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ r.down_mbps or 0 }}"></div>
       <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ r.up_mbps or 0 }}"></div>
+    </div>
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="is_broadcast" value="1" {{ 'checked' if r.is_broadcast else '' }} style="width:auto;margin:0">
+        🎁 Config globale / Cadeau pour tous les appareils
+      </label>
     </div>
 
     <div class="card" style="background:var(--card2);margin:10px 0 16px">

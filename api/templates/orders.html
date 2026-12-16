@@ -6,8 +6,18 @@
     <h1>Commandes &amp; Paiements</h1>
     <p class="sub" style="margin:0">Vérifiez les captures Orange Money / MTN MoMo et activez automatiquement le fichier du forfait choisi.</p>
   </div>
-  <button class="btn sec" onclick="tg('pay-cfg')">⚙️ Numéros OM / MoMo</button>
+  <button class="btn sec" onclick="tg('pay-cfg')">✏️ Modifier numéros &amp; messages OM / MoMo</button>
 </div>
+
+{% if pay.om_number or pay.momo_number %}
+<div class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+  <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px">
+    <span>🟠 <b>OM :</b> <span class="mono">{{ pay.om_number or '—' }}</span>{% if pay.om_name %} ({{ pay.om_name }}){% endif %}</span>
+    <span>🟡 <b>MoMo :</b> <span class="mono">{{ pay.momo_number or '—' }}</span>{% if pay.momo_name %} ({{ pay.momo_name }}){% endif %}</span>
+  </div>
+  <button type="button" class="ib" onclick="tg('pay-cfg')">✏️ Éditer</button>
+</div>
+{% endif %}
 
 <div class="card {{ '' if (not pay.om_number and not pay.momo_number) else 'hide' }}" id="pay-cfg">
   <h2>⚙️ Configuration Orange Money &amp; MTN Mobile Money</h2>

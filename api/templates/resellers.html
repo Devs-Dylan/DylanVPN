@@ -13,21 +13,25 @@
   </div>
 </div>
 
-<div class="card {{ '' if err else 'hide' }}" id="addres">
-  <h2>Créer un compte revendeur</h2>
+<div class="card {{ '' if (err or e) else 'hide' }}" id="addres">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <h2 style="margin:0">{{ 'Modifier le revendeur @' ~ e.username if e else 'Créer un compte revendeur' }}</h2>
+    {% if e %}<a class="ib" href="{{ url_for('resellers') }}">✕ Annuler</a>{% endif %}
+  </div>
   <form method="post">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="rid" value="{{ e.id }}">{% endif %}
     <div class="grid g3">
-      <div class="f"><label>Identifiant (connexion)</label><input name="username" required minlength="3" placeholder="Ex. revendeur01"></div>
-      <div class="f"><label>Mot de passe</label><input name="password" type="password" required minlength="4" placeholder="••••••••"></div>
-      <div class="f"><label>Nom affiché</label><input name="display_name" placeholder="Ex. Boutique Douala"></div>
+      <div class="f"><label>Identifiant (connexion)</label><input name="username" value="{{ e.username if e else '' }}" {{ 'readonly' if e else 'required minlength=3' }} placeholder="Ex. revendeur01"></div>
+      <div class="f"><label>{{ 'Nouveau mot de passe (laisser vide = inchangé)' if e else 'Mot de passe' }}</label><input name="password" type="password" {{ '' if e else 'required minlength=4' }} placeholder="••••••••"></div>
+      <div class="f"><label>Nom affiché</label><input name="display_name" value="{{ e.display_name if e else '' }}" placeholder="Ex. Boutique Douala"></div>
     </div>
     <div class="grid g3">
-      <div class="f"><label>Crédit initial (Go)</label><input name="credit_gb" type="number" step="1" min="0" value="100"></div>
-      <div class="f"><label>Limite max de codes</label><input name="max_codes" type="number" min="1" value="100"></div>
-      <div class="f"><label>Note interne (optionnel)</label><input name="note" placeholder="Téléphone, WhatsApp, commission..."></div>
+      <div class="f"><label>Crédit total (Go)</label><input name="credit_gb" type="number" step="1" min="0" value="{{ e.credit_gb if e else 100 }}"></div>
+      <div class="f"><label>Limite max de codes</label><input name="max_codes" type="number" min="1" value="{{ e.max_codes if e else 100 }}"></div>
+      <div class="f"><label>Note interne (optionnel)</label><input name="note" value="{{ e.note if e else '' }}" placeholder="Téléphone, WhatsApp, commission..."></div>
     </div>
-    <button class="btn full">Créer le revendeur</button>
+    <button class="btn full">{{ 'Enregistrer les modifications' if e else 'Créer le revendeur' }}</button>
   </form>
   {% if err %}<p class="err">{{ err }}</p>{% endif %}
 </div>
@@ -63,6 +67,7 @@
             <div class="dd">
               <button type="button" class="ib" onclick="toggleDD(this)">Actions ▾</button>
               <div class="dd-menu">
+                <a href="{{ url_for('resellers', edit=r.id) }}">✏️ Éditer le revendeur</a>
                 <button type="button" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ r.id }}">{{ '⏸️ Désactiver' if r.enabled else '▶️ Activer' }}</button></form>
                 <div class="dd-sep"></div>
