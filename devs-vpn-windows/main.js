@@ -534,11 +534,12 @@ async function connectConfig(cid) {
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
     const isAuth = /introuvable|expir|révoqu|épuis/i.test(msg);
-    if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 20) {
+    const isNetErr = /Aucun réseau actif/i.test(msg);
+    if (!manualDisconnect && autoReconnectEnabled && !isAuth && (isNetErr || reconnectAttempts < 30)) {
       preferBackup = !activeIsBackup;
-      const delayMs = Math.min(10000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
-      reconnectAttempts++;
-      logUI(`${msg} — nouvel essai (${reconnectAttempts}/20) dans ${Math.round(delayMs / 1000)}s...`, "warn");
+      const delayMs = isNetErr ? 3000 : Math.min(12000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
+      if (!isNetErr) reconnectAttempts++;
+      logUI(isNetErr ? "Réseau indisponible — attente du retour réseau..." : `${msg} — nouvel essai (${reconnectAttempts}/30) dans ${Math.round(delayMs / 1000)}s...`, "warn");
       reconnectTimer = setTimeout(() => { connectConfig(cid).catch(() => {}); }, delayMs);
     } else {
       reconnectAttempts = 0;
@@ -646,8 +647,8 @@ async function connectConfigInner(cid) {
         "-o", "ConnectTimeout=10",
         "-o", "IPQoS=lowdelay",
         "-o", "TCPKeepAlive=yes",
-        "-o", "ServerAliveInterval=15",
-        "-o", "ServerAliveCountMax=4",
+        "-o", "ServerAliveInterval=8",
+        "-o", "ServerAliveCountMax=3",
         "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
         "-p", String(targetPort),
         `${ep.user}@${targetHost}`,
