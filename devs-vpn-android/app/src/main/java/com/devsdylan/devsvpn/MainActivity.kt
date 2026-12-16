@@ -54,13 +54,20 @@ class MainActivity : AppCompatActivity() {
         cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
     }
 
+    private fun extractDevsvpnUri(raw: String?): String {
+        val clean = (raw ?: "").removePrefix("\uFEFF").trim()
+        val m = Regex("devsvpn://[A-Za-z0-9_=-]+").find(clean)
+        return m?.value ?: clean
+    }
+
     private val filePickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         Thread {
             try {
-                val txt = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText().trim() } ?: ""
+                val rawTxt = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val txt = extractDevsvpnUri(rawTxt)
                 val (_, blob) = DevsCrypto.decryptV2(txt, hwid)
                 val entry = ConfigStore.upsertConfig(this, blob, hwid)
                 val store = ConfigStore.load(this)
@@ -143,7 +150,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingUri(i: Intent?) {
-        val data = i?.dataString ?: return
+        val data = extractDevsvpnUri(i?.dataString)
         if (data.startsWith("devsvpn://")) {
             Thread {
                 try {
@@ -409,7 +416,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun redeem(code: String) {
             Thread {
-                val raw = code.trim()
+                val raw = extractDevsvpnUri(code)
                 if (raw.startsWith("devsvpn://")) {
                     try {
                         val (_, blob) = DevsCrypto.decryptV2(raw, hwid)

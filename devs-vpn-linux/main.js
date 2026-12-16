@@ -881,14 +881,22 @@ async function connectConfigInner(cid) {
         setTimeout(probe, 300);
       });
 
+      if (manualDisconnect) {
+        cleanupTunnel(false);
+        throw new Error("Connexion annulée");
+      }
       activeIsBackup = isBackup;
       connectedEp = true;
       break;
     } catch (epErr) {
       lastEpErr = epErr;
       cleanupTunnel(false);
-      if (idx === endpoints.length - 1) throw epErr;
+      if (manualDisconnect || idx === endpoints.length - 1) throw epErr;
     }
+  }
+  if (manualDisconnect) {
+    cleanupTunnel(false);
+    throw new Error("Connexion annulée");
   }
   if (!connectedEp) throw (lastEpErr || new Error("Impossible de joindre les serveurs"));
 
@@ -905,6 +913,10 @@ async function connectConfigInner(cid) {
     logUI("Activation du mode VPN Global (TUN)...", "info");
     const bypass = [cfg.host, cfg.backup && cfg.backup.host, ...((Array.isArray(cfg.servers) ? cfg.servers : []).map((s) => s && s.host))].filter(Boolean);
     const okTun = await startTunGlobal(bypass);
+    if (manualDisconnect) {
+      cleanupTunnel(false);
+      throw new Error("Connexion annulée");
+    }
     if (okTun) {
       setGnomeProxy(false);
       modeLabel = "VPN Global (TUN)";

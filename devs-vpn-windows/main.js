@@ -720,14 +720,22 @@ async function connectConfigInner(cid) {
         setTimeout(probe, 300);
       });
 
+      if (manualDisconnect) {
+        cleanupTunnel(false);
+        throw new Error("Connexion annulée");
+      }
       activeIsBackup = isBackup;
       connectedEp = true;
       break;
     } catch (epErr) {
       lastEpErr = epErr;
       cleanupTunnel(false);
-      if (idx === endpoints.length - 1) throw epErr;
+      if (manualDisconnect || idx === endpoints.length - 1) throw epErr;
     }
+  }
+  if (manualDisconnect) {
+    cleanupTunnel(false);
+    throw new Error("Connexion annulée");
   }
   if (!connectedEp) throw (lastEpErr || new Error("Impossible de joindre les serveurs"));
 
