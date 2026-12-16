@@ -1250,20 +1250,23 @@ def maybe_auto_failover(force=False):
 
     def _probe(s):
         if not (s["ssh_user"] or "").strip() or not (s["ssh_pass"] or "").strip():
-            return s["id"], False, 9999.0
-        res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], timeout=6.0)
-        return s["id"], bool(res.get("ok")), float(res.get("ms") or 9999.0)
+            return s["id"], False, 9999.0, True
+        res = _test_ssh_relay(
+            s["host"], s["port"], s["sni"], s["mode"], s["payload"],
+            ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"], timeout=6.0, attempts=2,
+        )
+        return s["id"], bool(res.get("ok")), float(res.get("ms") or 9999.0), bool(res.get("auth_failed"))
 
     results = {}
     with ThreadPoolExecutor(max_workers=min(6, len(srvs))) as ex:
-        for sid, ok, ms in ex.map(_probe, srvs):
-            results[sid] = (ok, ms)
+        for sid, ok, ms, auth_failed in ex.map(_probe, srvs):
+            results[sid] = (ok, ms, auth_failed)
 
     healthy = []
     failing = []
     for s in srvs:
-        ok, ms = results.get(s["id"], (False, 9999.0))
-        streak = 0 if ok else (int(s["fail_streak"] or 0) + 1)
+        ok, ms, auth_failed = results.get(s["id"], (False, 9999.0, False))
+        streak = 0 if ok else (max(2, int(s["fail_streak"] or 0) + 1) if auth_failed else (int(s["fail_streak"] or 0) + 1))
         db().execute(
             "UPDATE servers SET last_ok=%s, last_ms=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
             (ok, ms if ok else 9999.0, now_s, streak, s["id"]),
@@ -1275,17 +1278,27 @@ def maybe_auto_failover(force=False):
 
     healthy.sort(key=lambda item: (item[0], item[1]["id"]))
     total_moved = 0
-    if failing and healthy:
-        dst = healthy[0][1]
+    if healthy:
+        best_ms, dst = healthy[0]
         dst2 = healthy[1][1] if len(healthy) > 1 else None
+        # 1. Basculement immédiat des serveurs en panne vers le #1 le plus rapide
         for s in failing:
             if s["id"] == dst["id"]:
                 continue
             moved = migrate_active_configs(s["id"], dst)
             if moved:
                 total_moved += moved
-                audit("Basculement auto", f"{s['name']} -> {dst['name']}", f"{moved} client(s)")
-        # Remplacer aussi tout serveur de secours en panne par le 2ème meilleur serveur sain
+                audit("Basculement auto (panne)", f"{s['name']} -> {dst['name']} ({round(best_ms)}ms)", f"{moved} client(s)")
+        # 2. Optimisation vitesse : basculer vers le #1 s'il est nettement plus rapide (>= 150ms de gain)
+        for s_ms, s in healthy[1:]:
+            if not s["allow_failover"] or s["id"] == dst["id"]:
+                continue
+            if (s_ms - best_ms) >= 150.0:
+                moved = migrate_active_configs(s["id"], dst)
+                if moved:
+                    total_moved += moved
+                    audit("Basculement auto (vitesse)", f"{s['name']} ({round(s_ms)}ms) -> {dst['name']} ({round(best_ms)}ms)", f"{moved} client(s)")
+        # 3. Synchroniser le serveur de secours (#2 le plus rapide) sur les configs actives
         if dst2:
             for s in failing:
                 db().execute(
@@ -1293,6 +1306,11 @@ def maybe_auto_failover(force=False):
                     "WHERE backup_server_id=%s AND server_id!=%s AND revoked=FALSE",
                     (dst2["id"], dst2["name"], s["id"], dst2["id"]),
                 )
+            db().execute(
+                "UPDATE configs SET backup_server_id=%s, backup_server_name=%s, rev=COALESCE(rev,1)+1 "
+                "WHERE server_id=%s AND (backup_server_id IS NULL OR backup_server_id!=%s) AND revoked=FALSE AND state='actif'",
+                (dst2["id"], dst2["name"], dst["id"], dst2["id"]),
+            )
     db().commit()
     return {
         "checked": len(srvs),
@@ -1323,7 +1341,55 @@ def probe_server(sid):
         return jsonify(ok=False, error=str(exc))
 
 
-def _test_ssh_relay(host, port, sni="", mode="", payload="", timeout=6.0, attempts=3):
+class _PrefixedSock:
+    """Enveloppe un socket TCP/TLS en rejouant un préfixe déjà lu (ex: bannière SSH-2.0) pour Paramiko."""
+
+    def __init__(self, sock, prefix=b""):
+        self._sock = sock
+        self._buf = bytearray(prefix)
+
+    def recv(self, n):
+        if self._buf:
+            out = bytes(self._buf[:n])
+            del self._buf[:n]
+            return out
+        return self._sock.recv(n)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+def _verify_ssh_auth(sock, prefix, ssh_user, ssh_pass, timeout=6.0):
+    """Vérifie réellement la connexion SSH + identifiants (user/pass) via Paramiko sur le socket déjà ouvert."""
+    if not ssh_user or not ssh_pass:
+        return True, None, False
+    try:
+        import paramiko
+    except Exception:
+        return True, None, False
+    tr = None
+    try:
+        psock = _PrefixedSock(sock, prefix)
+        tr = paramiko.Transport(psock)
+        tr.banner_timeout = timeout
+        tr.auth_timeout = timeout
+        tr.handshake_timeout = timeout
+        tr.start_client(timeout=timeout)
+        tr.auth_password(ssh_user, ssh_pass)
+        return True, tr.remote_version or "SSH Auth OK", False
+    except paramiko.AuthenticationException:
+        return False, "Authentification SSH refusée (compte expiré ou mot de passe invalide)", True
+    except Exception as exc:
+        return False, f"Erreur SSH: {str(exc)[:140]}", False
+    finally:
+        if tr is not None:
+            try:
+                tr.close()
+            except Exception:
+                pass
+
+
+def _test_ssh_relay(host, port, sni="", mode="", payload="", ssh_user="", ssh_pass="", timeout=6.0, attempts=3):
     import ssl
     host = (host or "").strip()
     port = parse_int(port, 0, 1, 65535)
@@ -1373,30 +1439,49 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", timeout=6.0, attemp
                         ssh_line = buf[idx:].decode("utf-8", "ignore").splitlines()[0].strip()
                         pre = buf[:idx].decode("utf-8", "ignore")
                         http_lines = [l.strip() for l in pre.splitlines() if l.startswith("HTTP/")]
+                        ok_auth, auth_info, auth_failed = _verify_ssh_auth(sock, buf[idx:], ssh_user, ssh_pass, timeout=timeout)
                         ms = round((time.perf_counter() - t0) * 1000, 1)
+                        if not ok_auth:
+                            last_err = {"ok": False, "error": auth_info, "auth_failed": auth_failed, "attempts": attempt + 1}
+                            if auth_failed:
+                                return last_err
+                            break
                         return {
                             "ok": True,
                             "ms": ms,
                             "attempts": attempt + 1,
                             "proxy": http_lines[-1] if http_lines else "Direct",
-                            "ssh": ssh_line,
+                            "ssh": f"{ssh_line} · Auth OK" if ssh_user else ssh_line,
                         }
                     txt_cur = buf.decode("utf-8", "ignore")
                     m101 = re.search(r"HTTP/1\.[01]\s+101[^\r\n]*", txt_cur, flags=re.I)
                     if m101 and "\r\n\r\n" in txt_cur[m101.start():]:
+                        end_pos = txt_cur.index("\r\n\r\n", m101.start()) + 4
+                        leftover = buf[len(txt_cur[:end_pos].encode("utf-8", "ignore")):]
+                        ok_auth, auth_info, auth_failed = _verify_ssh_auth(sock, leftover, ssh_user, ssh_pass, timeout=timeout)
                         ms = round((time.perf_counter() - t0) * 1000, 1)
+                        if not ok_auth:
+                            last_err = {"ok": False, "error": auth_info, "auth_failed": auth_failed, "attempts": attempt + 1}
+                            if auth_failed:
+                                return last_err
+                            break
                         return {
                             "ok": True,
                             "ms": ms,
                             "attempts": attempt + 1,
                             "proxy": m101.group(0).strip(),
-                            "ssh": "WebSocket 101",
+                            "ssh": f"{auth_info} · Auth OK" if (ssh_user and auth_info) else "WebSocket 101",
                         }
                     if not payload and b"\r\n" in buf:
                         break
-                txt_resp = buf.decode("utf-8", "ignore").strip()
-                first_line = txt_resp.splitlines()[0] if txt_resp else "Aucune réponse SSH"
-                last_err = {"ok": False, "error": first_line[:160], "attempts": attempt + 1}
+                else:
+                    txt_resp = buf.decode("utf-8", "ignore").strip()
+                    first_line = txt_resp.splitlines()[0] if txt_resp else "Aucune réponse SSH"
+                    last_err = {"ok": False, "error": first_line[:160], "attempts": attempt + 1}
+                if not last_err.get("error"):
+                    txt_resp = buf.decode("utf-8", "ignore").strip()
+                    first_line = txt_resp.splitlines()[0] if txt_resp else "Aucune réponse SSH"
+                    last_err = {"ok": False, "error": first_line[:160], "attempts": attempt + 1}
             finally:
                 try:
                     sock.close()
@@ -1415,12 +1500,12 @@ def test_saved_server(sid):
     s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Serveur introuvable"), 404
-    res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"])
+    res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"])
     ok = bool(res.get("ok"))
     ms = float(res.get("ms") or 9999.0) if ok else 9999.0
     db().execute(
         "UPDATE servers SET last_ok=%s, last_ms=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
-        (ok, ms, int(time.time()), 0 if ok else 1, sid),
+        (ok, ms, int(time.time()), 0 if ok else (2 if res.get("auth_failed") else 1), sid),
     )
     db().commit()
     return jsonify(**res)
@@ -1430,7 +1515,10 @@ def test_saved_server(sid):
 @admin
 def test_raw_server():
     j = request.get_json(silent=True) or {}
-    return jsonify(**_test_ssh_relay(j.get("host"), j.get("port"), j.get("sni", ""), j.get("mode", ""), j.get("payload", "")))
+    return jsonify(**_test_ssh_relay(
+        j.get("host"), j.get("port"), j.get("sni", ""), j.get("mode", ""), j.get("payload", ""),
+        ssh_user=j.get("user", ""), ssh_pass=j.get("pass", ""),
+    ))
 
 
 @app.route("/plans", methods=["GET", "POST"])
