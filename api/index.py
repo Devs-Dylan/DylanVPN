@@ -49,7 +49,7 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("VERCEL") == "1",
 )
 
-SITE_VERSION = 9
+SITE_VERSION = "1.2.0"
 START_TS = time.time()
 MB = 1024 * 1024
 SRV_MSG = "Le serveur a été supprimé. Contactez l'administrateur."
@@ -1858,6 +1858,19 @@ def device_modal_action():
     return jsonify(ok=True)
 
 
+def _find_active_limited_config(hwid):
+    """Trouve la config active avec quota fini la plus récente pour cet appareil (dédiée ou partagée)."""
+    cands = query_all(
+        "SELECT c.* FROM configs c WHERE (c.hwid=%s OR c.id IN (SELECT config_id FROM config_devices WHERE hwid=%s)) "
+        "AND c.revoked=FALSE AND c.state NOT IN ('revoque','srvdel') AND c.gb > 0 ORDER BY c.id DESC",
+        (hwid, hwid),
+    )
+    for c in cands:
+        if cstatus(c) in ("actif", "pause"):
+            return c
+    return None
+
+
 @app.route("/devices", methods=["GET", "POST"])
 @admin
 def devices():
@@ -1879,8 +1892,12 @@ def devices():
                     elif bact == "msg" and msg_val:
                         db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hw))
                     elif bact == "gift_gb" and gb_val > 0:
-                        add_b = int(gb_val * 1024**3)
-                        db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hw))
+                        target_cfg = _find_active_limited_config(hw)
+                        if target_cfg:
+                            db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (gb_val, target_cfg["id"]))
+                        else:
+                            add_b = int(gb_val * 1024**3)
+                            db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hw))
                         if msg_val:
                             db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hw))
                 audit("Action groupée appareils", bact, f"{len(hwids)} appareil(s)")
@@ -1900,18 +1917,31 @@ def devices():
             elif f.get("gift_gb"):
                 gb_val = max(0.0, parse_float(f.get("gbv"), 0.0))
                 msg_val = (f.get("msg") or "").strip()[:240]
-                add_b = int(gb_val * 1024**3)
-                if add_b > 0:
-                    db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hwid))
+                if gb_val > 0:
+                    target_cfg = _find_active_limited_config(hwid)
+                    if target_cfg:
+                        db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (gb_val, target_cfg["id"]))
+                    else:
+                        add_b = int(gb_val * 1024**3)
+                        db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hwid))
                 if msg_val:
                     db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hwid))
                 audit("Cadeau envoyé", hwid, f"+{gb_val} Go" + (f" · {msg_val}" if msg_val else ""))
             elif f.get("penalty_mb"):
                 mb_val = max(0, parse_int(f.get("mbv"), 0))
                 msg_val = (f.get("msg") or "").strip()[:240]
-                sub_b = mb_val * MB
-                if sub_b > 0:
-                    db().execute('UPDATE devices SET total=GREATEST(0,total-%s), "left"=GREATEST(0,"left"-%s) WHERE hwid=%s', (sub_b, sub_b, hwid))
+                if mb_val > 0:
+                    target_cfg = _find_active_limited_config(hwid)
+                    if target_cfg:
+                        new_gb = max(0.0, round(float(target_cfg["gb"] or 0) - (mb_val / 1024.0), 3))
+                        db().execute("UPDATE configs SET gb=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (new_gb, target_cfg["id"]))
+                    else:
+                        sub_b = mb_val * MB
+                        db().execute(
+                            'UPDATE devices SET total=CASE WHEN total>%s THEN total-%s ELSE 0 END, '
+                            '"left"=CASE WHEN "left">%s THEN "left"-%s ELSE 0 END WHERE hwid=%s',
+                            (sub_b, sub_b, sub_b, sub_b, hwid),
+                        )
                 if msg_val:
                     db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hwid))
                 audit("Retrait Mo", hwid, f"-{mb_val} Mo" + (f" · {msg_val}" if msg_val else ""))
@@ -1933,21 +1963,19 @@ def devices():
                 audit("Suspension levée", hwid)
             elif f.get("clear_msg"):
                 db().execute("UPDATE devices SET device_message='' WHERE hwid=%s", (hwid,))
-            elif f.get("add_mb"):
-                mb_val = parse_int(f.get("mbv"), 0)
-                if mb_val != 0:
-                    add_b = mb_val * MB
-                    db().execute('UPDATE devices SET total=GREATEST(0,total+%s), "left"=GREATEST(0,"left"+%s) WHERE hwid=%s', (add_b, add_b, hwid))
-                    audit("Solde appareil modifié", hwid, f"{mb_val:+d} Mo")
+                audit("Message effacé", hwid)
             elif f.get("reset_bal"):
-                db().execute('UPDATE devices SET total=0, "left"=0 WHERE hwid=%s', (hwid,))
-                audit("Solde appareil réinitialisé", hwid)
+                db().execute('UPDATE devices SET total=0, "left"=0, used_bytes=0 WHERE hwid=%s', (hwid,))
+                audit("Solde & conso réinitialisés", hwid)
             elif f.get("save_note"):
                 note = (f.get("note_val") or "").strip()[:80]
                 db().execute("UPDATE devices SET note=%s WHERE hwid=%s", (note, hwid))
                 audit("Note appareil", hwid, note)
             elif f.get("rev_all"):
                 db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE hwid=%s", (hwid,))
+                db().execute("DELETE FROM config_devices WHERE hwid=%s", (hwid,))
+                db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hwid,))
+                db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (int(time.time()), hwid))
                 audit("Configs révoquées (HWID)", hwid)
             elif f.get("del"):
                 db().execute("DELETE FROM config_online WHERE hwid=%s", (hwid,))
@@ -1958,19 +1986,124 @@ def devices():
         return redirect(url_for("devices"))
 
     nowts = int(time.time())
-    rows = query_all(
-        "SELECT d.hwid, d.promo, d.total, d.\"left\" AS left_b, d.created, d.banned, d.suspend_until, d.device_message, d.note, "
-        "((SELECT COUNT(*) FROM configs c WHERE c.hwid=d.hwid OR c.is_broadcast=TRUE) + "
-        "(SELECT COUNT(*) FROM config_devices x JOIN configs c ON c.id=x.config_id WHERE x.hwid=d.hwid AND c.hwid!=d.hwid AND c.is_broadcast=FALSE)) AS nb, "
-        "GREATEST(COALESCE(d.used_bytes,0), GREATEST(0, d.total - d.\"left\"), "
-        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.hwid=d.hwid), "
-        "(SELECT COALESCE(SUM(used),0) FROM config_devices x WHERE x.hwid=d.hwid)) AS used, "
-        "(SELECT COUNT(*) FROM config_online o WHERE o.hwid=d.hwid AND o.online_ts>%s) AS is_online, "
-        "(SELECT model FROM config_online o WHERE o.hwid=d.hwid ORDER BY o.last_seen DESC LIMIT 1) AS model "
-        "FROM devices d ORDER BY is_online DESC, d.created DESC LIMIT 300",
-        (nowts,),
-    )
-    return render_template("devices.html", rows=rows, now_s=now_sec())
+    devs = query_all('SELECT hwid, promo, total, "left" AS left_b, used_bytes, created, banned, suspend_until, device_message, note FROM devices ORDER BY created DESC LIMIT 300')
+    all_cfgs = query_all("SELECT id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, revoked, state, expires FROM configs")
+    cfg_by_id = {c["id"]: c for c in all_cfgs}
+    bcast_cfgs = [c for c in all_cfgs if c["is_broadcast"] and cstatus(c) in ("actif", "pause")]
+    hwid_cfgs = {}
+    for c in all_cfgs:
+        if c["hwid"] and not c["is_broadcast"]:
+            hwid_cfgs.setdefault(c["hwid"], []).append(c)
+
+    cd_map = {}
+    for x in query_all("SELECT config_id, hwid, used FROM config_devices"):
+        cd_map.setdefault(x["hwid"], []).append(x)
+
+    on_map = {}
+    for o in query_all("SELECT hwid, model, online_ts, last_seen FROM config_online ORDER BY last_seen DESC"):
+        cur = on_map.get(o["hwid"])
+        is_on = (o["online_ts"] or 0) > nowts
+        if not cur:
+            on_map[o["hwid"]] = {"online": is_on, "model": o["model"] or "", "last_seen": o["last_seen"] or ""}
+        else:
+            if is_on:
+                cur["online"] = True
+            if not cur["model"] and o["model"]:
+                cur["model"] = o["model"]
+
+    rows = []
+    sum_online = 0
+    sum_with_cfg = 0
+    sum_used = 0
+    for d in devs:
+        hw = d["hwid"]
+        seen_ids = set()
+        active_cfgs = []
+        used_from_cfgs = 0
+
+        for c in hwid_cfgs.get(hw, []):
+            used_from_cfgs += int(c["used"] or 0)
+            if cstatus(c) in ("actif", "pause") and c["id"] not in seen_ids:
+                seen_ids.add(c["id"])
+                active_cfgs.append({
+                    "id": c["id"],
+                    "label": c["client"] or c["plan_name"] or c["server_name"] or f"#{c['id']}",
+                    "gb": float(c["gb"] or 0),
+                    "used": int(c["used"] or 0),
+                    "is_broadcast": False,
+                })
+
+        for x in cd_map.get(hw, []):
+            used_from_cfgs += int(x["used"] or 0)
+            c = cfg_by_id.get(x["config_id"])
+            if c and cstatus(c) in ("actif", "pause") and c["id"] not in seen_ids:
+                seen_ids.add(c["id"])
+                u_c = int(x["used"] or 0) if c["quota_mode"] == "individual" else int(c["used"] or 0)
+                active_cfgs.append({
+                    "id": c["id"],
+                    "label": c["client"] or c["plan_name"] or c["server_name"] or f"#{c['id']}",
+                    "gb": float(c["gb"] or 0),
+                    "used": u_c,
+                    "is_broadcast": bool(c["is_broadcast"]),
+                })
+
+        for c in bcast_cfgs:
+            if c["id"] not in seen_ids:
+                seen_ids.add(c["id"])
+                active_cfgs.append({
+                    "id": c["id"],
+                    "label": c["client"] or "Cadeau global",
+                    "gb": float(c["gb"] or 0),
+                    "used": int(c["used"] or 0),
+                    "is_broadcast": True,
+                })
+
+        bonus_tot = int(d["total"] or 0)
+        bonus_left = int(d["left_b"] or 0)
+        unlimited = any(ac["gb"] <= 0 for ac in active_cfgs)
+        cfg_quota_tot = sum(int(ac["gb"] * 1024**3) for ac in active_cfgs if ac["gb"] > 0)
+        quota_total = cfg_quota_tot + bonus_tot
+        used_real = max(int(d["used_bytes"] or 0), used_from_cfgs, max(0, bonus_tot - bonus_left))
+        quota_left = max(0, quota_total - used_real) if (not unlimited and quota_total > 0) else 0
+        pct = min(100.0, (100.0 * used_real / quota_total)) if (not unlimited and quota_total > 0) else 0.0
+
+        oinfo = on_map.get(hw) or {"online": False, "model": "", "last_seen": ""}
+        if oinfo["online"]:
+            sum_online += 1
+        if active_cfgs:
+            sum_with_cfg += 1
+        sum_used += used_real
+
+        rows.append({
+            "hwid": hw,
+            "promo": d["promo"],
+            "bonus_total": bonus_tot,
+            "bonus_left": bonus_left,
+            "quota_total": quota_total,
+            "quota_left": quota_left,
+            "unlimited": unlimited,
+            "used": used_real,
+            "pct": pct,
+            "nb": len(active_cfgs),
+            "active_cfgs": active_cfgs,
+            "created": d["created"],
+            "banned": d["banned"],
+            "suspend_until": d["suspend_until"],
+            "device_message": d["device_message"],
+            "note": d["note"],
+            "is_online": oinfo["online"],
+            "model": oinfo["model"],
+            "last_seen": oinfo["last_seen"],
+        })
+
+    rows.sort(key=lambda r: (1 if r["is_online"] else 0, r["created"] or ""), reverse=True)
+    summary = {
+        "total": len(rows),
+        "online": sum_online,
+        "with_cfg": sum_with_cfg,
+        "used": sum_used,
+    }
+    return render_template("devices.html", rows=rows, summary=summary, now_s=now_sec())
 
 
 # ---------------------------------------------------------------------------

@@ -3,19 +3,40 @@
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px">
   <div>
     <h1>Appareils connectés</h1>
-    <p class="sub" style="margin:0">Suivi en temps réel, récompenses, sanctions et actions groupées.</p>
+    <p class="sub" style="margin:0">Vue unifiée par appareil : configs actives, quota réel restant, consommation et actions rapides.</p>
   </div>
   <a href="{{ url_for('export_devices_csv') }}" class="btn sec" style="padding:8px 14px;font-size:13px">⬇️ Exporter CSV</a>
 </div>
-<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un HWID, modèle, note ou code promo…"></div>
+
+<div class="grid g4" style="margin-bottom:16px">
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Appareils enregistrés</div>
+    <div class="k-v" style="font-size:24px">{{ summary.total }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Actuellement en ligne</div>
+    <div class="k-v" style="font-size:24px;color:var(--ok)">{{ summary.online }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Avec config active</div>
+    <div class="k-v" style="font-size:24px;color:var(--ac)">{{ summary.with_cfg }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Consommation cumulée</div>
+    <div class="k-v" style="font-size:24px">{{ summary.used|fmt }}</div>
+  </div>
+</div>
+
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un HWID, modèle, note, config ou code promo…"></div>
 <div class="chips">
   <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
   <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne</button>
-  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Avec config</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Avec config active</button>
+  <button class="chip" data-f="sans" onclick="chip(this,'sans')">Sans config</button>
   <button class="chip" data-f="suspended" onclick="chip(this,'suspended')">Suspendus</button>
   <button class="chip" data-f="banned" onclick="chip(this,'banned')">Bannis</button>
-  <button class="chip" data-f="sans" onclick="chip(this,'sans')">Sans config</button>
 </div>
+
 <form method="post" id="bulk-dev-form">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <div id="bulk-bar" class="bulk-bar">
@@ -29,36 +50,80 @@
     </div>
   </div>
 </form>
-<div class="card" style="padding:0">
+
+<div class="card" style="padding:0;overflow:visible">
   <table>
-    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'dev-chk')" style="width:auto"></th><th>Appareil / HWID</th><th>Promo</th><th>Solde</th><th>Configs / Conso</th><th>Actions</th></tr></thead>
+    <thead>
+      <tr>
+        <th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'dev-chk')" style="width:auto;margin:0"></th>
+        <th>Appareil / HWID</th>
+        <th>Configs actives</th>
+        <th>Consommation &amp; Restant</th>
+        <th>Promo</th>
+        <th style="text-align:right">Actions</th>
+      </tr>
+    </thead>
     <tbody>
       {% for d in rows %}
       {% set is_susp = d.suspend_until and d.suspend_until > now_s %}
       <tr data-st="{{ 'banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans')) }}" data-on="{{ 1 if d.is_online else 0 }}">
-        <td data-label=""><input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto"></td>
-        <td data-label="Appareil">
+        <td><input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto;margin:0"></td>
+        <td>
           <div>
             <b class="mono">{{ d.hwid }}</b>
-            {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
+            {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">🟢 En ligne</span>{% endif %}
             {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
             {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until }}</span>{% endif %}
             {% if d.note %}<div style="color:var(--ac);font-size:12.5px;font-weight:600">{{ d.note }}</div>{% endif %}
             {% if d.device_message %}<div class="m" style="color:#c4b5fd">💬 {{ d.device_message }}</div>{% endif %}
-            <div class="m">{{ d.model or 'Modèle inconnu' }} · Créé {{ d.created }}</div>
+            <div class="m">
+              {{ d.model or 'Appareil non identifié' }} ·
+              {% if d.last_seen %}Vu {{ d.last_seen }}{% else %}Créé {{ d.created }}{% endif %}
+            </div>
           </div>
         </td>
-        <td data-label="Promo" class="mono">{{ d.promo }}</td>
-        <td data-label="Solde">{{ d.left_b|fmt_left(d.total - d.left_b) }} / {{ d.total|fmt }}</td>
-        <td data-label="Configs"><div><b>{{ d.nb }}</b> config(s)<br><span class="m">{{ d.used|fmt }} utilisés</span></div></td>
-        <td data-label="">
-          <div class="act">
-            <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Offrir des Go + message">🎁 Go</button>
-            <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Assigner une config">+Config</a>
+        <td>
+          {% if d.active_cfgs %}
+            <div><b>{{ d.nb }}</b> active(s)</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
+              {% for c in d.active_cfgs[:3] %}
+              <span class="pill" style="font-size:10.5px">
+                {% if c.is_broadcast %}🎁 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
+              </span>
+              {% endfor %}
+              {% if d.active_cfgs|length > 3 %}<span class="m">+{{ d.active_cfgs|length - 3 }}</span>{% endif %}
+            </div>
+          {% else %}
+            <span class="m">Aucune config active</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if d.unlimited %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">/ Illimité</span></div>
+            <div class="m" style="color:var(--ok)">Quota illimité actif</div>
+          {% elif d.quota_total > 0 %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">/ {{ d.quota_total|fmt }}</span></div>
+            <div class="bar"><i style="width:{{ 2 if (d.used > 0 and d.pct < 2) else d.pct }}%"></i></div>
+            <div class="m">Restant : <b style="color:{{ 'var(--bad)' if d.quota_left == 0 else 'var(--ok)' }}">{{ d.quota_left|fmt_left(d.used) }}</b></div>
+          {% else %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">utilisés</span></div>
+            <div class="m">Aucun quota assigné</div>
+          {% endif %}
+          {% if d.bonus_total > 0 %}
+            <div class="m" style="color:#fbbf24;margin-top:2px">🎁 Bonus : {{ d.bonus_left|fmt }} / {{ d.bonus_total|fmt }}</div>
+          {% endif %}
+        </td>
+        <td class="mono">
+          <button type="button" class="ib" data-c="{{ d.promo }}" onclick="cp(this)" title="Copier code promo">{{ d.promo }}</button>
+        </td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Ajouter des Go à sa config active (ou bonus)">🎁 +Go</button>
+            <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Créer une nouvelle config pour cet appareil">+Config</a>
             <div class="dd">
               <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
               <div class="dd-menu">
-                <button type="button" onclick="openPenalty('{{ d.hwid }}')">⚠️ Retirer Mo</button>
+                <button type="button" onclick="openPenalty('{{ d.hwid }}')">⚠️ Retirer des Mo</button>
                 {% if is_susp %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="unsuspend" value="1">✅ Lever suspension</button></form>
                 {% else %}
@@ -66,9 +131,14 @@
                 {% endif %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="kick" value="1">⚡ Kick immédiat</button></form>
                 <form method="post" onsubmit="var n=prompt('Note / nom pour cet appareil :','{{ d.note|e }}');if(n===null)return false;this.elements.note_val.value=n;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button name="save_note" value="1">📝 Modifier note</button></form>
+                {% if d.device_message %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="clear_msg" value="1">🧹 Effacer le message</button></form>
+                {% endif %}
+                <form method="post" onsubmit="return confirm('Remettre à 0 le solde bonus et la conso enregistrée de cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="reset_bal" value="1">🔄 Reset solde &amp; conso</button></form>
+                <div class="dd-sep"></div>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="{{ '' if d.banned else 'red' }}" name="ban" value="1">{{ '🔓 Débannir' if d.banned else '🚫 Bannir' }}</button></form>
-                <form method="post" onsubmit="return confirm('Révoquer toutes les configs ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
-                <form method="post" onsubmit="return confirm('Supprimer cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
+                <form method="post" onsubmit="return confirm('Révoquer toutes les configs de cet appareil et le déconnecter ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
+                <form method="post" onsubmit="return confirm('Supprimer définitivement cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
               </div>
             </div>
           </div>
@@ -83,12 +153,13 @@
 
 <div id="m-gift" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
   <div class="card" style="max-width:420px;width:100%;margin:0">
-    <h2>🎁 Offrir des Go & Message</h2>
+    <h2>🎁 Offrir des Go &amp; Message</h2>
+    <p class="m" style="margin:-6px 0 12px">Ajoute directement les Go sur la config active de l'appareil (ou en solde bonus s'il n'a pas encore de config).</p>
     <form method="post">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="hwid" id="gift-hwid">
       <div class="f"><label>Go à offrir</label><input name="gbv" type="number" step="0.1" min="0.1" value="2" required></div>
-      <div class="f"><label>Message envoyé à l'appareil</label><input name="msg" placeholder="Ex. Merci pour votre fidélité ! +2 Go offerts."></div>
+      <div class="f"><label>Message envoyé à l'appareil (optionnel)</label><input name="msg" placeholder="Ex. Merci pour votre fidélité ! +2 Go offerts."></div>
       <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-gift').style.display='none'">Annuler</button><button class="btn full" name="gift_gb" value="1">Envoyer</button></div>
     </form>
   </div>
@@ -96,7 +167,8 @@
 
 <div id="m-pen" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
   <div class="card" style="max-width:420px;width:100%;margin:0">
-    <h2>⚠️ Retirer des Mo & Avertir</h2>
+    <h2>⚠️ Retirer des Mo &amp; Avertir</h2>
+    <p class="m" style="margin:-6px 0 12px">Déduit les Mo directement sur la config active de l'appareil (ou sur son solde bonus).</p>
     <form method="post">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="hwid" id="pen-hwid">
