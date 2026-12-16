@@ -15,6 +15,15 @@
       <div class="f"><label>Nom du client</label><input name="client" value="{{ r.client }}"></div>
       <div class="f"><label>HWID (vide = partagé)</label><input name="hwid" value="{{ r.hwid or '' }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
       <div class="f">
+        <label>Groupe cible (optionnel)</label>
+        <select name="group_id">
+          <option value="">-- Aucun groupe --</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if r.group_id == g.id else '' }}>👥 {{ g.name }} ({{ g.member_count }} appareil(s))</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f">
         <label>Serveur principal</label>
         <select name="server">
           {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}

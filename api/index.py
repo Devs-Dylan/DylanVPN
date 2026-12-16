@@ -110,8 +110,19 @@ CREATE TABLE IF NOT EXISTS configs (
   used INTEGER NOT NULL DEFAULT 0, quota_mode TEXT NOT NULL DEFAULT 'common', max_users INTEGER NOT NULL DEFAULT 1,
   online_ts INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1,
   is_broadcast INTEGER NOT NULL DEFAULT 0,
+  group_id INTEGER,
+  group_name TEXT NOT NULL DEFAULT '',
   reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  hwid TEXT NOT NULL, added_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS config_online (
   config_id INTEGER NOT NULL, hwid TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
@@ -399,6 +410,10 @@ def get_cfg(cid, hwid):
         return None
     if r["is_broadcast"]:
         return r
+    gid = r["group_id"] if "group_id" in r.keys() else None
+    if gid:
+        ok = query_one("SELECT 1 FROM group_members WHERE group_id=%s AND hwid=%s", (gid, hwid))
+        return r if ok else None
     if is_shared(r):
         ok = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hwid))
         return r if ok else None
@@ -705,8 +720,14 @@ def get_update_info(platform, cur_ver=""):
 
 
 def get_assigned_configs(hwid):
-    """Retourne toutes les configs actives assignées à ce HWID + les configs cadeaux globales (is_broadcast)."""
-    rows = query_all("SELECT * FROM configs WHERE hwid=%s OR is_broadcast=TRUE ORDER BY is_broadcast ASC, id DESC", (hwid,))
+    """Retourne toutes les configs actives assignées à ce HWID, ses groupes, et les configs cadeaux globales (is_broadcast)."""
+    rows = query_all(
+        "SELECT DISTINCT c.* FROM configs c "
+        "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
+        "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL "
+        "ORDER BY c.is_broadcast ASC, c.id DESC",
+        (hwid, hwid),
+    )
     out = []
     for r in rows:
         st = cstatus(r)
@@ -1826,9 +1847,17 @@ def configs():
             exp_s = calc_expires(days, hours, minutes, seconds)
             cname = (f.get("client") or "").strip()
             is_bcast = bool(f.get("is_broadcast"))
+            group_id = parse_int(f.get("group_id"), 0)
+            grp_row = query_one("SELECT id, name FROM groups WHERE id=%s", (group_id,)) if group_id else None
+            group_name = grp_row["name"] if grp_row else ""
+            if not grp_row:
+                group_id = None
             qmode_raw = f.get("quota_mode") or "common"
             if qmode_raw == "split" and gb > 0:
-                cnt_row = query_one("SELECT COUNT(*) AS c FROM devices WHERE banned=FALSE")
+                if grp_row:
+                    cnt_row = query_one("SELECT COUNT(*) AS c FROM group_members WHERE group_id=%s", (grp_row["id"],))
+                else:
+                    cnt_row = query_one("SELECT COUNT(*) AS c FROM devices WHERE banned=FALSE")
                 dev_cnt = max(1, int(cnt_row["c"] or 1)) if cnt_row else 1
                 gb = round(gb / dev_cnt, 2)
                 qmode = "individual"
@@ -1836,17 +1865,19 @@ def configs():
                 qmode = "individual"
             else:
                 qmode = "common"
-            if is_bcast:
+            if is_bcast or grp_row:
                 hwid = ""
+            if grp_row:
+                is_bcast = False
             created_codes = []
             for idx in range(qty):
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
-                label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else cname
+                label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
@@ -1854,7 +1885,8 @@ def configs():
             new = created_codes[0][0]
             newlink = base_url() + "c/" + created_codes[0][1]
             b_lbl = f" + {bs['name']}" if bs else ""
-            audit("Code(s) généré(s)", f"{'🎁 ' if is_bcast else ''}{qty}x {cname or new}", f"{s['name']}{b_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
+            g_lbl = f"👥 {group_name} · " if group_name else ("🎁 " if is_bcast else "")
+            audit("Code(s) généré(s)", f"{g_lbl}{qty}x {cname or new}", f"{s['name']}{b_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
@@ -1863,6 +1895,7 @@ def configs():
         key=lambda x: (0 if x["last_ok"] else 1, float(x["last_ms"] or 9999), x["id"]),
     )
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
+    group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g ORDER BY g.id DESC")
     raw_rows = query_all(
         "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.config_id=c.id AND o.online_ts>%s) AS non "
@@ -1889,7 +1922,7 @@ def configs():
         )
         rows.append(rd)
     return render_template(
-        "configs.html", srv=srv, plans=plan_list, rows=rows, new=new, err=err,
+        "configs.html", srv=srv, plans=plan_list, groups=group_list, rows=rows, new=new, err=err,
         nowts=int(time.time()), newlink=newlink, base=base_url(),
     )
 
@@ -1941,8 +1974,15 @@ def edit_config(cid):
             hwid_new = r["hwid"] or ""
         qmode_new = "individual" if f.get("quota_mode") == "individual" else "common"
         is_bcast_new = bool(f.get("is_broadcast"))
-        if is_bcast_new:
+        gid_new = parse_int(f.get("group_id"), 0)
+        grp_new = query_one("SELECT id, name FROM groups WHERE id=%s", (gid_new,)) if gid_new else None
+        gname_new = grp_new["name"] if grp_new else ""
+        if not grp_new:
+            gid_new = None
+        if is_bcast_new or grp_new:
             hwid_new = ""
+        if grp_new:
+            is_bcast_new = False
         dur_mode = f.get("dur_mode", "keep")
         exp_s = r["expires"]
         if dur_mode == "unlimited":
@@ -1961,19 +2001,20 @@ def edit_config(cid):
         bs_name = bs["name"] if (bs and bs["id"] != srv_id) else ""
         db().execute(
             "UPDATE configs SET client=%s,hwid=%s,server_id=%s,server_name=%s,backup_server_id=%s,backup_server_name=%s,"
-            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, exp_s, cid),
+            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, exp_s, cid),
         )
         audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}")
         db().commit()
         return redirect(url_for("configs"))
 
     srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g ORDER BY g.id DESC")
     rem_sec = max(0, ts_of(r["expires"]) - int(time.time())) if r["expires"] else 0
     rem_d, rem = divmod(rem_sec, 86400)
     rem_h, rem = divmod(rem, 3600)
     rem_m, rem_s = divmod(rem, 60)
-    return render_template("edit_config.html", r=r, srv=srv, rem=(rem_d, rem_h, rem_m, rem_s))
+    return render_template("edit_config.html", r=r, srv=srv, groups=group_list, rem=(rem_d, rem_h, rem_m, rem_s))
 
 
 @app.get("/configs/export.csv")
@@ -2107,6 +2148,104 @@ def _find_active_limited_config(hwid):
         if cstatus(c) in ("actif", "pause"):
             return c
     return None
+
+
+@app.route("/groups", methods=["GET", "POST"])
+@admin
+def groups():
+    err = None
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            gid = parse_int(f["del"], 0)
+            db().execute("UPDATE configs SET group_id=NULL, group_name='', rev=COALESCE(rev,1)+1 WHERE group_id=%s", (gid,))
+            db().execute("DELETE FROM group_members WHERE group_id=%s", (gid,))
+            db().execute("DELETE FROM groups WHERE id=%s", (gid,))
+            audit("Groupe supprimé", f"#{gid}")
+            db().commit()
+            return redirect(url_for("groups"))
+        if f.get("del_member"):
+            raw_dm = f["del_member"]
+            if ":" in raw_dm:
+                gid_s, hw = raw_dm.split(":", 1)
+                gid = parse_int(gid_s, 0)
+                hw = hw.strip().upper()
+                db().execute("DELETE FROM group_members WHERE group_id=%s AND hwid=%s", (gid, hw))
+                db().execute("UPDATE configs SET rev=COALESCE(rev,1)+1 WHERE group_id=%s", (gid,))
+                audit("Membre retiré du groupe", hw, f"groupe #{gid}")
+                db().commit()
+            return redirect(url_for("groups", edit=parse_int(f.get("gid"), 0) or None))
+        if f.get("add_member"):
+            gid = parse_int(f.get("gid"), 0)
+            raw_hwids = (f.get("hwids") or "") + "\n" + (f.get("pick_hwid") or "")
+            tokens = [t.strip().upper() for t in re.split(r"[\s,;]+", raw_hwids) if t.strip()]
+            added = 0
+            for hw in tokens:
+                if HWID_RE.match(hw):
+                    device(hw)
+                    db().execute(
+                        "INSERT INTO group_members(group_id,hwid,added_at) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
+                        (gid, hw, now()),
+                    )
+                    added += 1
+            if added:
+                db().execute("UPDATE configs SET rev=COALESCE(rev,1)+1 WHERE group_id=%s", (gid,))
+                audit("Membres ajoutés au groupe", f"groupe #{gid}", f"{added} HWID")
+                db().commit()
+            return redirect(url_for("groups", edit=gid))
+
+        gname = (f.get("name") or "").strip()[:80]
+        gnote = (f.get("note") or "").strip()[:240]
+        edit_id = parse_int(f.get("edit_id"), 0)
+        if not gname:
+            err = "Nom du groupe requis"
+        elif edit_id:
+            db().execute("UPDATE groups SET name=%s, note=%s WHERE id=%s", (gname, gnote, edit_id))
+            db().execute("UPDATE configs SET group_name=%s, rev=COALESCE(rev,1)+1 WHERE group_id=%s", (gname, edit_id))
+            audit("Groupe modifié", gname)
+            db().commit()
+            return redirect(url_for("groups", edit=edit_id))
+        else:
+            existing = query_one("SELECT id FROM groups WHERE name=%s", (gname,))
+            if existing:
+                err = "Un groupe avec ce nom existe déjà"
+            else:
+                db().execute("INSERT INTO groups(name,note,created) VALUES(%s,%s,%s)", (gname, gnote, now()))
+                db().commit()
+                new_g = query_one("SELECT id FROM groups WHERE name=%s", (gname,))
+                tokens = [t.strip().upper() for t in re.split(r"[\s,;]+", f.get("hwids") or "") if t.strip()]
+                added = 0
+                if new_g:
+                    for hw in tokens:
+                        if HWID_RE.match(hw):
+                            device(hw)
+                            db().execute(
+                                "INSERT INTO group_members(group_id,hwid,added_at) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
+                                (new_g["id"], hw, now()),
+                            )
+                            added += 1
+                    db().commit()
+                audit("Groupe créé", gname, f"{added} membre(s)")
+                return redirect(url_for("groups", edit=new_g["id"] if new_g else None))
+
+    rows = query_all(
+        "SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count, "
+        "(SELECT COUNT(*) FROM configs c WHERE c.group_id=g.id AND c.revoked=FALSE) AS config_count "
+        "FROM groups g ORDER BY g.id DESC"
+    )
+    edit_id = parse_int(request.args.get("edit"), 0)
+    edit_grp = query_one("SELECT * FROM groups WHERE id=%s", (edit_id,)) if edit_id else None
+    members = []
+    if edit_grp:
+        members = query_all(
+            "SELECT m.hwid, m.added_at, d.note, d.banned FROM group_members m "
+            "LEFT JOIN devices d ON d.hwid=m.hwid WHERE m.group_id=%s ORDER BY m.added_at DESC",
+            (edit_grp["id"],),
+        )
+    all_devs = query_all("SELECT hwid, note FROM devices ORDER BY created DESC LIMIT 300")
+    return render_template("groups.html", rows=rows, e=edit_grp, members=members, all_devs=all_devs, err=err)
 
 
 @app.route("/devices", methods=["GET", "POST"])

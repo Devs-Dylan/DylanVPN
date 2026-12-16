@@ -13,7 +13,7 @@
   </div>
 </div>
 
-<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid') or request.args.get('new')) else 'hide' }}" id="addbox">
+<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid') or request.args.get('group') or request.args.get('new')) else 'hide' }}" id="addbox">
   <h2>Nouveau(x) code(s) client</h2>
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -35,7 +35,16 @@
       <div class="f"><label>Quantité à générer (1 à 20)</label><input name="qty" type="number" min="1" max="20" value="1"></div>
       <div class="f"><label>Nom du client (optionnel)</label><input name="client" placeholder="Ex. Client VIP"></div>
       <div class="f"><label>HWID (optionnel)</label><input name="hwid" value="{{ request.args.get('hwid', '') }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
-      <div class="f"><label>Max appareils (si sans HWID)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
+      <div class="f">
+        <label>Ou assigner à un Groupe (optionnel)</label>
+        <select name="group_id">
+          <option value="">-- Aucun groupe --</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if request.args.get('group') == (g.id|string) else '' }}>👥 {{ g.name }} ({{ g.member_count }} appareil(s))</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Max appareils (si sans HWID/Groupe)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
       <div class="f">
         <label>Serveur principal</label>
         <select id="in-srv" name="server">
@@ -131,8 +140,8 @@
           <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
         </td>
         <td class="m mono">
-          {% if r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}
-          {% if (r.max_users or 1) > 1 or r.is_broadcast %}
+          {% if r.group_name %}<span class="pill" style="background:rgba(108,92,231,.25);color:#c4b5fd">👥 {{ r.group_name }}</span>{% elif r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}
+          {% if (r.max_users or 1) > 1 or r.is_broadcast or r.group_id %}
           <br><span class="pill" style="font-size:10px">{{ 'Individuel' if r.quota_mode == 'individual' else 'Commun' }}</span>
           {% endif %}
         </td>

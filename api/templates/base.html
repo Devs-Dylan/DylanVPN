@@ -421,6 +421,7 @@
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
       <a href="{{ url_for('codes') }}" class="{{ 'on' if request.endpoint == 'codes' }}"><span>⚡</span><span>Recharges Data</span></a>
       <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
+      <a href="{{ url_for('groups') }}" class="{{ 'on' if request.endpoint == 'groups' }}"><span>👥</span><span>Groupes</span></a>
       <a href="{{ url_for('resellers') }}" class="{{ 'on' if request.endpoint == 'resellers' }}"><span>🤝</span><span>Revendeurs</span></a>
       <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs SSH</span></a>
       <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>

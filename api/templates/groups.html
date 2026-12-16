@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Groupes d'appareils</h1>
+    <p class="sub" style="margin:0">Créez des groupes (ex. Équipe, Famille, VIP) avec leurs HWID : toute config liée à un groupe est automatiquement envoyée à tous ses membres.</p>
+  </div>
+  <button class="btn" onclick="tg('add-grp-box')">+ Nouveau groupe</button>
+</div>
+
+{% if err %}<div class="warn-box">{{ err }}</div>{% endif %}
+
+<div class="card {{ '' if (e or err) else 'hide' }}" id="add-grp-box">
+  <h2>{{ 'Modifier le groupe : ' ~ e.name if e else 'Créer un nouveau groupe' }}</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="edit_id" value="{{ e.id }}">{% endif %}
+    <div class="grid g2">
+      <div class="f"><label>Nom du groupe</label><input name="name" required value="{{ e.name if e else '' }}" placeholder="Ex. Équipe Dev, Clients VIP..."></div>
+      <div class="f"><label>Note (optionnelle)</label><input name="note" value="{{ e.note if e else '' }}" placeholder="Description du groupe"></div>
+    </div>
+    {% if not e %}
+    <div class="f">
+      <label>HWID des membres (un par ligne ou séparés par virgule / espace)</label>
+      <textarea name="hwids" rows="3" style="width:100%;padding:11px 14px;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:12px;font-family:monospace;font-size:13px" placeholder="12B5-BCE1-127F-F620&#10;C930-93A1-D6D9-A242"></textarea>
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:10px">
+      <button class="btn">{{ 'Enregistrer le groupe' if e else 'Créer le groupe' }}</button>
+      {% if e %}<a class="btn sec" href="{{ url_for('groups') }}">Annuler</a>{% endif %}
+    </div>
+  </form>
+</div>
+
+{% if e %}
+<div class="card">
+  <h2>👥 Membres de « {{ e.name }} » ({{ members|length }})</h2>
+  <form method="post" class="grid g2" style="align-items:end;margin-bottom:14px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="gid" value="{{ e.id }}">
+    <div class="f">
+      <label>Coller un ou plusieurs HWID</label>
+      <input name="hwids" placeholder="XXXX-XXXX-XXXX-XXXX, YYYY-YYYY-YYYY-YYYY">
+    </div>
+    <div class="f">
+      <label>Ou choisir un appareil enregistré</label>
+      <select name="pick_hwid">
+        <option value="">-- Sélectionner un appareil --</option>
+        {% for d in all_devs %}
+        <option value="{{ d.hwid }}">{{ d.hwid }}{% if d.note %} · {{ d.note }}{% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="f" style="grid-column:1 / -1">
+      <button class="btn" name="add_member" value="1">➕ Ajouter au groupe</button>
+    </div>
+  </form>
+
+  <table>
+    <thead><tr><th>HWID</th><th>Note appareil</th><th>Ajouté le</th><th style="text-align:right">Action</th></tr></thead>
+    <tbody>
+      {% for m in members %}
+      <tr>
+        <td class="mono"><b>{{ m.hwid }}</b> {% if m.banned %}<span class="badge b-bad">Banni</span>{% endif %}</td>
+        <td class="m">{{ m.note or '—' }}</td>
+        <td class="m mono">{{ m.added_at }}</td>
+        <td style="text-align:right">
+          <form method="post" style="display:inline">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="gid" value="{{ e.id }}">
+            <button class="ib red" name="del_member" value="{{ e.id }}:{{ m.hwid }}">Retirer</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="empty">Aucun membre dans ce groupe pour le moment.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card" style="padding:0">
+  <table>
+    <thead><tr><th>Groupe</th><th>Membres</th><th>Configs actives</th><th>Créé le</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for g in rows %}
+      <tr>
+        <td><b>👥 {{ g.name }}</b>{% if g.note %}<br><span class="m">{{ g.note }}</span>{% endif %}</td>
+        <td><span class="badge b-gold">{{ g.member_count }} appareil(s)</span></td>
+        <td><span class="badge b-ok">{{ g.config_count }} config(s)</span></td>
+        <td class="m mono">{{ g.created }}</td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            <a class="ib" href="{{ url_for('groups', edit=g.id) }}">👥 Membres / Éditer</a>
+            <a class="ib" href="{{ url_for('configs', group=g.id, new=1) }}">+ Config</a>
+            <form method="post" onsubmit="return confirm('Supprimer ce groupe ?')" style="display:inline">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="ib red" name="del" value="{{ g.id }}">🗑️</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">Aucun groupe créé. Cliquez sur « + Nouveau groupe » pour commencer.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
