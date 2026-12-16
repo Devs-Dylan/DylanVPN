@@ -328,8 +328,8 @@
 
     <!-- TAB 1B: FORFAITS & PAIEMENT OM/MOMO -->
     <section id="tab-plans" class="tab-pane">
-      <div id="plans-list-view">
-        <div class="card" style="margin-bottom:14px">
+      <div id="plans-list-view" style="display:flex;flex-direction:column;gap:14px">
+        <div class="card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
             <h3 style="margin:0">💎 Choisir un forfait personnel</h3>
             <button class="btn sec" onclick="loadPlans()">🔄 Actualiser</button>
@@ -338,7 +338,7 @@
             <div style="color:var(--mut);font-size:13px">Chargement des forfaits...</div>
           </div>
         </div>
-        <div class="card">
+        <div class="card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <h3 style="margin:0">🧾 Mes commandes</h3>
             <button class="btn sec" onclick="loadMyOrders()">Vérifier le statut</button>
@@ -348,7 +348,7 @@
       </div>
 
       <div id="plan-pay-view" style="display:none">
-        <div class="card" style="max-width:560px">
+        <div class="card-box" style="max-width:560px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
             <h3 id="pay-plan-title" style="margin:0">Paiement forfait</h3>
             <button class="btn sec" onclick="closePayView()">← Retour aux forfaits</button>
@@ -416,7 +416,7 @@
         <table>
           <thead>
             <tr>
-              <th>Nom / Hôte</th>
+              <th>Configuration</th>
               <th>Forfait</th>
               <th>Consommé / Quota</th>
               <th>Expiration</th>
@@ -481,11 +481,11 @@
           <div class="kv"><small>Nom d'hôte (Machine)</small><b class="mono" id="info-host">—</b></div>
           <div class="kv"><small>Version Application</small><b id="info-ver">—</b></div>
           <div class="kv"><small>Proxy Local SOCKS5</small><b class="mono" id="info-socks">127.0.0.1:10808</b></div>
-          <div class="kv"><small>Control Center</small><b class="mono" id="info-panel">—</b></div>
+          <div class="kv"><small>Serveur Cloud</small><b class="mono" id="info-panel">Devs-Vpn Cloud</b></div>
           <div class="kv"><small>Protocole & Chiffrement</small><b>SSH-2 + Payload/TLS-SNI · AES-256-GCM v2</b></div>
         </div>
         <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
-          <button class="btn" onclick="openPanelUrl()">🌐 Ouvrir le Control Center</button>
+          <button class="btn" onclick="manualSync()">↻ Synchroniser maintenant</button>
           <button class="btn sec" onclick="copyHwid()">📋 Copier mon HWID</button>
           <button class="btn sec" onclick="pingSelected()">⚡ Tester Ping serveur</button>
         </div>
@@ -720,7 +720,7 @@
     }
 
     function selectCfg(cid){ state.activeCid = cid; renderConfigs(); }
-    function copyHwid(){ navigator.clipboard.writeText(state.hwid); addLog("HWID copié : " + state.hwid, "ok"); }
+    function copyHwid(){ window.devsVpn.copyText(state.hwid); addLog("HWID copié : " + state.hwid, "ok"); }
 
     function renderLogs(){
       const mini = document.getElementById("logs-mini");
@@ -746,7 +746,7 @@
     function setLogFilter(f){ state.logFilter = f; renderLogs(); }
     function copyLogs(){
       const txt = state.logs.map(l => `[${l.ts}] ${l.msg}`).join("\n");
-      navigator.clipboard.writeText(txt);
+      window.devsVpn.copyText(txt);
       addLog("Journaux copiés dans le presse-papiers", "ok");
     }
     function clearLogs(){ state.logs = []; renderLogs(); }
@@ -759,9 +759,9 @@
       addLog("Fichier importé : " + res.entry.name, "ok");
     }
     async function manualSync(){
-      addLog("Synchronisation manuelle...", "info");
-      const h = await window.devsVpn.hello();
-      if(h && h.ok) addLog("Synchronisé (" + (h.assigned_configs ? h.assigned_configs.length : 0) + " config(s) assignée(s))", "ok");
+      addLog("Synchronisation en cours...", "info");
+      const h = await window.devsVpn.syncNow();
+      if(h && h.ok) addLog("✅ Synchronisé (" + (h.assigned_configs ? h.assigned_configs.length : 0) + " config(s))", "ok");
       else addLog("Échec sync : " + (h && h.error ? h.error : "erreur réseau"), "warn");
     }
     async function redeemCode(){
@@ -775,14 +775,26 @@
       else { addLog("Recharge Data appliquée !", "ok"); }
       return false;
     }
+    let connectingUi = false;
     async function toggleConnect(){
+      if(connectingUi) return;
       if(state.connected){
         await window.devsVpn.disconnect();
       } else {
         if(!state.activeCid && state.configs.length) state.activeCid = state.configs[0].cid;
         if(!state.activeCid){ addLog("Sélectionnez une configuration d'abord", "warn"); return; }
-        const res = await window.devsVpn.connect(state.activeCid);
-        if(!res.ok) addLog("Échec connexion : " + res.error, "warn");
+        connectingUi = true;
+        const btn = document.getElementById("pwr-btn");
+        btn.textContent = "CONNEXION...";
+        btn.style.opacity = "0.75";
+        try {
+          const res = await window.devsVpn.connect(state.activeCid);
+          if(!res.ok) addLog("Échec connexion : " + res.error, "warn");
+        } finally {
+          connectingUi = false;
+          btn.style.opacity = "";
+          if(!state.connected) btn.textContent = "CONNECTER";
+        }
       }
     }
     function toggleProxy(v){ window.devsVpn.setProxyMode(v); }
@@ -799,7 +811,6 @@
       else addLog(`Ping échoué : ${r.error}`, "warn");
     }
     function openUpdateUrl(){ window.devsVpn.installUpdate(state.updateUrl); }
-    function openPanelUrl(){ window.devsVpn.openUrl(state.panelUrl || "https://devs-vpn-panel.vercel.app"); }
     async function checkAppUpdate(){
       addLog("Recherche de mise à jour...", "info");
       const h = await window.devsVpn.hello();
@@ -939,7 +950,7 @@
       btn.classList.toggle("on", s.connected);
       btn.textContent = s.connected ? "DÉCONNECTER" : "CONNECTER";
       document.getElementById("status-title").textContent = s.connected ? `Connecté · ${s.name || 'VPN'}` : "Déconnecté";
-      document.getElementById("status-sub").textContent = s.connected ? `Tunnel actif (SOCKS5 127.0.0.1:${s.socksPort})` : "Sélectionnez une configuration puis cliquez sur Connecter.";
+      document.getElementById("status-sub").textContent = s.connected ? "Tunnel chiffré actif · Connexion protégée" : "Sélectionnez une configuration puis cliquez sur Connecter.";
       document.getElementById("sess-timer").style.display = s.connected ? "inline" : "none";
       const ipEl = document.getElementById("vpn-ip-lbl");
       if(s.connected){
@@ -987,7 +998,7 @@
       document.getElementById("info-ver").textContent = "Devs-Vpn Linux v" + init.version;
       document.getElementById("upd-cur-ver").textContent = "v" + init.version;
       document.getElementById("info-socks").textContent = `127.0.0.1:${init.socksPort || 10808}`;
-      document.getElementById("info-panel").textContent = init.panelUrl;
+      document.getElementById("info-panel").textContent = "Devs-Vpn Cloud";
       applySocials(init.socials || {});
       renderConfigs();
       initSig();
@@ -1085,7 +1096,7 @@
     function copyPayNum(){
       const n = document.getElementById("pay-dest-num").textContent || "";
       if(!n || n === "—") return;
-      if(navigator.clipboard) navigator.clipboard.writeText(n).catch(() => {});
+      window.devsVpn.copyText(n);
       addLog("📋 Numéro copié : " + n, "ok");
     }
     function onProofFile(inp){

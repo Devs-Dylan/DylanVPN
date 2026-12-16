@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require("electron");
 const crypto = require("crypto");
 const fs = require("fs");
 const net = require("net");
@@ -195,7 +195,7 @@ function upsertConfig(blob, extra = {}) {
   return entry;
 }
 
-function socks5HttpsPost(urlStr, payloadStr) {
+function socks5HttpsRequest(method, urlStr, payloadStr = "") {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr);
     const host = u.hostname;
@@ -222,13 +222,17 @@ function socks5HttpsPost(urlStr, payloadStr) {
         step = 2;
         sock.removeAllListeners("data");
         tlsSock = tls.connect({ socket: sock, servername: host }, () => {
-          const reqTxt =
-            `POST ${u.pathname}${u.search} HTTP/1.1\r\n` +
-            `Host: ${host}\r\n` +
-            `Content-Type: application/json\r\n` +
-            `Content-Length: ${Buffer.byteLength(payloadStr)}\r\n` +
-            `Connection: close\r\n\r\n` +
-            payloadStr;
+          const isPost = method === "POST";
+          const reqTxt = isPost
+            ? `POST ${u.pathname}${u.search} HTTP/1.1\r\n` +
+              `Host: ${host}\r\n` +
+              `Content-Type: application/json\r\n` +
+              `Content-Length: ${Buffer.byteLength(payloadStr)}\r\n` +
+              `Connection: close\r\n\r\n` +
+              payloadStr
+            : `GET ${u.pathname}${u.search} HTTP/1.1\r\n` +
+              `Host: ${host}\r\n` +
+              `Connection: close\r\n\r\n`;
           tlsSock.write(reqTxt);
         });
         let raw = "";
@@ -265,6 +269,11 @@ function socks5HttpsPost(urlStr, payloadStr) {
 
 async function apiGet(endpoint) {
   const url = `${PANEL_URL}${endpoint}`;
+  if (isConnected) {
+    try {
+      return await socks5HttpsRequest("GET", url);
+    } catch {}
+  }
   const res = await fetch(url, {
     method: "GET",
     signal: AbortSignal.timeout(10000),
@@ -278,7 +287,7 @@ async function apiPost(endpoint, body) {
   const payload = JSON.stringify(body);
   if (isConnected) {
     try {
-      return await socks5HttpsPost(url, payload);
+      return await socks5HttpsRequest("POST", url, payload);
     } catch {}
   }
   const res = await fetch(url, {
@@ -700,7 +709,7 @@ async function doHello() {
       version: APP_VERSION,
     });
     if (status === 403 && (data.banned || data.suspended)) {
-      cleanupTunnel();
+      cleanupTunnel(true);
       sendToUI("panel-status", { blocked: true, ...data });
       return data;
     }
@@ -864,10 +873,24 @@ process.on("SIGTERM", () => { cleanupTunnel(true); process.exit(0); });
 
 ipcMain.handle("get-init", async () => {
   const store = loadStore();
-  return { hwid: HWID, hostname: os.hostname(), version: APP_VERSION, panelUrl: PANEL_URL, configs: store.configs, activeCid: store.activeCid, socials: store.socials || {}, connected: isConnected, connectedAt, socksPort: SOCKS_PORT };
+  return { hwid: HWID, hostname: os.hostname(), version: APP_VERSION, configs: store.configs, activeCid: store.activeCid, socials: store.socials || {}, connected: isConnected, connectedAt, socksPort: SOCKS_PORT };
 });
 
 ipcMain.handle("hello", () => doHello());
+
+ipcMain.handle("sync-now", async () => {
+  await doSync();
+  return await doHello();
+});
+
+ipcMain.handle("copy-text", (_e, txt) => {
+  try {
+    clipboard.writeText(String(txt || ""));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
 
 ipcMain.handle("redeem", async (_e, code) => {
   const raw = String(code || "").trim();

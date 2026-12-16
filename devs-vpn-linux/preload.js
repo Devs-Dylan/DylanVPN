@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("devsVpn", {
   getInit: () => ipcRenderer.invoke("get-init"),
   hello: () => ipcRenderer.invoke("hello"),
+  syncNow: () => ipcRenderer.invoke("sync-now"),
+  copyText: (t) => ipcRenderer.invoke("copy-text", t),
   redeem: (code) => ipcRenderer.invoke("redeem", code),
   importFile: () => ipcRenderer.invoke("import-file"),
   connect: (cid) => ipcRenderer.invoke("connect", cid),
