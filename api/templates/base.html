@@ -501,6 +501,13 @@ function syncBulk(cls){
     if(d&&d.ok&&d.counts) el.textContent=d.counts.online+' en ligne · '+d.counts.servers_active+'/'+d.counts.servers_total+' srv';
   }).catch(function(){});
 })();
+{% if session.get('a') %}
+function autoHealthCheck(){
+  fetch('/api/cron/health?auto=1',{credentials:'same-origin'}).catch(function(){});
+}
+setTimeout(autoHealthCheck, 4000);
+setInterval(autoHealthCheck, 180000);
+{% endif %}
 </script>
 {% block scripts %}{% endblock %}
 </body>

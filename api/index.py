@@ -1238,8 +1238,8 @@ def maybe_auto_failover(force=False):
 
     now_s = int(time.time())
     last_s = parse_int(get_setting("srv_health_last", "0"), 0)
-    if not force and (now_s - last_s) < 90:
-        return {"skipped": True}
+    if not force and (now_s - last_s) < 180:
+        return {"skipped": True, "next_in": 180 - (now_s - last_s)}
     set_setting("srv_health_last", str(now_s))
     db().commit()
 
@@ -1276,6 +1276,7 @@ def maybe_auto_failover(force=False):
     total_moved = 0
     if failing and healthy:
         dst = healthy[0][1]
+        dst2 = healthy[1][1] if len(healthy) > 1 else None
         for s in failing:
             if s["id"] == dst["id"]:
                 continue
@@ -1283,13 +1284,27 @@ def maybe_auto_failover(force=False):
             if moved:
                 total_moved += moved
                 audit("Basculement auto", f"{s['name']} -> {dst['name']}", f"{moved} client(s)")
+        # Remplacer aussi tout serveur de secours en panne par le 2ème meilleur serveur sain
+        if dst2:
+            for s in failing:
+                db().execute(
+                    "UPDATE configs SET backup_server_id=%s, backup_server_name=%s, rev=COALESCE(rev,1)+1 "
+                    "WHERE backup_server_id=%s AND server_id!=%s AND revoked=FALSE",
+                    (dst2["id"], dst2["name"], s["id"], dst2["id"]),
+                )
     db().commit()
-    return {"checked": len(srvs), "healthy": len(healthy), "migrated": total_moved}
+    return {
+        "checked": len(srvs),
+        "healthy": len(healthy),
+        "best": [h[1]["name"] for h in healthy[:2]],
+        "migrated": total_moved,
+    }
 
 
 @app.get("/api/cron/health")
 def api_cron_health():
-    return jsonify(ok=True, **maybe_auto_failover(force=True))
+    auto_mode = request.args.get("auto") == "1"
+    return jsonify(ok=True, **maybe_auto_failover(force=not auto_mode))
 
 
 @app.post("/servers/probe/<int:sid>")
