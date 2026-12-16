@@ -917,10 +917,10 @@ async function connectConfigInner(cid) {
         "-o", "LogLevel=ERROR",
         "-o", "Compression=no",
         "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
-        "-o", "ConnectTimeout=6",
+        "-o", "ConnectTimeout=12",
         "-o", "IPQoS=lowdelay",
         "-o", "TCPKeepAlive=yes",
-        "-o", "ServerAliveInterval=8",
+        "-o", "ServerAliveInterval=10",
         "-o", "ServerAliveCountMax=3",
         "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
         "-p", String(targetPort),
@@ -959,7 +959,7 @@ async function connectConfigInner(cid) {
 
       await new Promise((resolve, reject) => {
         let done = false;
-        const deadline = Date.now() + 10000;
+        const deadline = Date.now() + 20000;
         const probe = () => {
           if (done || sshProc !== curProc || curProc.exitCode !== null) {
             if (!done) { done = true; reject(new Error(sshAuthDenied ? "Permission denied (identifiants SSH)" : "Connexion SSH interrompue")); }
