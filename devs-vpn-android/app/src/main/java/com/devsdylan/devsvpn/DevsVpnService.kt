@@ -146,13 +146,25 @@ class DevsVpnService : VpnService() {
             }
             val name = cfg.optString("name", "Devs-Vpn")
             val endpoints = mutableListOf<Pair<Boolean, JSONObject>>()
-            endpoints.add(Pair(false, cfg))
-            val backupObj = cfg.optJSONObject("backup")
-            if (backupObj != null && backupObj.optString("host", "").isNotEmpty()) {
-                endpoints.add(Pair(true, backupObj))
+            val srvArr = cfg.optJSONArray("servers")
+            if (srvArr != null && srvArr.length() > 0) {
+                for (i in 0 until srvArr.length()) {
+                    val epObj = srvArr.optJSONObject(i)
+                    if (epObj != null && epObj.optString("host", "").isNotEmpty()) {
+                        endpoints.add(Pair(i > 0, epObj))
+                    }
+                }
+            }
+            if (endpoints.isEmpty()) {
+                endpoints.add(Pair(false, cfg))
+                val backupObj = cfg.optJSONObject("backup")
+                if (backupObj != null && backupObj.optString("host", "").isNotEmpty()) {
+                    endpoints.add(Pair(true, backupObj))
+                }
             }
             if (preferBackup && endpoints.size > 1) {
-                endpoints.reverse()
+                val first = endpoints.removeAt(0)
+                endpoints.add(first)
             }
 
             scanActiveNetwork()

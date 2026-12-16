@@ -582,12 +582,20 @@ async function connectConfigInner(cid) {
   }
 
   logUI(`Connexion à ${cfg.name}...`);
-  const endpoints = [{ isBackup: false, ep: cfg }];
-  if (cfg.backup && cfg.backup.host) {
-    endpoints.push({ isBackup: true, ep: cfg.backup });
+  const endpoints = [];
+  if (Array.isArray(cfg.servers) && cfg.servers.length) {
+    cfg.servers.forEach((ep, i) => {
+      if (ep && ep.host) endpoints.push({ isBackup: i > 0, ep });
+    });
+  } else {
+    endpoints.push({ isBackup: false, ep: cfg });
+    if (cfg.backup && cfg.backup.host) {
+      endpoints.push({ isBackup: true, ep: cfg.backup });
+    }
   }
   if (preferBackup && endpoints.length > 1) {
-    endpoints.reverse();
+    const first = endpoints.shift();
+    endpoints.push(first);
   }
 
   let connectedEp = false;

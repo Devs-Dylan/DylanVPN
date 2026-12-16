@@ -766,12 +766,20 @@ async function connectConfigInner(cid) {
   }
 
   logUI("Connexion en cours...");
-  const endpoints = [{ isBackup: false, ep: cfg }];
-  if (cfg.backup && cfg.backup.host) {
-    endpoints.push({ isBackup: true, ep: cfg.backup });
+  const endpoints = [];
+  if (Array.isArray(cfg.servers) && cfg.servers.length) {
+    cfg.servers.forEach((ep, i) => {
+      if (ep && ep.host) endpoints.push({ isBackup: i > 0, ep });
+    });
+  } else {
+    endpoints.push({ isBackup: false, ep: cfg });
+    if (cfg.backup && cfg.backup.host) {
+      endpoints.push({ isBackup: true, ep: cfg.backup });
+    }
   }
   if (preferBackup && endpoints.length > 1) {
-    endpoints.reverse();
+    const first = endpoints.shift();
+    endpoints.push(first);
   }
 
   let connectedEp = false;
@@ -888,7 +896,7 @@ async function connectConfigInner(cid) {
   let modeLabel = "Proxy GNOME";
   if (tunModeEnabled) {
     logUI("Activation du mode VPN Global (TUN)...", "info");
-    const bypass = [cfg.host, cfg.backup && cfg.backup.host].filter(Boolean);
+    const bypass = [cfg.host, cfg.backup && cfg.backup.host, ...((Array.isArray(cfg.servers) ? cfg.servers : []).map((s) => s && s.host))].filter(Boolean);
     const okTun = await startTunGlobal(bypass);
     if (okTun) {
       setGnomeProxy(false);

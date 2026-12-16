@@ -496,10 +496,70 @@ def resolve_backup_server(r, primary_s, srv_map=None):
     return best[0] if best else None
 
 
+def _srv_ep(s):
+    return {
+        "host": s["host"],
+        "port": s["port"],
+        "user": s["ssh_user"],
+        "pass": s["ssh_pass"],
+        "payload": s["payload"] or "",
+        "sni": s["sni"] or "",
+        "mode": s["mode"] or "",
+    }
+
+
+def plan_priority_tier(gb=0, is_broadcast=False, plan_name=""):
+    """Classe un forfait en niveau de priorité : 1=VIP/Haut forfait, 2=Intermédiaire, 3=Petit/Global."""
+    if is_broadcast:
+        return 3
+    gb_val = float(gb or 0)
+    pn = (plan_name or "").lower()
+    if gb_val == 0 or gb_val >= 30 or any(k in pn for k in ("elite", "vip", "max", "ultra", "turbo")):
+        return 1
+    if gb_val >= 15 or any(k in pn for k in ("pro", "plus", "confort")):
+        return 2
+    return 3
+
+
+def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name="", healthy_srvs=None):
+    """Répartit les serveurs actifs (triés du plus rapide au plus lent) selon la priorité du forfait."""
+    srvs = list(healthy_srvs) if healthy_srvs is not None else pick_best_servers(limit=20, ensure_fresh=False)
+    if len(srvs) <= 1:
+        return srvs
+    tier = plan_priority_tier(gb=gb, is_broadcast=is_broadcast, plan_name=plan_name)
+    idx_seed = abs(int(cid or 0))
+    if tier == 1:
+        primary = srvs[0]
+        rest = [x for x in srvs if x["id"] != primary["id"]]
+        return [primary] + rest
+    if tier == 2:
+        pool = srvs[:min(2, len(srvs))]
+        primary = pool[idx_seed % len(pool)]
+        rest = [x for x in srvs if x["id"] != primary["id"]]
+        return [primary] + rest
+    # Tier 3 (Starter / Global) : équilibrage sur les serveurs secondaires (#2..#N), avec #1 en dernier secours
+    sec_pool = srvs[1:]
+    primary = sec_pool[idx_seed % len(sec_pool)]
+    rest_sec = [x for x in sec_pool if x["id"] != primary["id"]]
+    return [primary] + rest_sec + [srvs[0]]
+
+
 def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None):
-    if backup_s is None and s:
-        best_b = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
-        backup_s = best_b[0] if best_b else None
+    all_srvs = pick_best_servers(limit=20, ensure_fresh=False)
+    ordered = []
+    seen = set()
+    if s:
+        ordered.append(s)
+        seen.add(s["id"])
+    if backup_s and backup_s["id"] not in seen:
+        ordered.append(backup_s)
+        seen.add(backup_s["id"])
+    for cand in all_srvs:
+        if cand["id"] not in seen:
+            ordered.append(cand)
+            seen.add(cand["id"])
+    if backup_s is None and len(ordered) > 1:
+        backup_s = ordered[1]
     data = {
         "cid": cid,
         "name": (client or "").strip() or BRAND_NAME,
@@ -516,17 +576,10 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         "up_mbps": up_mbps or 0,
         "plan": plan_name or "",
         "iat": iat,
+        "servers": [_srv_ep(x) for x in ordered],
     }
     if backup_s and backup_s["id"] != s["id"]:
-        data["backup"] = {
-            "host": backup_s["host"],
-            "port": backup_s["port"],
-            "user": backup_s["ssh_user"],
-            "pass": backup_s["ssh_pass"],
-            "payload": backup_s["payload"] or "",
-            "sni": backup_s["sni"] or "",
-            "mode": backup_s["mode"] or "",
-        }
+        data["backup"] = _srv_ep(backup_s)
     return data
 
 
@@ -1277,40 +1330,53 @@ def maybe_auto_failover(force=False):
             failing.append(s)
 
     healthy.sort(key=lambda item: (item[0], item[1]["id"]))
+    healthy_srvs = [item[1] for item in healthy]
+    healthy_ms = {item[1]["id"]: item[0] for item in healthy}
+    failing_ids = {s["id"] for s in failing}
+    allow_map = {s["id"]: bool(s["allow_failover"]) for s in srvs}
     total_moved = 0
-    if healthy:
-        best_ms, dst = healthy[0]
-        dst2 = healthy[1][1] if len(healthy) > 1 else None
-        # 1. Basculement immédiat des serveurs en panne vers le #1 le plus rapide
-        for s in failing:
-            if s["id"] == dst["id"]:
+    if healthy_srvs:
+        cur_ts = int(time.time())
+        active_cfgs = query_all(
+            "SELECT id, server_id, backup_server_id, gb, is_broadcast, plan_name, expires "
+            "FROM configs WHERE revoked=FALSE AND state NOT IN ('revoque','expire','epuise','quota') "
+            "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)"
+        )
+        for c in active_cfgs:
+            exp_ts = ts_of(c["expires"])
+            if exp_ts and exp_ts <= cur_ts:
                 continue
-            moved = migrate_active_configs(s["id"], dst)
-            if moved:
-                total_moved += moved
-                audit("Basculement auto (panne)", f"{s['name']} -> {dst['name']} ({round(best_ms)}ms)", f"{moved} client(s)")
-        # 2. Optimisation vitesse : basculer vers le #1 s'il est nettement plus rapide (>= 150ms de gain)
-        for s_ms, s in healthy[1:]:
-            if not s["allow_failover"] or s["id"] == dst["id"]:
+            cur_sid = c["server_id"]
+            if cur_sid in allow_map and not allow_map[cur_sid]:
                 continue
-            if (s_ms - best_ms) >= 150.0:
-                moved = migrate_active_configs(s["id"], dst)
-                if moved:
-                    total_moved += moved
-                    audit("Basculement auto (vitesse)", f"{s['name']} ({round(s_ms)}ms) -> {dst['name']} ({round(best_ms)}ms)", f"{moved} client(s)")
-        # 3. Synchroniser le serveur de secours (#2 le plus rapide) sur les configs actives
-        if dst2:
-            for s in failing:
-                db().execute(
-                    "UPDATE configs SET backup_server_id=%s, backup_server_name=%s, rev=COALESCE(rev,1)+1 "
-                    "WHERE backup_server_id=%s AND server_id!=%s AND revoked=FALSE",
-                    (dst2["id"], dst2["name"], s["id"], dst2["id"]),
-                )
-            db().execute(
-                "UPDATE configs SET backup_server_id=%s, backup_server_name=%s, rev=COALESCE(rev,1)+1 "
-                "WHERE server_id=%s AND (backup_server_id IS NULL OR backup_server_id!=%s) AND revoked=FALSE AND state='actif'",
-                (dst2["id"], dst2["name"], dst["id"], dst2["id"]),
+            ordered = pick_priority_servers_for_config(
+                cid=c["id"],
+                gb=c["gb"],
+                is_broadcast=bool(c["is_broadcast"]),
+                plan_name=c["plan_name"] or "",
+                healthy_srvs=healthy_srvs,
             )
+            dst = ordered[0]
+            dst2 = ordered[1] if len(ordered) > 1 else None
+            need_primary = (
+                cur_sid in failing_ids
+                or cur_sid not in healthy_ms
+                or (cur_sid != dst["id"] and (healthy_ms.get(cur_sid, 9999.0) - healthy_ms.get(dst["id"], 0.0)) >= 120.0)
+            )
+            need_backup = bool(dst2) and (c["backup_server_id"] in failing_ids or c["backup_server_id"] is None or c["backup_server_id"] == (dst["id"] if need_primary else cur_sid))
+            if need_primary:
+                db().execute(
+                    "UPDATE configs SET server_id=%s, server_name=%s, backup_server_id=%s, backup_server_name=%s, state='actif', rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (dst["id"], dst["name"], dst2["id"] if dst2 else None, dst2["name"] if dst2 else "", c["id"]),
+                )
+                total_moved += 1
+            elif need_backup and dst2:
+                db().execute(
+                    "UPDATE configs SET backup_server_id=%s, backup_server_name=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (dst2["id"], dst2["name"], c["id"]),
+                )
+        if total_moved:
+            audit("Répartition auto (priorité/vitesse)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) optimisée(s)")
     db().commit()
     return {
         "checked": len(srvs),
