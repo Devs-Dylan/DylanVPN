@@ -74,7 +74,7 @@
         <td>
           <span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span>
           {% if s.enabled %}
-          <span class="badge {{ 'b-ok' if s.last_ok else 'b-bad' }}" style="margin-left:4px">{{ '🟢 En ligne' if s.last_ok else '🔴 Panne (' ~ (s.fail_streak or 1) ~ ')' }}</span>
+          <span class="badge {{ 'b-ok' if s.last_ok else 'b-bad' }}" style="margin-left:4px">{{ 'En ligne' if s.last_ok else 'Panne (' ~ (s.fail_streak or 1) ~ ')' }}</span>
           {% endif %}
           <br><span class="m">{{ '🔄 Bascule auto: ON' if s.allow_failover else '🔒 Bascule auto: OFF' }}</span>
         </td>

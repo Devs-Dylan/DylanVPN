@@ -147,6 +147,7 @@
     h2 { font-size: 16px; margin: 0 0 14px; font-weight: 650; }
     .sub { color: var(--mut); margin: 0 0 20px; font-size: 14px; }
     .card {
+      position: relative;
       background: var(--card);
       backdrop-filter: blur(10px);
       border: 1px solid var(--line);
@@ -154,6 +155,7 @@
       padding: 20px;
       margin: 0 0 18px;
     }
+    .card:has(.dd.open) { z-index: 60; }
     .grid { display: grid; gap: 16px; }
     .g2 { grid-template-columns: 1fr 1fr; }
     .g3 { grid-template-columns: repeat(3, 1fr); }
@@ -249,6 +251,7 @@
       border-radius: 99px;
       font-size: 12px;
       font-weight: 600;
+      white-space: nowrap;
     }
     .badge:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
     .b-ok { background: rgba(16, 185, 129, 0.12); color: var(--ok); border: 1px solid rgba(16, 185, 129, 0.35); }
@@ -300,10 +303,11 @@
     .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
     .dd { position: relative; display: inline-block; }
     .dd-menu {
-      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 175px;
-      background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px;
-      padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); z-index: 50;
+      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 185px;
+      background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 12px;
+      padding: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65); z-index: 100;
     }
+    .dd.up .dd-menu { top: auto; bottom: calc(100% + 6px); }
     .dd.open .dd-menu { display: flex; flex-direction: column; gap: 3px; }
     .dd-menu button, .dd-menu a {
       width: 100%; text-align: left; background: transparent; border: 0; color: var(--txt);
@@ -479,10 +483,14 @@ function toggleDD(btn,ev){
   if(ev) ev.stopPropagation();
   var dd=btn.closest('.dd');
   var was=dd.classList.contains('open');
-  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open')});
-  if(!was) dd.classList.add('open');
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  if(!was){
+    var r=btn.getBoundingClientRect();
+    if(window.innerHeight - r.bottom < 210) dd.classList.add('up');
+    dd.classList.add('open');
+  }
 }
-document.addEventListener('click',function(){document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open')})});
+document.addEventListener('click',function(){document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')})});
 function toggleAllChk(master, cls){
   document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
   syncBulk(cls);
