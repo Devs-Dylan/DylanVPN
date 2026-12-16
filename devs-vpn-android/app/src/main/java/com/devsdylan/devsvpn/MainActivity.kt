@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingConnectCid: Long? = null
     private var syncTimer: Timer? = null
     private var reportedBytes = 0L
+    @Volatile private var isSyncing = false
 
     private val vpnPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -153,18 +154,8 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
 
-    private fun apiPost(endpoint: String, body: JSONObject): Pair<Int, JSONObject> {
-        val url = URL("${DevsCrypto.PANEL_URL}$endpoint")
-        val conn = if (DevsVpnService.isRunning) {
-            try {
-                val p = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DevsVpnService.SOCKS_PORT))
-                url.openConnection(p) as HttpURLConnection
-            } catch (_: Exception) {
-                url.openConnection() as HttpURLConnection
-            }
-        } else {
-            url.openConnection() as HttpURLConnection
-        }
+    private fun executePost(url: URL, payload: String, proxy: java.net.Proxy?): Pair<Int, JSONObject> {
+        val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
         conn.apply {
             requestMethod = "POST"
             connectTimeout = 10000
@@ -172,11 +163,23 @@ class MainActivity : AppCompatActivity() {
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
         val txt = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
         return code to (try { JSONObject(txt) } catch (_: Exception) { JSONObject() })
+    }
+
+    private fun apiPost(endpoint: String, body: JSONObject): Pair<Int, JSONObject> {
+        val url = URL("${DevsCrypto.PANEL_URL}$endpoint")
+        val payload = body.toString()
+        if (DevsVpnService.isRunning) {
+            try {
+                val p = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DevsVpnService.SOCKS_PORT))
+                return executePost(url, payload, p)
+            } catch (_: Exception) {}
+        }
+        return executePost(url, payload, null)
     }
 
     private fun appVersion(): String = try {
@@ -230,6 +233,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun doSync() {
+        if (isSyncing) return
+        isSyncing = true
         try {
             val store = ConfigStore.load(this)
             val arr = store.optJSONArray("configs") ?: JSONArray()
@@ -302,7 +307,8 @@ class MainActivity : AppCompatActivity() {
                 if (states != null && states.has(k)) c.put("state", states.getString(k))
                 if (quotas != null && quotas.has(k)) {
                     val q = quotas.getJSONObject(k)
-                    c.put("used", maxOf(0L, q.optLong("total_bytes", 0L) - q.optLong("left_bytes", 0L)))
+                    val uVal = if (q.has("used_bytes")) q.optLong("used_bytes", 0L) else maxOf(0L, q.optLong("total_bytes", 0L) - q.optLong("left_bytes", 0L))
+                    c.put("used", uVal)
                 }
             }
             if (data.has("socials")) fresh.put("socials", data.getJSONObject("socials"))
@@ -321,7 +327,10 @@ class MainActivity : AppCompatActivity() {
                 emitLog("Nouvelle configuration serveur reçue — bascule automatique...", "ok")
                 startVpnService(hotReloadCid)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        } finally {
+            isSyncing = false
+        }
     }
 
     inner class Bridge {

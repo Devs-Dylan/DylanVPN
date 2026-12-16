@@ -287,7 +287,13 @@ def limited(key, n=10, per=60):
     cutoff = t - per
     conn = db()
     row = conn.execute("SELECT hits FROM rate_limits WHERE key=%s", (key,)).fetchone()
-    recent = [x for x in (row["hits"] if row else []) if isinstance(x, (int, float)) and x > cutoff]
+    raw_hits = row["hits"] if row else []
+    if isinstance(raw_hits, str):
+        try:
+            raw_hits = json.loads(raw_hits)
+        except Exception:
+            raw_hits = []
+    recent = [x for x in (raw_hits if isinstance(raw_hits, list) else []) if isinstance(x, (int, float)) and x > cutoff]
     if len(recent) >= n:
         conn.execute(
             "INSERT INTO rate_limits(key, hits, updated_at) VALUES(%s, %s::jsonb, NOW()) "
@@ -632,11 +638,10 @@ def api_hello():
     plat = (j.get("platform") or "").strip().lower()
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
-    if upd and upd.get("must_update"):
-        force_disc = True
+    force_disc = bool(upd and upd.get("must_update"))
     assigned = get_assigned_configs(hwid)
     return jsonify(
-        ok=True, update=upd, assigned_configs=assigned, socials=get_socials(),
+        ok=True, update=upd, assigned_configs=assigned, force_disconnect=force_disc, socials=get_socials(),
         announcement=get_setting("announcement", ""), device_message=d["device_message"] or "", **dj(d),
     )
 
@@ -646,7 +651,7 @@ def api_status():
     hwid = (request.args.get("hwid") or "").upper()
     if not HWID_RE.match(hwid):
         return jsonify(ok=False, error="HWID invalide"), 400
-    if limited("s:" + ip(), 60):
+    if limited("s:" + hwid, 30):
         return jsonify(ok=False, error="Trop de requêtes"), 429
     d = device(hwid)
     blk = device_block_response(d)
@@ -657,13 +662,13 @@ def api_status():
 
 @app.post("/api/redeem")
 def api_redeem():
-    if limited("r:" + ip()):
-        return jsonify(ok=False, error="Trop de tentatives, réessayez dans une minute"), 429
     j = request.get_json(silent=True) or {}
     hwid = (j.get("hwid") or "").upper()
     code = (j.get("code") or "").strip().upper()
     if not HWID_RE.match(hwid) or not code:
         return jsonify(ok=False, error="Requête invalide"), 400
+    if limited("r:" + hwid, 15):
+        return jsonify(ok=False, error="Trop de tentatives, réessayez dans une minute"), 429
     blk = device_block_response(device(hwid))
     if blk:
         return blk
@@ -772,6 +777,17 @@ def api_sync():
     plat_in = (j.get("platform") or "").strip().lower()
 
     own = get_cfg(cid, hwid) if cid else None
+    if cid and not own:
+        cand = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+        if cand and is_shared(cand) and not cand["is_broadcast"]:
+            max_u = max(1, cand["max_users"] or 1)
+            cnt_r = query_one("SELECT COUNT(*) AS cnt FROM config_devices WHERE config_id=%s", (cid,))
+            if (cnt_r["cnt"] if cnt_r else 0) < max_u:
+                db().execute(
+                    "INSERT INTO config_devices(config_id,hwid,created,device_type) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                    (cid, hwid, now(), device_kind(plat_in)),
+                )
+                own = cand
     if used:
         db().execute('UPDATE devices SET "left"=GREATEST(0,"left"-%s), used_bytes=COALESCE(used_bytes,0)+%s WHERE hwid=%s', (used, used, hwid))
         if own:
@@ -853,10 +869,6 @@ def api_sync():
         force_disc = True
     if quota_exceeded_active:
         force_disc = True
-    try:
-        maybe_auto_failover()
-    except Exception:
-        pass
     assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
     d_final = device(hwid)
     return jsonify(

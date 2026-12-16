@@ -162,8 +162,6 @@ object ConfigStore {
         val entry = JSONObject().apply {
             put("cid", cfg.getLong("cid"))
             put("name", cfg.optString("name", "Devs-Vpn"))
-            put("host", cfg.optString("host", ""))
-            put("port", cfg.optInt("port", 22))
             put("exp", cfg.optLong("exp", 0L))
             put("gb", cfg.optDouble("gb", 0.0))
             put("down_mbps", cfg.optDouble("down_mbps", 0.0))

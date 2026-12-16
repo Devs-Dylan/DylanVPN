@@ -38,6 +38,7 @@ let autoReconnectEnabled = true;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 let isConnecting = false;
+let isSyncing = false;
 let systemProxyEnabled = true;
 
 let rxBytes = 0;
@@ -169,11 +170,10 @@ function importDevsvpnUri(uri) {
 function upsertConfig(blob, extra = {}) {
   const cfg = decryptBlob(blob);
   const store = loadStore();
+  const prev = store.configs.find((c) => c.cid === cfg.cid);
   const entry = {
     cid: cfg.cid,
     name: cfg.name || "Devs-Vpn",
-    host: cfg.host,
-    port: cfg.port,
     exp: cfg.exp || 0,
     gb: cfg.gb || 0,
     down_mbps: cfg.down_mbps || 0,
@@ -182,9 +182,9 @@ function upsertConfig(blob, extra = {}) {
     mode: cfg.mode || "tcp",
     hasSni: Boolean(cfg.sni),
     hasPayload: Boolean(cfg.payload),
-    rev: extra.rev || 1,
-    state: extra.state || "actif",
-    used: extra.used || 0,
+    rev: extra.rev || (prev && prev.rev) || 1,
+    state: extra.state || (prev && prev.state) || "actif",
+    used: typeof extra.used === "number" ? extra.used : ((prev && prev.used) || 0),
     blob,
   };
   const idx = store.configs.findIndex((c) => c.cid === cfg.cid);
@@ -690,6 +690,8 @@ async function doHello() {
 }
 
 async function doSync() {
+  if (isSyncing) return;
+  isSyncing = true;
   const store = loadStore();
   const cids = store.configs.map((c) => c.cid);
   const revs = {};
@@ -716,7 +718,7 @@ async function doSync() {
     if (status === 403 || data.force_disconnect) {
       if (isConnected) {
         logUI(data.error || "Déconnexion demandée par le serveur", "warn");
-        cleanupTunnel();
+        cleanupTunnel(true);
       }
       if (status === 403) sendToUI("panel-status", { blocked: true, ...data });
       return;
@@ -739,7 +741,7 @@ async function doSync() {
       if (data.states && data.states[String(c.cid)]) c.state = data.states[String(c.cid)];
       if (data.quotas && data.quotas[String(c.cid)]) {
         const q = data.quotas[String(c.cid)];
-        c.used = Math.max(0, (q.total_bytes || 0) - (q.left_bytes || 0));
+        c.used = typeof q.used_bytes === "number" ? q.used_bytes : Math.max(0, (q.total_bytes || 0) - (q.left_bytes || 0));
       }
     }
     if (data.socials) fresh.socials = data.socials;
@@ -758,7 +760,10 @@ async function doSync() {
       logUI("Nouvelle configuration serveur reçue — bascule automatique...", "ok");
       await connectConfig(hotReloadCid);
     }
-  } catch {}
+  } catch {
+  } finally {
+    isSyncing = false;
+  }
 }
 
 function createWindow() {
@@ -891,9 +896,14 @@ ipcMain.handle("ping-server", async (_e, cid) => {
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === Number(cid));
   if (!entry) return { ok: false, error: "Config introuvable" };
+  let host = entry.host || "", port = Number(entry.port) || 0;
+  if (entry.blob) {
+    try { const cfg = decryptBlob(entry.blob); host = cfg.host; port = Number(cfg.port); } catch {}
+  }
+  if (!host || !port) return { ok: false, error: "Serveur invalide" };
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const s = net.connect({ host: entry.host, port: Number(entry.port) }, () => {
+    const s = net.connect({ host, port }, () => {
       const ms = Date.now() - t0;
       s.destroy();
       resolve({ ok: true, ms });
