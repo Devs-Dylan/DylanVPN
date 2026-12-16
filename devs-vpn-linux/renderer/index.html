@@ -764,6 +764,21 @@
       state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs();
       addLog("Fichier importé : " + res.entry.name, "ok");
     }
+    document.addEventListener("dragover", (e) => { e.preventDefault(); });
+    document.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if(!f) return;
+      try {
+        const txt = await f.text();
+        const res = await window.devsVpn.importText(txt);
+        if(!res.ok){ addLog("Erreur import : " + res.error, "warn"); return; }
+        state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs();
+        addLog("Fichier importé : " + res.entry.name, "ok");
+      } catch(err){
+        addLog("Erreur import : " + err.message, "warn");
+      }
+    });
     async function manualSync(){
       addLog("Synchronisation en cours...", "info");
       const h = await window.devsVpn.syncNow();

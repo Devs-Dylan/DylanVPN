@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("devsVpn", {
   copyText: (t) => ipcRenderer.invoke("copy-text", t),
   redeem: (code) => ipcRenderer.invoke("redeem", code),
   importFile: () => ipcRenderer.invoke("import-file"),
+  importText: (txt) => ipcRenderer.invoke("import-text", txt),
   connect: (cid) => ipcRenderer.invoke("connect", cid),
   disconnect: () => ipcRenderer.invoke("disconnect"),
   setProxyMode: (v) => ipcRenderer.invoke("set-proxy-mode", v),

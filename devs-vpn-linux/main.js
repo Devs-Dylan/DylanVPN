@@ -165,8 +165,15 @@ function lockLocalBlob(cfg) {
   }
 }
 
+function extractDevsvpnUri(raw) {
+  const clean = String(raw || "").replace(/^\uFEFF/, "").trim();
+  const m = clean.match(/devsvpn:\/\/[A-Za-z0-9_=-]+/);
+  return m ? m[0] : clean;
+}
+
 function importDevsvpnUri(uri) {
-  const cfg = decryptV2(uri);
+  const cleanUri = extractDevsvpnUri(uri);
+  const cfg = decryptV2(cleanUri);
   const blob = lockLocalBlob(cfg);
   const entry = upsertConfig(blob, { state: "actif" });
   return { ok: true, entry, configs: loadStore().configs };
@@ -1125,12 +1132,23 @@ ipcMain.handle("redeem", async (_e, code) => {
 ipcMain.handle("import-file", async () => {
   const r = await dialog.showOpenDialog(win, {
     title: "Importer un fichier .devsvpn",
-    filters: [{ name: "Config Devs-Vpn", extensions: ["devsvpn", "txt"] }],
+    filters: [
+      { name: "Config Devs-Vpn", extensions: ["devsvpn", "txt"] },
+      { name: "Tous les fichiers", extensions: ["*"] },
+    ],
     properties: ["openFile"],
   });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   try {
-    const content = fs.readFileSync(r.filePaths[0], "utf8").trim();
+    const content = fs.readFileSync(r.filePaths[0], "utf8");
+    return importDevsvpnUri(content);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("import-text", async (_e, content) => {
+  try {
     return importDevsvpnUri(content);
   } catch (err) {
     return { ok: false, error: err.message };
