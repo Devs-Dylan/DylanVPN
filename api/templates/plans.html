@@ -107,7 +107,7 @@
       <div style="display:flex;gap:6px">
         <a class="ib" href="{{ url_for('plans', edit=p.id) }}">Éditer</a>
         <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ p.id }}">{{ 'Off' if p.enabled else 'On' }}</button></form>
-        <form method="post" onsubmit="return confirm('Supprimer ce forfait ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ p.id }}">Suppr.</button></form>
+        <form method="post" data-confirm='Supprimer ce forfait ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ p.id }}">Suppr.</button></form>
       </div>
     </div>
   </div>

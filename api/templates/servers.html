@@ -88,7 +88,7 @@
                 <button type="button" onclick="probeSrv({{ s.id }}, this)">⚡ Ping TCP</button>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog_failover" value="{{ s.id }}">{{ '🔒 Interdire bascule auto' if s.allow_failover else '🔄 Autoriser bascule auto' }}</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ s.id }}">{{ '⏸️ Désactiver' if s.enabled else '▶️ Activer' }}</button></form>
-                <form method="post" onsubmit="return confirm('Supprimer ce serveur ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ s.id }}">🗑️ Supprimer</button></form>
+                <form method="post" data-confirm='Supprimer ce serveur ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ s.id }}">🗑️ Supprimer</button></form>
               </div>
             </div>
           </div>
@@ -105,7 +105,7 @@
 <div class="card" style="margin-top:16px">
   <h2>🔄 Basculer les clients actifs vers un nouveau serveur</h2>
   <p class="sub" style="margin:0 0 12px">Si un serveur lâche alors que des clients ont encore du quota et une date valide, migrez leurs configs en 1 clic : leurs apps Linux/Android recevront automatiquement le nouveau serveur à la prochaine synchro (15s).</p>
-  <form method="post" onsubmit="return confirm('Migrer toutes les configs actives (non expirées et quota non épuisé) vers le serveur de destination ?')" class="grid g3" style="align-items:end">
+  <form method="post" data-confirm="Migrer toutes les configs actives (non expirées et quota non épuisé) vers le serveur de destination ?" class="grid g3" style="align-items:end">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     <div class="f">
       <label>Serveur source (en panne)</label>

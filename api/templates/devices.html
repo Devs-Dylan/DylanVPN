@@ -134,11 +134,11 @@
                 {% if d.device_message %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="clear_msg" value="1">🧹 Effacer le message</button></form>
                 {% endif %}
-                <form method="post" onsubmit="return confirm('Remettre à 0 le solde bonus et la conso enregistrée de cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="reset_bal" value="1">🔄 Reset solde &amp; conso</button></form>
+                <form method="post" data-confirm='Remettre à 0 le solde bonus et la conso enregistrée de cet appareil ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="reset_bal" value="1">🔄 Reset solde &amp; conso</button></form>
                 <div class="dd-sep"></div>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="{{ '' if d.banned else 'red' }}" name="ban" value="1">{{ '🔓 Débannir' if d.banned else '🚫 Bannir' }}</button></form>
-                <form method="post" onsubmit="return confirm('Révoquer toutes les configs de cet appareil et le déconnecter ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
-                <form method="post" onsubmit="return confirm('Supprimer définitivement cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
+                <form method="post" data-confirm='Révoquer toutes les configs de cet appareil et le déconnecter ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
+                <form method="post" data-confirm='Supprimer définitivement cet appareil ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
               </div>
             </div>
           </div>

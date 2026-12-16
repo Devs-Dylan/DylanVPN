@@ -71,7 +71,7 @@
                 <button type="button" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ r.id }}">{{ '⏸️ Désactiver' if r.enabled else '▶️ Activer' }}</button></form>
                 <div class="dd-sep"></div>
-                <form method="post" onsubmit="return confirm('Supprimer ce compte revendeur ? (ses codes existants resteront)')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+                <form method="post" data-confirm="Supprimer ce compte revendeur ? (ses codes existants resteront)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
               </div>
             </div>
           </div>

@@ -6,8 +6,8 @@
     <p class="sub" style="margin:0">Choisissez un forfait ou personnalisez durée (J/H/M/S), débit, quota et quantité.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <form method="post" onsubmit="return confirm('Supprimer tous les comptes expirés ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="clean_expired" value="1">Nettoyer expirés</button></form>
-    <form method="post" onsubmit="return confirm('Réinitialiser le trafic de TOUS les comptes à 0 ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="reset_all" value="1">Reset tous</button></form>
+    <form method="post" data-confirm='Supprimer tous les comptes expirés ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="clean_expired" value="1">Nettoyer expirés</button></form>
+    <form method="post" data-confirm='Réinitialiser le trafic de TOUS les comptes à 0 ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="reset_all" value="1">Reset tous</button></form>
     <a class="btn sec" href="{{ url_for('export_configs_csv') }}">Export CSV</a>
     <button class="btn" onclick="tg('addbox')">+ Générer un code</button>
   </div>
@@ -117,8 +117,8 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="ib" name="bulk_action" value="extend30">+30 jours</button>
       <button class="ib" name="bulk_action" value="pause">Pause / Play</button>
-      <button class="ib red" name="bulk_action" value="revoke" onclick="return confirm('Révoquer les codes sélectionnés ?')">Révoquer</button>
-      <button class="ib red" name="bulk_action" value="delete" onclick="return confirm('Supprimer définitivement les codes sélectionnés ?')">Supprimer</button>
+      <button class="ib red" name="bulk_action" value="revoke" data-confirm='Révoquer les codes sélectionnés ?'>Révoquer</button>
+      <button class="ib red" name="bulk_action" value="delete" data-confirm='Supprimer définitivement les codes sélectionnés ?'>Supprimer</button>
     </div>
   </div>
 </form>
@@ -171,9 +171,9 @@
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="reset" value="{{ r.id }}">🔄 Reset trafic à 0</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="pau" value="{{ r.id }}">{{ '▶️ Reprendre' if r.state=='pause' else '⏸️ Mettre en pause' }}</button></form>
                 <div class="dd-sep"></div>
-                <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="rev" value="{{ r.id }}">🚫 Révoquer</button></form>
+                <form method="post" data-confirm='Révoquer ce code ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="rev" value="{{ r.id }}">🚫 Révoquer</button></form>
                 {% endif %}
-                <form method="post" onsubmit="return confirm('Supprimer définitivement ce client ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+                <form method="post" data-confirm='Supprimer définitivement ce client ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
               </div>
             </div>
           </div>

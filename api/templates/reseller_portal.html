@@ -87,7 +87,7 @@
               {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
               {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
               {% if st not in ('revoque','srvdel') %}
-              <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Révoquer</button></form>
+              <form method="post" data-confirm='Révoquer ce code ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Révoquer</button></form>
               {% endif %}
             </div>
           </td>

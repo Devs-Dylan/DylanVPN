@@ -473,6 +473,16 @@
     </div>
   </div>
 </div>
+<div id="dv-confirm-modal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);z-index:205;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2 style="margin-bottom:8px">Confirmation</h2>
+    <p id="dv-cm-msg" style="margin:0 0 16px;color:var(--mut);font-size:14px;line-height:1.5"></p>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <button type="button" class="btn sec" onclick="closeConfirmModal()">Annuler</button>
+      <button type="button" class="btn" id="dv-cm-ok" onclick="submitConfirmModal()">Confirmer</button>
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 <script>
 function menu(o){document.body.classList.toggle('mo',!!o)}
@@ -542,6 +552,45 @@ function submitFormPrompt(){
   }
   st.form.submit();
 }
+var _cmState=null;
+function openConfirmModal(msg, form, btn){
+  _cmState={form:form, btn:btn};
+  document.getElementById('dv-cm-msg').textContent=msg||'Confirmer cette action ?';
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  document.getElementById('dv-confirm-modal').style.display='flex';
+}
+function closeConfirmModal(){
+  document.getElementById('dv-confirm-modal').style.display='none';
+  _cmState=null;
+}
+function submitConfirmModal(){
+  if(!_cmState) return;
+  var st=_cmState;
+  closeConfirmModal();
+  if(st.btn&&st.btn.name){
+    var h=st.form.querySelector('input[data-pm-act="1"]');
+    if(!h){h=document.createElement('input');h.type='hidden';h.setAttribute('data-pm-act','1');st.form.appendChild(h);}
+    h.name=st.btn.name;
+    h.value=st.btn.value||'1';
+  }
+  st.form.removeAttribute('data-confirm');
+  st.form.submit();
+}
+document.addEventListener('click',function(ev){
+  var b=ev&&ev.target&&ev.target.closest?ev.target.closest('button[data-confirm]'):null;
+  if(b){
+    var f=b.closest('form');
+    if(f){ev.preventDefault();openConfirmModal(b.getAttribute('data-confirm'),f,b);}
+  }
+});
+document.addEventListener('submit',function(ev){
+  var f=ev.target;
+  if(f&&f.getAttribute&&f.getAttribute('data-confirm')){
+    ev.preventDefault();
+    var sub=ev.submitter||null;
+    openConfirmModal(f.getAttribute('data-confirm'),f,sub);
+  }
+});
 function toggleAllChk(master, cls){
   document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
   syncBulk(cls);

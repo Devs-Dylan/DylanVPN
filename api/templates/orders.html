@@ -95,7 +95,7 @@
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
             {% if o.status == 'pending' %}
-              <form method="post" onsubmit="return confirm('Valider ce paiement et générer automatiquement le fichier du forfait {{ o.plan_name|e }} pour {{ o.hwid }} ?')">
+              <form method="post" data-confirm='Valider ce paiement et générer automatiquement le fichier du forfait {{ o.plan_name|e }} pour {{ o.hwid }} ?'>
                 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
                 <input type="hidden" name="oid" value="{{ o.id }}">
                 <button class="ib" style="border-color:rgba(16,185,129,.5);color:var(--ok)" name="approve" value="1">✅ Valider</button>
@@ -107,7 +107,7 @@
                 <button type="button" class="ib red" name="reject" value="1" onclick="openFormPrompt(this,'reason','Refuser la commande','Motif du refus :','Capture illisible ou transfert introuvable.','text')">❌ Refuser</button>
               </form>
             {% endif %}
-            <form method="post" onsubmit="return confirm('Supprimer cette commande de l\'historique ?')">
+            <form method="post" data-confirm='Supprimer cette commande de l\'historique ?'>
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="oid" value="{{ o.id }}">
               <button class="ib red" name="del" value="1">🗑️</button>

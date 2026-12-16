@@ -94,7 +94,7 @@
           <div class="act" style="justify-content:flex-end">
             <a class="ib" href="{{ url_for('groups', edit=g.id) }}">👥 Membres / Éditer</a>
             <a class="ib" href="{{ url_for('configs', group=g.id, new=1) }}">+ Config</a>
-            <form method="post" onsubmit="return confirm('Supprimer ce groupe ?')" style="display:inline">
+            <form method="post" data-confirm='Supprimer ce groupe ?' style="display:inline">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <button class="ib red" name="del" value="{{ g.id }}">🗑️</button>
             </form>
