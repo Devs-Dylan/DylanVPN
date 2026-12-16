@@ -116,18 +116,28 @@
     }
     .log-ok{color:var(--ok)}.log-warn{color:var(--warn)}.log-err{color:var(--bad)}.log-info{color:#94a3b8}
 
-    /* Bottom Navigation Bar (NPV Tunnel style) */
+    /* Bottom Navigation Bar (Pro SVG icons) */
     .bnav{
-      position:fixed;left:0;right:0;bottom:0;height:60px;background:var(--nav);
-      border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);
-      z-index:50;padding-bottom:env(safe-area-inset-bottom);
+      position:fixed;left:0;right:0;bottom:0;height:64px;
+      background:rgba(10,16,30,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+      border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,1fr);
+      z-index:50;padding:4px 4px calc(4px + env(safe-area-inset-bottom));
     }
+    body.light .bnav{background:rgba(255,255,255,.94)}
     .bnav button{
-      border:0;background:transparent;color:var(--mut);font-size:10.5px;font-weight:600;
-      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+      border:0;background:transparent;color:var(--mut);font-size:9.5px;font-weight:600;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+      padding:4px 2px;border-radius:12px;position:relative;transition:color .18s,background .18s;
+      white-space:nowrap;overflow:hidden;
     }
+    .bnav button .ico{
+      width:28px;height:24px;border-radius:99px;display:grid;place-items:center;
+      transition:background .18s,transform .18s;
+    }
+    .bnav button .ico svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
     .bnav button.on{color:var(--ac)}
-    .bnav button span.ico{font-size:17px;line-height:1}
+    .bnav button.on .ico{background:rgba(0,229,255,.15);transform:translateY(-1px)}
+    .bnav button .nav-dot{position:absolute;top:5px;right:calc(50% - 15px);width:7px;height:7px;border-radius:50%;background:var(--warn);display:none}
 
     /* Bottom-left animation & Bottom-right socials above bnav */
     .sig-foot{position:fixed;left:12px;bottom:68px;z-index:35;pointer-events:none}
@@ -273,6 +283,72 @@
     </div>
   </section>
 
+  <!-- TAB 2B: FORFAITS & PAIEMENT OM/MOMO -->
+  <section id="tab-plans" class="pane">
+    <div id="plans-list-view">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <b>💎 Forfaits disponibles</b>
+          <button class="btn sec" style="padding:5px 10px;font-size:11.5px" onclick="loadPlans()">🔄 Actualiser</button>
+        </div>
+        <div id="plans-grid" style="display:flex;flex-direction:column;gap:10px">
+          <div style="color:var(--mut);font-size:12.5px">Chargement des forfaits...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <b>🧾 Mes commandes</b>
+          <button class="btn sec" style="padding:4px 9px;font-size:11px" onclick="AndroidVpn.fetchMyOrders()">Vérifier</button>
+        </div>
+        <div id="orders-list" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--mut)">Aucune commande pour le moment.</div>
+      </div>
+    </div>
+
+    <div id="plan-pay-view" style="display:none">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <b id="pay-plan-title">Paiement forfait</b>
+          <button class="btn sec" style="padding:5px 10px;font-size:11.5px" onclick="closePayView()">← Retour</button>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.25);margin-bottom:12px">
+          <div style="font-size:11.5px;color:var(--mut)">Montant à transférer</div>
+          <div id="pay-amount" style="font-size:20px;font-weight:800;color:var(--ac)">—</div>
+          <div id="pay-meta" style="font-size:11.5px;color:var(--mut);margin-top:2px"></div>
+        </div>
+
+        <div style="font-size:12px;color:var(--mut);margin-bottom:6px">1. Choisissez votre mode de paiement :</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+          <button id="btn-om" class="btn" style="background:linear-gradient(135deg,#f97316,#ea580c)" onclick="pickMethod('OM')">🟠 Orange Money</button>
+          <button id="btn-momo" class="btn sec" onclick="pickMethod('MOMO')">🟡 MTN MoMo</button>
+        </div>
+
+        <div style="padding:11px 12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:12px">
+          <div id="pay-method-lbl" style="font-size:11.5px;color:var(--mut)">Numéro Orange Money</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px">
+            <b id="pay-dest-num" class="mono" style="font-size:16px">—</b>
+            <button class="btn sec" style="padding:5px 10px;font-size:11.5px" onclick="copyPayNum()">📋 Copier</button>
+          </div>
+          <div id="pay-dest-name" style="font-size:12px;color:var(--ok);margin-top:4px"></div>
+          <div id="pay-instr" style="font-size:11.5px;color:var(--mut);margin-top:6px"></div>
+        </div>
+
+        <div style="font-size:12px;color:var(--mut);margin-bottom:4px">2. Votre numéro payeur ou ID transaction (optionnel) :</div>
+        <input id="pay-sender" placeholder="Ex. 699 12 34 56 / MP26..." style="width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--txt);margin-bottom:12px;box-sizing:border-box">
+
+        <div style="font-size:12px;color:var(--mut);margin-bottom:6px">3. Capture d'écran du paiement :</div>
+        <label style="display:block;padding:14px;border-radius:10px;border:1.5px dashed var(--ac);text-align:center;cursor:pointer;margin-bottom:10px;background:rgba(0,229,255,.04)">
+          <span id="proof-lbl" style="font-size:12.5px;color:var(--ac)">📷 Choisir la capture d'écran dans la galerie</span>
+          <input id="proof-file" type="file" accept="image/*" style="display:none" onchange="onProofFile(this)">
+        </label>
+        <img id="proof-prev" src="" alt="" style="display:none;width:100%;max-height:200px;object-fit:contain;border-radius:9px;border:1px solid var(--line);margin-bottom:10px">
+
+        <div id="pay-err" style="display:none;color:var(--bad);font-size:12px;margin-bottom:8px"></div>
+        <button id="pay-submit-btn" class="btn" style="width:100%;padding:12px" onclick="submitOrder()">✅ Soumettre la preuve de paiement</button>
+      </div>
+    </div>
+  </section>
+
   <!-- TAB 4: LOGS -->
   <section id="tab-logs" class="pane">
     <div class="card">
@@ -334,11 +410,31 @@
   </div>
 
   <nav class="bnav">
-    <button class="on" data-tab="tunnel" onclick="switchTab('tunnel')"><span class="ico">🏠</span>Accueil</button>
-    <button data-tab="configs" onclick="switchTab('configs')"><span class="ico">📁</span>Configs</button>
-    <button data-tab="usage" onclick="switchTab('usage')"><span class="ico">📊</span>Conso</button>
-    <button data-tab="logs" onclick="switchTab('logs')"><span class="ico">📜</span>Logs</button>
-    <button data-tab="settings" onclick="switchTab('settings')"><span class="ico">⚙️</span>Réglages <span id="upd-dot" style="display:none;color:var(--warn)">●</span></button>
+    <button class="on" data-tab="tunnel" onclick="switchTab('tunnel')">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+      <span>Tunnel</span>
+    </button>
+    <button data-tab="configs" onclick="switchTab('configs')">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+      <span>Configs</span>
+    </button>
+    <button data-tab="plans" onclick="switchTab('plans')">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 13L2 9z"/><path d="M2 9h20"/><path d="M12 22 6 9l6-6 6 6z"/></svg></span>
+      <span>Forfaits</span>
+    </button>
+    <button data-tab="usage" onclick="switchTab('usage')">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg></span>
+      <span>Conso</span>
+    </button>
+    <button data-tab="logs" onclick="switchTab('logs')">
+      <span class="ico"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+      <span>Logs</span>
+    </button>
+    <button data-tab="settings" onclick="switchTab('settings')">
+      <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+      <span>Réglages</span>
+      <span id="upd-dot" class="nav-dot"></span>
+    </button>
   </nav>
 
   <div id="ov-update" class="overlay">
@@ -346,7 +442,9 @@
       <div style="font-size:36px;margin-bottom:8px">⬆️</div>
       <h2 style="margin:0 0 8px">Mise à jour obligatoire</h2>
       <p id="upd-txt" style="color:var(--mut);font-size:13px;margin:0 0 16px"></p>
-      <button class="btn" style="width:100%;padding:13px" onclick="openUpd()">Mettre à jour</button>
+      <button id="ov-upd-btn" class="btn" style="width:100%;padding:13px" onclick="openUpd()">Mettre à jour automatiquement</button>
+      <div id="ov-upd-bar" class="pbar" style="display:none;margin-top:10px"><i id="ov-upd-fill" style="width:0%"></i></div>
+      <div id="ov-upd-st" style="font-size:12px;color:var(--ac);margin-top:6px"></div>
     </div>
   </div>
 
@@ -401,6 +499,7 @@
       document.querySelectorAll(".bnav button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
       document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id==="tab-"+t));
       if(t==="usage") drawChart();
+      if(t==="plans") loadPlans();
     }
     function toggleTheme(){
       document.body.classList.toggle("light");
@@ -517,7 +616,18 @@
       if(m){ m.style.display="block"; m.style.color="var(--ac)"; m.textContent="Connexion au serveur de mise à jour..."; }
       addLog("Recherche de mise à jour...","info"); AndroidVpn.hello();
     }
-    function openUpd(){AndroidVpn.openUrl(state.updateUrl);}
+    function openUpd(){
+      const b1=document.getElementById("ov-upd-btn"), b2=document.getElementById("upd-dl-btn");
+      if(b1){ b1.disabled=true; b1.textContent="Téléchargement en cours..."; }
+      if(b2){ b2.disabled=true; b2.textContent="Téléchargement..."; }
+      const bar=document.getElementById("ov-upd-bar");
+      if(bar) bar.style.display="block";
+      if(AndroidVpn.installUpdate){
+        AndroidVpn.installUpdate(state.updateUrl);
+      } else {
+        AndroidVpn.openUrl(state.updateUrl);
+      }
+    }
     function pingSel(){
       const cid=state.activeCid||(state.configs[0]&&state.configs[0].cid);
       if(!cid){ addLog("Aucune configuration à tester","warn"); return; }
@@ -637,8 +747,165 @@
         if(typeof d.left_bytes==="number")state.panelLeftBytes=d.left_bytes;
         if(d.configs){state.configs=d.configs;state.syncedSessionBytes=state.liveSessionBytes;if(!state.activeCid&&state.configs.length)state.activeCid=state.configs[0].cid;renderConfigs();}
         if(d.socials)applySocials(d.socials);
+      } else if(ev==="plansData"){
+        if(d.ok){
+          state.plans=d.plans||[];
+          state.payment=d.payment||{};
+          renderPlans();
+        } else {
+          document.getElementById("plans-grid").innerHTML='<div style="color:var(--bad);font-size:12.5px">Impossible de charger les forfaits : '+esc(d.error||'Hors ligne')+'</div>';
+        }
+      } else if(ev==="ordersData"){
+        if(d.ok){
+          const prevApproved=(state.orders||[]).filter(o=>o.status==="approved").length;
+          state.orders=d.orders||[];
+          const nowApproved=state.orders.filter(o=>o.status==="approved").length;
+          renderOrders();
+          if(nowApproved>prevApproved) AndroidVpn.syncNow();
+        }
+      } else if(ev==="updateProgress"){
+        const pct=Number(d.pct||0), msg=d.msg||"";
+        const b1=document.getElementById("ov-upd-btn"), b2=document.getElementById("upd-dl-btn");
+        const st=document.getElementById("ov-upd-st"), fill=document.getElementById("ov-upd-fill");
+        const um=document.getElementById("upd-msg");
+        if(st) st.textContent=msg;
+        if(um && msg){ um.textContent=msg; um.style.display="block"; }
+        if(fill && pct>=0) fill.style.width=pct+"%";
+        if(pct<0 || pct>=100){
+          if(b1){ b1.disabled=false; b1.textContent="Mettre à jour automatiquement"; }
+          if(b2){ b2.disabled=false; b2.textContent="⬇️ Mettre à jour"; }
+        }
+      } else if(ev==="orderResult"){
+        const btn=document.getElementById("pay-submit-btn");
+        btn.disabled=false; btn.textContent="✅ Soumettre la preuve de paiement";
+        if(d.ok){
+          closePayView();
+          addLog("💳 Commande #"+d.order_id+" envoyée ! En attente de validation admin.","ok");
+          AndroidVpn.fetchMyOrders();
+        } else {
+          const er=document.getElementById("pay-err");
+          er.textContent=d.error||"Échec de l'envoi"; er.style.display="block";
+        }
       }
     };
+    let selPlan=null, payMethod="OM", proofB64="";
+    function loadPlans(){
+      AndroidVpn.fetchPlans();
+      AndroidVpn.fetchMyOrders();
+    }
+    function fmtPlanDur(p){
+      const parts=[];
+      if(p.duration_days) parts.push(p.duration_days+"j");
+      if(p.duration_hours) parts.push(p.duration_hours+"h");
+      if(p.duration_minutes) parts.push(p.duration_minutes+"m");
+      return parts.length?parts.join(" "):"Illimitée";
+    }
+    function renderPlans(){
+      const g=document.getElementById("plans-grid");
+      const list=state.plans||[];
+      if(!list.length){ g.innerHTML='<div style="color:var(--mut);font-size:12.5px">Aucun forfait disponible pour le moment.</div>'; return; }
+      g.innerHTML=list.map(p=>`<div style="padding:12px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <b style="font-size:14.5px;color:${esc(p.badge_color||'var(--txt)')}">${esc(p.name)}</b>
+          <b style="font-size:14px;color:var(--ok)">${esc(p.price||'Sur demande')}</b>
+        </div>
+        <div style="font-size:12px;color:var(--mut);margin:4px 0 8px">
+          ${p.gb>0?(p.gb+' Go'):'Illimité'} · ${fmtPlanDur(p)}${p.down_mbps>0?(' · '+p.down_mbps+' Mbps'):''}
+          ${p.description?('<br>'+esc(p.description)):''}
+        </div>
+        <button class="btn" style="width:100%;padding:9px" onclick="selectPlan(${p.id})">Choisir ce forfait</button>
+      </div>`).join("");
+    }
+    function selectPlan(id){
+      selPlan=(state.plans||[]).find(p=>p.id===id);
+      if(!selPlan) return;
+      proofB64="";
+      document.getElementById("proof-file").value="";
+      document.getElementById("proof-prev").style.display="none";
+      document.getElementById("proof-lbl").textContent="📷 Choisir la capture d'écran dans la galerie";
+      document.getElementById("pay-err").style.display="none";
+      document.getElementById("pay-plan-title").textContent="Forfait : "+selPlan.name;
+      document.getElementById("pay-amount").textContent=selPlan.price||"Voir admin";
+      document.getElementById("pay-meta").textContent=(selPlan.gb>0?(selPlan.gb+" Go"):"Illimité")+" · "+fmtPlanDur(selPlan);
+      document.getElementById("plans-list-view").style.display="none";
+      document.getElementById("plan-pay-view").style.display="block";
+      pickMethod("OM");
+    }
+    function closePayView(){
+      document.getElementById("plan-pay-view").style.display="none";
+      document.getElementById("plans-list-view").style.display="block";
+    }
+    function pickMethod(m){
+      payMethod=m;
+      const p=state.payment||{};
+      const bOm=document.getElementById("btn-om"), bMo=document.getElementById("btn-momo");
+      if(m==="OM"){
+        bOm.className="btn"; bOm.style.background="linear-gradient(135deg,#f97316,#ea580c)";
+        bMo.className="btn sec"; bMo.style.background="";
+        document.getElementById("pay-method-lbl").textContent="🟠 Numéro Orange Money";
+        document.getElementById("pay-dest-num").textContent=p.om_number||"Non configuré";
+        document.getElementById("pay-dest-name").textContent=p.om_name?("Nom : "+p.om_name):"";
+      } else {
+        bMo.className="btn"; bMo.style.background="linear-gradient(135deg,#eab308,#ca8a04)";
+        bOm.className="btn sec"; bOm.style.background="";
+        document.getElementById("pay-method-lbl").textContent="🟡 Numéro MTN Mobile Money";
+        document.getElementById("pay-dest-num").textContent=p.momo_number||"Non configuré";
+        document.getElementById("pay-dest-name").textContent=p.momo_name?("Nom : "+p.momo_name):"";
+      }
+      document.getElementById("pay-instr").textContent=p.instructions||"";
+    }
+    function copyPayNum(){
+      const n=document.getElementById("pay-dest-num").textContent||"";
+      if(!n||n==="—") return;
+      if(navigator.clipboard) navigator.clipboard.writeText(n).catch(()=>{});
+      addLog("📋 Numéro copié : "+n,"ok");
+    }
+    function onProofFile(inp){
+      const f=inp.files&&inp.files[0];
+      if(!f) return;
+      const r=new FileReader();
+      r.onload=()=>{
+        const img=new Image();
+        img.onload=()=>{
+          const maxW=900;
+          let w=img.width, h=img.height;
+          if(w>maxW){ h=Math.round(h*maxW/w); w=maxW; }
+          const cv=document.createElement("canvas");
+          cv.width=w; cv.height=h;
+          cv.getContext("2d").drawImage(img,0,0,w,h);
+          proofB64=cv.toDataURL("image/jpeg",0.72);
+          document.getElementById("proof-prev").src=proofB64;
+          document.getElementById("proof-prev").style.display="block";
+          document.getElementById("proof-lbl").textContent="✅ Capture prête ("+Math.round(proofB64.length/1024)+" Ko) — Cliquer pour changer";
+          document.getElementById("pay-err").style.display="none";
+        };
+        img.src=r.result;
+      };
+      r.readAsDataURL(f);
+    }
+    function submitOrder(){
+      const er=document.getElementById("pay-err");
+      if(!selPlan){ er.textContent="Aucun forfait sélectionné."; er.style.display="block"; return; }
+      if(!proofB64){ er.textContent="Veuillez joindre la capture d'écran du paiement."; er.style.display="block"; return; }
+      er.style.display="none";
+      const btn=document.getElementById("pay-submit-btn");
+      btn.disabled=true; btn.textContent="Envoi en cours...";
+      const sender=(document.getElementById("pay-sender").value||"").trim();
+      AndroidVpn.submitOrder(selPlan.id, payMethod, sender, proofB64);
+    }
+    function renderOrders(){
+      const box=document.getElementById("orders-list");
+      const list=state.orders||[];
+      if(!list.length){ box.innerHTML="Aucune commande pour le moment."; return; }
+      box.innerHTML=list.map(o=>{
+        const st=o.status==="approved"?'<span style="color:var(--ok);font-weight:700">✅ Validée — Fichier prêt</span>':(o.status==="rejected"?'<span style="color:var(--bad);font-weight:700">❌ Refusée</span>':'<span style="color:var(--warn);font-weight:700">⏳ En attente</span>');
+        return `<div style="padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.02)">
+          <div style="display:flex;justify-content:space-between;gap:6px"><b>#${o.id} · ${esc(o.plan_name)}</b>${st}</div>
+          <div style="font-size:11.5px;color:var(--mut);margin-top:2px">${esc(o.amount||'—')} · ${o.payment_method==='MOMO'?'MTN MoMo':'Orange Money'} · ${esc(o.created)}</div>
+          ${o.admin_note?('<div style="font-size:11.5px;color:var(--ac);margin-top:2px">💬 '+esc(o.admin_note)+'</div>'):''}
+        </div>`;
+      }).join("");
+    }
     (()=>{
       const init=JSON.parse(AndroidVpn.getInit());
       state.hwid=init.hwid;state.configs=init.configs||[];state.activeCid=init.activeCid;
@@ -650,7 +917,7 @@
       document.getElementById("upd-cur").textContent="v"+init.version;
       applySocials(init.socials||{});
       renderConfigs();initSig();
-      addLog("Synchronisation avec "+init.panelUrl+"...","info");
+      addLog("Synchronisation en cours...","info");
       AndroidVpn.hello();
     })();
   </script>

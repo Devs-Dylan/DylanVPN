@@ -15,7 +15,7 @@ if (process.platform === "linux") {
 
 const PANEL_URL = process.env.DEVS_VPN_URL || "https://devs-vpn-panel.vercel.app";
 const CODE_PEPPER = process.env.CODE_PEPPER || "DevsVpn_2026_Pepper_9xK4mQ2z";
-const APP_VERSION = app.getVersion() || "1.0.0";
+const APP_VERSION = app.getVersion() || "1.3.0";
 const SOCKS_PORT = 10808;
 const MAX_HEADER_BYTES = 16384;
 const SOCKET_HWM = 1048576;
@@ -263,6 +263,16 @@ function socks5HttpsPost(urlStr, payloadStr) {
   });
 }
 
+async function apiGet(endpoint) {
+  const url = `${PANEL_URL}${endpoint}`;
+  const res = await fetch(url, {
+    method: "GET",
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
 async function apiPost(endpoint, body) {
   const url = `${PANEL_URL}${endpoint}`;
   const payload = JSON.stringify(body);
@@ -288,8 +298,12 @@ function sendToUI(channel, payload) {
 }
 
 function logUI(msg, level = "info") {
+  const s = String(msg || "").trim();
+  if (!s) return;
+  if (/^(Proxy système|SOCKS5 prêt|Réponse proxy|Timeout relais|Erreur relais|Connexion fermée|Relais |Authentification SSH|🌐 Scan réseau|Serveur injoignable)/i.test(s)) return;
+  if (/(https?:\/\/|\b\d{1,3}(\.\d{1,3}){3}\b|127\.0\.0\.1|SOCKS5)/i.test(s)) return;
   const ts = new Date().toLocaleTimeString("fr-FR");
-  sendToUI("tunnel-log", { ts, msg, level });
+  sendToUI("tunnel-log", { ts, msg: s, level });
 }
 
 function setGnomeProxy(enable) {
@@ -480,6 +494,9 @@ function startRelay(cfg) {
   });
 }
 
+let preferBackup = false;
+let activeIsBackup = false;
+
 async function connectConfig(cid) {
   if (isConnecting) return;
   isConnecting = true;
@@ -489,8 +506,9 @@ async function connectConfig(cid) {
     await connectConfigInner(cid);
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
-    const isAuth = /permission denied|auth fail|introuvable|expir|révoqu|épuis/i.test(msg);
+    const isAuth = /introuvable|expir|révoqu|épuis/i.test(msg);
     if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 20) {
+      preferBackup = !activeIsBackup;
       const delayMs = Math.min(10000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
       reconnectAttempts++;
       logUI(`${msg} — nouvel essai (${reconnectAttempts}/20) dans ${Math.round(delayMs / 1000)}s...`, "warn");
@@ -535,8 +553,7 @@ function scanActiveNetwork() {
 
 async function connectConfigInner(cid) {
   cleanupTunnel(false);
-  const netInfo = scanActiveNetwork();
-  logUI(`🌐 Scan réseau : ${netInfo}`, "info");
+  scanActiveNetwork();
   const store = loadStore();
   const entry = store.configs.find((c) => c.cid === cid);
   if (!entry) throw new Error("Configuration introuvable");
@@ -551,90 +568,117 @@ async function connectConfigInner(cid) {
     throw new Error("Quota épuisé pour cette configuration");
   }
 
-  logUI(`Connexion à ${cfg.name}...`);
-  let targetHost = cfg.host;
-  let targetPort = Number(cfg.port) || 22;
-
-  if (cfg.payload || cfg.sni || cfg.mode === "tcp") {
-    targetPort = await startRelay(cfg);
-    targetHost = "127.0.0.1";
-    logUI(`Relais ${cfg.sni ? "TLS/SNI" : "Payload TCP"} local prêt sur :${targetPort}`);
+  logUI("Connexion en cours...");
+  const endpoints = [{ isBackup: false, ep: cfg }];
+  if (cfg.backup && cfg.backup.host) {
+    endpoints.push({ isBackup: true, ep: cfg.backup });
+  }
+  if (preferBackup && endpoints.length > 1) {
+    endpoints.reverse();
   }
 
-  askpassPath = path.join(os.tmpdir(), `devsvpn-ask-${process.pid}.sh`);
-  const escapedPass = String(cfg.pass || "").replace(/'/g, "'\\''");
-  fs.writeFileSync(askpassPath, `#!/bin/sh\nprintf '%s\\n' '${escapedPass}'\n`, { mode: 0o700 });
-
-  const args = [
-    "-o", "StrictHostKeyChecking=no",
-    "-o", "UserKnownHostsFile=/dev/null",
-    "-o", "ExitOnForwardFailure=yes",
-    "-o", "LogLevel=ERROR",
-    "-o", "Compression=no",
-    "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
-    "-o", "ConnectTimeout=10",
-    "-o", "IPQoS=lowdelay",
-    "-o", "TCPKeepAlive=yes",
-    "-o", "ServerAliveInterval=15",
-    "-o", "ServerAliveCountMax=4",
-    "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
-    "-p", String(targetPort),
-    `${cfg.user}@${targetHost}`,
-  ];
-
-  let sshAuthDenied = false;
-  sshProc = spawn("/usr/bin/ssh", args, {
-    env: { ...process.env, DISPLAY: ":0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  sshProc.stderr.on("data", (d) => {
-    const txt = d.toString().trim();
-    if (!txt || txt.includes("Permanently added") || txt.includes("open failed")) return;
-    if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
-    logUI(txt, "warn");
-  });
-
-  sshProc.on("exit", (code) => {
-    const wasCid = activeCid;
-    const wasConnected = isConnected;
-    if (wasConnected || wasCid === cid) {
-      cleanupTunnel(false);
-      if (!manualDisconnect && autoReconnectEnabled && wasConnected && wasCid) {
-        const delayMs = Math.min(15000, 2000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
-        reconnectAttempts++;
-        logUI(`Coupure détectée — reconnexion automatique dans ${Math.round(delayMs / 1000)}s...`, "warn");
-        reconnectTimer = setTimeout(() => { connectConfig(wasCid).catch(() => {}); }, delayMs);
-      }
+  let connectedEp = false;
+  let lastEpErr = null;
+  for (let idx = 0; idx < endpoints.length; idx++) {
+    const { isBackup, ep } = endpoints[idx];
+    if (idx > 0) {
+      logUI("🔄 Basculement sur le serveur de secours...", "warn");
     }
-  });
+    try {
+      cleanupTunnel(false);
+      let targetHost = ep.host;
+      let targetPort = Number(ep.port) || 22;
 
-  activeCid = cid;
-  logUI("Authentification SSH en cours...", "info");
-
-  await new Promise((resolve, reject) => {
-    let done = false;
-    const deadline = Date.now() + 20000;
-    const probe = () => {
-      if (done || !sshProc || sshProc.exitCode !== null) {
-        if (!done) { done = true; reject(new Error(sshAuthDenied ? "Permission denied (identifiants SSH)" : "Connexion SSH interrompue")); }
-        return;
+      if (ep.payload || ep.sni || ep.mode === "tcp") {
+        targetPort = await startRelay(ep);
+        targetHost = "127.0.0.1";
       }
-      const s = net.connect({ host: "127.0.0.1", port: SOCKS_PORT }, () => {
-        s.destroy();
-        if (!done) { done = true; resolve(); }
+
+      askpassPath = path.join(os.tmpdir(), `devsvpn-ask-${process.pid}.sh`);
+      const escapedPass = String(ep.pass || "").replace(/'/g, "'\\''");
+      fs.writeFileSync(askpassPath, `#!/bin/sh\nprintf '%s\\n' '${escapedPass}'\n`, { mode: 0o700 });
+
+      const args = [
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "LogLevel=ERROR",
+        "-o", "Compression=no",
+        "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
+        "-o", "ConnectTimeout=10",
+        "-o", "IPQoS=lowdelay",
+        "-o", "TCPKeepAlive=yes",
+        "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=4",
+        "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
+        "-p", String(targetPort),
+        `${ep.user}@${targetHost}`,
+      ];
+
+      let sshAuthDenied = false;
+      const curProc = spawn("/usr/bin/ssh", args, {
+        env: { ...process.env, DISPLAY: ":0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
+        stdio: ["ignore", "pipe", "pipe"],
       });
-      s.on("error", () => {
-        s.destroy();
-        if (Date.now() > deadline) {
-          if (!done) { done = true; reject(new Error("Délai de connexion dépassé")); }
-        } else {
-          setTimeout(probe, 250);
+      sshProc = curProc;
+
+      curProc.stderr.on("data", (d) => {
+        const txt = d.toString().trim();
+        if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
+      });
+
+      curProc.on("exit", () => {
+        if (sshProc !== curProc) return;
+        const wasCid = activeCid;
+        const wasConnected = isConnected;
+        if (wasConnected || wasCid === cid) {
+          cleanupTunnel(false);
+          if (!manualDisconnect && autoReconnectEnabled && wasConnected && wasCid) {
+            preferBackup = !activeIsBackup;
+            const delayMs = Math.min(15000, 2000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
+            reconnectAttempts++;
+            logUI(`Coupure détectée — reconnexion automatique dans ${Math.round(delayMs / 1000)}s...`, "warn");
+            reconnectTimer = setTimeout(() => { connectConfig(wasCid).catch(() => {}); }, delayMs);
+          }
         }
       });
-    };
-    setTimeout(probe, 300);
-  });
+
+      activeCid = cid;
+
+      await new Promise((resolve, reject) => {
+        let done = false;
+        const deadline = Date.now() + 20000;
+        const probe = () => {
+          if (done || sshProc !== curProc || curProc.exitCode !== null) {
+            if (!done) { done = true; reject(new Error(sshAuthDenied ? "Permission denied (identifiants SSH)" : "Connexion SSH interrompue")); }
+            return;
+          }
+          const s = net.connect({ host: "127.0.0.1", port: SOCKS_PORT }, () => {
+            s.destroy();
+            if (!done) { done = true; resolve(); }
+          });
+          s.on("error", () => {
+            s.destroy();
+            if (Date.now() > deadline) {
+              if (!done) { done = true; reject(new Error("Délai de connexion dépassé")); }
+            } else {
+              setTimeout(probe, 250);
+            }
+          });
+        };
+        setTimeout(probe, 300);
+      });
+
+      activeIsBackup = isBackup;
+      connectedEp = true;
+      break;
+    } catch (epErr) {
+      lastEpErr = epErr;
+      cleanupTunnel(false);
+      if (idx === endpoints.length - 1) throw epErr;
+    }
+  }
+  if (!connectedEp) throw (lastEpErr || new Error("Impossible de joindre les serveurs"));
 
   isConnected = true;
   connectedAt = Date.now();
@@ -645,7 +689,7 @@ async function connectConfigInner(cid) {
   saveStore(store);
   setGnomeProxy(true);
   sendToUI("tunnel-state", { connected: true, cid, socksPort: SOCKS_PORT, name: cfg.name });
-  logUI(`✅ VPN Connecté et opérationnel (${cfg.name} · SOCKS5 127.0.0.1:${SOCKS_PORT})`, "ok");
+  logUI("✅ Connecté", "ok");
 }
 
 async function doHello() {
@@ -787,7 +831,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   createWindow();
-  syncTimer = setInterval(doSync, 15000);
+  syncTimer = setInterval(doSync, 120000);
   speedTimer = setInterval(() => {
     const downBps = Math.max(0, rxBytes - lastRx);
     const upBps = Math.max(0, txBytes - lastTx);
@@ -923,30 +967,70 @@ ipcMain.handle("get-vpn-ip", async () => {
   });
 });
 
+ipcMain.handle("get-plans", async () => {
+  try {
+    const { data } = await apiGet("/api/plans");
+    return data;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle("get-my-orders", async () => {
+  try {
+    const { data } = await apiGet(`/api/orders/my?hwid=${encodeURIComponent(HWID)}`);
+    return data;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle("submit-order", async (_e, payload) => {
+  try {
+    const { data } = await apiPost("/api/orders", {
+      hwid: HWID,
+      plan_id: payload.plan_id,
+      payment_method: payload.payment_method,
+      sender_phone: payload.sender_phone || "",
+      proof_b64: payload.proof_b64 || "",
+    });
+    return data;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 ipcMain.handle("open-url", (_e, url) => {
   if (/^https?:\/\//i.test(String(url || ""))) shell.openExternal(url);
 });
 
 ipcMain.handle("install-update", async (_e, url) => {
-  const targetUrl = String(url || `${PANEL_URL}/telecharger`).trim();
+  let targetUrl = String(url || `${PANEL_URL}/telecharger`).trim();
+  const gdM = targetUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/)
+    || (targetUrl.includes("drive.google.com") && targetUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/));
+  if (gdM && gdM[1]) {
+    targetUrl = `https://drive.usercontent.google.com/download?id=${gdM[1]}&export=download&confirm=t`;
+  }
   const appImg = process.env.APPIMAGE;
-  if (appImg && /\.AppImage(\?|$)/i.test(targetUrl)) {
+  if (appImg && (/\.AppImage(\?|$)/i.test(targetUrl) || targetUrl.includes("drive.usercontent.google.com"))) {
     try {
       logUI("Téléchargement de la mise à jour en cours...", "info");
-      const res = await fetch(targetUrl);
+      const res = await fetch(targetUrl, { redirect: "follow" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 1024 * 1024) throw new Error("Fichier AppImage invalide");
+      if (buf.length < 1024 * 1024 || buf[0] !== 0x7f || buf[1] !== 0x45 || buf[2] !== 0x4c || buf[3] !== 0x46) {
+        throw new Error("Fichier AppImage invalide");
+      }
       const tmp = `${appImg}.new`;
       fs.writeFileSync(tmp, buf, { mode: 0o755 });
       fs.renameSync(tmp, appImg);
-      logUI("Mise à jour installée — redémarrage...", "ok");
+      logUI("✅ Mise à jour installée — redémarrage...", "ok");
       cleanupTunnel(true);
       app.relaunch({ execPath: appImg });
       app.exit(0);
       return { ok: true };
     } catch (err) {
-      logUI(`Mise à jour auto échouée (${err.message}) — ouverture de la page...`, "warn");
+      logUI("Mise à jour auto impossible — ouverture du lien...", "warn");
     }
   }
   if (/^https?:\/\//i.test(targetUrl)) shell.openExternal(targetUrl);

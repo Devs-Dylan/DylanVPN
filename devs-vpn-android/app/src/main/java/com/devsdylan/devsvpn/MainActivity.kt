@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var hwid: String
     private var pendingConnectCid: Long? = null
+    private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var syncTimer: Timer? = null
     private var reportedBytes = 0L
     @Volatile private var isSyncing = false
@@ -43,6 +44,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             emitLog("Permission VPN refusée", "warn")
         }
+    }
+
+    private val imagePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val cb = fileChooserCallback
+        fileChooserCallback = null
+        cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
     }
 
     private val filePickerLauncher = registerForActivityResult(
@@ -78,7 +87,23 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                return try {
+                    imagePickerLauncher.launch("image/*")
+                    true
+                } catch (_: Exception) {
+                    fileChooserCallback = null
+                    false
+                }
+            }
+        }
         webView.webViewClient = WebViewClient()
         webView.addJavascriptInterface(Bridge(), "AndroidVpn")
         webView.loadUrl("file:///android_asset/index.html")
@@ -107,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         syncTimer = Timer().apply {
             scheduleAtFixedRate(object : TimerTask() {
                 override fun run() { doSync() }
-            }, 15000L, 15000L)
+            }, 120000L, 120000L)
         }
         handleIncomingUri(intent)
     }
@@ -152,6 +177,29 @@ class MainActivity : AppCompatActivity() {
             putExtra(DevsVpnService.EXTRA_CID, cid)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun apiGet(path: String): Pair<Int, JSONObject> {
+        val url = URL(DevsCrypto.PANEL_URL + path)
+        fun exec(proxy: java.net.Proxy?): Pair<Int, JSONObject> {
+            val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
+            conn.apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 12000
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val txt = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            return Pair(code, try { JSONObject(txt) } catch (_: Exception) { JSONObject().put("ok", false).put("error", txt) })
+        }
+        if (DevsVpnService.isRunning) {
+            try {
+                val socks = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DevsVpnService.SOCKS_PORT))
+                return exec(socks)
+            } catch (_: Exception) {}
+        }
+        return exec(null)
     }
 
     private fun executePost(url: URL, payload: String, proxy: java.net.Proxy?): Pair<Int, JSONObject> {
@@ -221,14 +269,14 @@ class MainActivity : AppCompatActivity() {
                     put("left_bytes", data.optLong("left_bytes", 0L))
                     put("configs", st.optJSONArray("configs"))
                 })
-                emitLog("Synchronisé avec Devs-Vpn Control Center (${assigned?.length() ?: 0} config(s))", "ok")
+                emitLog("Synchronisé", "ok")
             } else {
-                emitLog("Erreur synchro ($status) : ${data.optString("error", "réponse invalide")}", "warn")
+                emitLog("Erreur de synchronisation", "warn")
             }
             data
         } catch (e: Exception) {
-            emitLog("Serveur injoignable : ${e.message}", "warn")
-            JSONObject().apply { put("ok", false); put("error", e.message ?: "Erreur") }
+            emitLog("Erreur de connexion au serveur", "warn")
+            JSONObject().apply { put("ok", false); put("error", "Erreur de connexion") }
         }
     }
 
@@ -478,9 +526,151 @@ class MainActivity : AppCompatActivity() {
                     val ms = System.currentTimeMillis() - t0
                     emitLog("⚡ Ping serveur : $ms ms", "ok")
                     emitEvent("pingResult", JSONObject().apply { put("cid", cid); put("ok", true); put("ms", ms) })
-                } catch (e: Exception) {
-                    emitLog("Ping échoué : ${e.message}", "warn")
+                } catch (_: Exception) {
+                    emitLog("Ping échoué", "warn")
                     emitEvent("pingResult", JSONObject().apply { put("cid", cid); put("ok", false) })
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun fetchPlans() {
+            Thread {
+                try {
+                    val (_, data) = apiGet("/api/plans")
+                    emitEvent("plansData", data)
+                } catch (e: Exception) {
+                    emitEvent("plansData", JSONObject().put("ok", false).put("error", e.message ?: "Erreur réseau"))
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun fetchMyOrders() {
+            Thread {
+                try {
+                    val (_, data) = apiGet("/api/orders/my?hwid=${Uri.encode(hwid)}")
+                    emitEvent("ordersData", data)
+                } catch (e: Exception) {
+                    emitEvent("ordersData", JSONObject().put("ok", false).put("error", e.message ?: "Erreur réseau"))
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun submitOrder(planId: Long, method: String, senderPhone: String, proofB64: String) {
+            Thread {
+                try {
+                    val body = JSONObject().apply {
+                        put("hwid", hwid)
+                        put("plan_id", planId)
+                        put("payment_method", method)
+                        put("sender_phone", senderPhone)
+                        put("proof_b64", proofB64)
+                    }
+                    val (_, data) = apiPost("/api/orders", body)
+                    emitEvent("orderResult", data)
+                } catch (e: Exception) {
+                    emitEvent("orderResult", JSONObject().put("ok", false).put("error", e.message ?: "Erreur réseau"))
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun installUpdate(rawUrl: String) {
+            Thread {
+                try {
+                    var dlUrl = rawUrl.trim()
+                    val gdFile = Regex("drive\\.google\\.com/file/d/([a-zA-Z0-9_-]+)").find(dlUrl)
+                    val gdId = gdFile?.groupValues?.get(1)
+                        ?: Regex("[?&]id=([a-zA-Z0-9_-]+)").find(dlUrl)?.takeIf { dlUrl.contains("drive.google.com") }?.groupValues?.get(1)
+                    if (gdId != null) {
+                        dlUrl = "https://drive.usercontent.google.com/download?id=$gdId&export=download&confirm=t"
+                    }
+
+                    emitEvent("updateProgress", JSONObject().put("pct", 5).put("msg", "Connexion au serveur..."))
+                    var curUrl = dlUrl
+                    var conn: HttpURLConnection? = null
+                    for (hop in 0..5) {
+                        val u = URL(curUrl)
+                        val c = (if (DevsVpnService.isRunning) {
+                            try {
+                                u.openConnection(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DevsVpnService.SOCKS_PORT)))
+                            } catch (_: Exception) { u.openConnection() }
+                        } else u.openConnection()) as HttpURLConnection
+                        c.instanceFollowRedirects = false
+                        c.connectTimeout = 15000
+                        c.readTimeout = 30000
+                        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) DevsVpn/1.3")
+                        val code = c.responseCode
+                        if (code in 300..399) {
+                            val loc = c.getHeaderField("Location") ?: break
+                            c.disconnect()
+                            curUrl = URL(u, loc).toString()
+                        } else {
+                            conn = c
+                            break
+                        }
+                    }
+                    if (conn == null || conn.responseCode !in 200..299) {
+                        throw IllegalStateException("Téléchargement impossible")
+                    }
+
+                    val updDir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+                    val apkFile = java.io.File(updDir, "devs-vpn-update.apk")
+                    val total = conn.contentLengthLong
+                    var done = 0L
+                    var lastPct = -1
+                    conn.inputStream.use { inp ->
+                        apkFile.outputStream().use { out ->
+                            val buf = ByteArray(16384)
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val pct = if (total > 0) ((done * 100L) / total).toInt().coerceIn(5, 99) else 50
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    emitEvent("updateProgress", JSONObject().put("pct", pct).put("msg", "Téléchargement : $pct%"))
+                                }
+                            }
+                        }
+                    }
+                    conn.disconnect()
+
+                    val header = ByteArray(2)
+                    apkFile.inputStream().use { it.read(header) }
+                    if (apkFile.length() < 100_000 || header[0].toInt() != 'P'.code || header[1].toInt() != 'K'.code) {
+                        apkFile.delete()
+                        throw IllegalStateException("Fichier APK invalide")
+                    }
+
+                    emitEvent("updateProgress", JSONObject().put("pct", 100).put("msg", "Lancement de l'installation..."))
+                    runOnUiThread {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                            emitEvent("updateProgress", JSONObject().put("pct", 100).put("msg", "Autorisez « Sources inconnues » puis relancez"))
+                            val permIntent = Intent(
+                                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(permIntent)
+                        } else {
+                            val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                                this@MainActivity,
+                                "$packageName.fileprovider",
+                                apkFile
+                            )
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(installIntent)
+                        }
+                    }
+                } catch (e: Exception) {
+                    emitEvent("updateProgress", JSONObject().put("pct", -1).put("msg", "Ouverture dans le navigateur..."))
+                    try { openUrl(rawUrl) } catch (_: Exception) {}
                 }
             }.start()
         }

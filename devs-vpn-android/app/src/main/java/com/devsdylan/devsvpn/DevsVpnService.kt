@@ -47,6 +47,8 @@ class DevsVpnService : VpnService() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var manualDisconnect = false
     @Volatile private var retryAttempt = 0
+    @Volatile private var preferBackup = false
+    @Volatile private var activeIsBackup = false
     private var lastRx = 0L
     private var lastTx = 0L
 
@@ -55,6 +57,7 @@ class DevsVpnService : VpnService() {
             ACTION_DISCONNECT -> {
                 manualDisconnect = true
                 disconnect()
+                log("Déconnecté", "info")
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -63,6 +66,8 @@ class DevsVpnService : VpnService() {
                 if (cid > 0) {
                     manualDisconnect = false
                     retryAttempt = 0
+                    preferBackup = false
+                    activeIsBackup = false
                     val notif = buildNotif("Connexion en cours...")
                     if (Build.VERSION.SDK_INT >= 34) {
                         startForeground(1, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -140,31 +145,68 @@ class DevsVpnService : VpnService() {
                 throw IllegalStateException("Quota épuisé pour cette configuration")
             }
             val name = cfg.optString("name", "Devs-Vpn")
-            val host = cfg.optString("host", "")
-            val port = cfg.optInt("port", 22)
-            val user = cfg.optString("user", "")
-            val pass = cfg.optString("pass", "")
-            val payload = cfg.optString("payload", "")
-            val sni = cfg.optString("sni", "")
-            val mode = cfg.optString("mode", "tcp")
-
-            val netInfo = scanActiveNetwork()
-            log("🌐 Scan réseau : $netInfo", "info")
-            log("Connexion à $name...", "info")
-            var targetHost = host
-            var targetPort = port
-            if (payload.isNotEmpty() || sni.isNotEmpty() || mode == "tcp") {
-                val r = PayloadRelay(this, host, port, sni, mode, payload) { m, l -> log(m, l) }
-                targetPort = r.start()
-                targetHost = "127.0.0.1"
-                relay = r
-                log("Relais ${if (sni.isNotEmpty()) "TLS/SNI" else "Payload TCP"} prêt sur :$targetPort", "info")
+            val endpoints = mutableListOf<Pair<Boolean, JSONObject>>()
+            endpoints.add(Pair(false, cfg))
+            val backupObj = cfg.optJSONObject("backup")
+            if (backupObj != null && backupObj.optString("host", "").isNotEmpty()) {
+                endpoints.add(Pair(true, backupObj))
+            }
+            if (preferBackup && endpoints.size > 1) {
+                endpoints.reverse()
             }
 
-            log("Authentification SSH en cours...", "info")
-            val ssh = SshSocksServer(this, targetHost, targetPort, user, pass, SOCKS_PORT)
-            ssh.start()
-            sshSocks = ssh
+            scanActiveNetwork()
+            log("Connexion en cours...", "info")
+
+            var connectedSsh: SshSocksServer? = null
+            var lastEpErr: Exception? = null
+            for (idx in endpoints.indices) {
+                val (isBk, ep) = endpoints[idx]
+                val epHost = ep.optString("host", "")
+                val epPort = ep.optInt("port", 22)
+                val epUser = ep.optString("user", "")
+                val epPass = ep.optString("pass", "")
+                val epPayload = ep.optString("payload", "")
+                val epSni = ep.optString("sni", "")
+                val epMode = ep.optString("mode", "tcp")
+                if (idx > 0) {
+                    log("🔄 Basculement sur le serveur de secours...", "warn")
+                }
+                try {
+                    try { sshSocks?.stop() } catch (_: Exception) {}
+                    sshSocks = null
+                    try { relay?.stop() } catch (_: Exception) {}
+                    relay = null
+
+                    var targetHost = epHost
+                    var targetPort = epPort
+                    if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
+                        val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { _, _ -> }
+                        targetPort = r.start()
+                        targetHost = "127.0.0.1"
+                        relay = r
+                    }
+
+                    val ssh = SshSocksServer(this, targetHost, targetPort, epUser, epPass, SOCKS_PORT)
+                    ssh.start()
+                    sshSocks = ssh
+                    connectedSsh = ssh
+                    activeIsBackup = isBk
+                    break
+                } catch (epEx: Exception) {
+                    lastEpErr = epEx
+                    try { sshSocks?.stop() } catch (_: Exception) {}
+                    sshSocks = null
+                    try { relay?.stop() } catch (_: Exception) {}
+                    relay = null
+                    if (idx == endpoints.lastIndex) {
+                        throw epEx
+                    }
+                }
+            }
+            if (connectedSsh == null) {
+                throw (lastEpErr ?: IllegalStateException("Impossible de joindre les serveurs"))
+            }
 
             val builder = Builder()
                 .setSession("Devs-Vpn")
@@ -208,7 +250,7 @@ class DevsVpnService : VpnService() {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(1, buildNotif("Connecté · $name"))
             onStateChange?.invoke(true, cid, name)
-            log("✅ VPN Connecté ($name · TUN actif)", "ok")
+            log("✅ Connecté", "ok")
 
             statsTimer = Timer().apply {
                 scheduleAtFixedRate(object : TimerTask() {
@@ -219,7 +261,7 @@ class DevsVpnService : VpnService() {
                             if (!manualDisconnect && retryCid != null) {
                                 scheduleReconnect(retryCid, "Coupure détectée")
                             } else {
-                                log("⚠️ Tunnel SSH fermé par le serveur", "warn")
+                                log("Déconnecté", "info")
                                 disconnect(notify = true)
                                 stopSelf()
                             }
@@ -267,13 +309,21 @@ class DevsVpnService : VpnService() {
                 }, 1000L, 1000L)
             }
         } catch (e: Exception) {
-            val msg = e.message ?: "Erreur inconnue"
-            log("Échec connexion : $msg", "err")
+            val msg = e.message ?: ""
             val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) ||
                 msg.contains("introuvable", true) || msg.contains("expir", true) ||
                 msg.contains("révoqu", true) || msg.contains("épuis", true)
+            val cleanErr = when {
+                msg.contains("Aucun réseau", true) || msg.contains("Réseau indisponible", true) -> "Aucun réseau actif détecté"
+                msg.contains("expir", true) -> "Abonnement expiré"
+                msg.contains("révoqu", true) -> "Configuration révoquée"
+                msg.contains("épuis", true) -> "Quota épuisé"
+                msg.contains("introuvable", true) -> "Configuration introuvable"
+                else -> "Erreur de connexion"
+            }
+            log("❌ $cleanErr", "err")
             if (!manualDisconnect && !isAuthErr && retryAttempt < 5) {
-                scheduleReconnect(cid, "Nouvel essai")
+                scheduleReconnect(cid, "Reconnexion")
             } else {
                 retryAttempt = 0
                 disconnect(notify = true)
@@ -284,6 +334,7 @@ class DevsVpnService : VpnService() {
 
     private fun scheduleReconnect(cid: Long, reason: String) {
         retryAttempt += 1
+        preferBackup = !activeIsBackup
         val delays = longArrayOf(1500L, 3000L, 5000L, 8000L, 12000L)
         val waitMs = delays[minOf(retryAttempt - 1, delays.lastIndex)]
         log("⚠️ $reason — reconnexion (${retryAttempt}/5) dans ${waitMs / 1000.0}s...", "warn")
