@@ -1021,23 +1021,30 @@ ipcMain.handle("open-url", (_e, url) => {
 });
 
 ipcMain.handle("install-update", async (_e, url) => {
-  const targetUrl = String(url || `${PANEL_URL}/telecharger?platform=windows`).trim();
-  if (/\.exe(\?|$)/i.test(targetUrl)) {
+  let targetUrl = String(url || `${PANEL_URL}/telecharger?platform=windows`).trim();
+  const gdM = targetUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/)
+    || (targetUrl.includes("drive.google.com") && targetUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/));
+  if (gdM && gdM[1]) {
+    targetUrl = `https://drive.usercontent.google.com/download?id=${gdM[1]}&export=download&confirm=t`;
+  }
+  if (/\.exe(\?|$)/i.test(targetUrl) || targetUrl.includes("drive.usercontent.google.com")) {
     try {
       logUI("Téléchargement de la mise à jour Windows...", "info");
-      const res = await fetch(targetUrl);
+      const res = await fetch(targetUrl, { redirect: "follow" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 1024 * 1024) throw new Error("Fichier .exe invalide");
+      if (buf.length < 1024 * 1024 || buf[0] !== 0x4d || buf[1] !== 0x5a) {
+        throw new Error("Fichier .exe invalide");
+      }
       const outPath = path.join(os.tmpdir(), "Devs-Vpn-Setup.exe");
       fs.writeFileSync(outPath, buf);
-      logUI("Lancement de l'installateur...", "ok");
+      logUI("✅ Lancement de l'installateur...", "ok");
       cleanupTunnel(true);
       await shell.openPath(outPath);
       app.exit(0);
       return { ok: true };
     } catch (err) {
-      logUI(`Mise à jour auto échouée (${err.message}) — ouverture de la page...`, "warn");
+      logUI("Mise à jour auto impossible — ouverture du lien...", "warn");
     }
   }
   if (/^https?:\/\//i.test(targetUrl)) shell.openExternal(targetUrl);
