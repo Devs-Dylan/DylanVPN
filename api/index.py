@@ -49,7 +49,7 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("VERCEL") == "1",
 )
 
-SITE_VERSION = "1.2.0"
+SITE_VERSION = "1.3.0"
 START_TS = time.time()
 MB = 1024 * 1024
 SRV_MSG = "Le serveur a été supprimé. Contactez l'administrateur."
