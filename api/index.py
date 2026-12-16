@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS plans (
   gb REAL NOT NULL DEFAULT 0, down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
   max_users INTEGER NOT NULL DEFAULT 1, server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
   protocols TEXT NOT NULL DEFAULT 'SSH,WS,TLS,UDP', block_p2p INTEGER NOT NULL DEFAULT 1,
+  image_b64 TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS resellers (
@@ -1463,21 +1464,39 @@ def plans():
             sid = parse_int(f.get("server_id"), 0) or None
             protos = ",".join(request.form.getlist("protocols")) or (f.get("protocols") or "SSH,WS,TLS,UDP").strip()
             block_p2p = bool(f.get("block_p2p"))
+            img_b64 = (f.get("image_b64") or "").strip()
+            if img_b64 and (not img_b64.startswith("data:image/") or len(img_b64) > 300_000):
+                img_b64 = ""
             if f.get("pid"):
                 pid = parse_int(f["pid"], 0)
-                db().execute(
-                    "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
-                    "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                    "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s WHERE id=%s",
-                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
-                )
+                if f.get("clear_image"):
+                    db().execute(
+                        "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
+                        "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,image_b64='' WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
+                    )
+                elif img_b64:
+                    db().execute(
+                        "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
+                        "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,image_b64=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, img_b64, pid),
+                    )
+                else:
+                    db().execute(
+                        "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
+                        "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
+                    )
                 audit("Forfait modifié", name)
             else:
                 db().execute(
                     "INSERT INTO plans(name,price,badge_color,description,duration_days,duration_hours,"
-                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,created) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, now()),
+                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,image_b64,created) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, img_b64, now()),
                 )
                 audit("Forfait créé", name, f"{dd}j {dh}h {dm}m {ds}s · {gb} Go · {down_m}/{up_m} Mbps")
         db().commit()
@@ -2604,6 +2623,7 @@ def api_plans():
             "down_mbps": float(p["down_mbps"] or 0),
             "up_mbps": float(p["up_mbps"] or 0),
             "max_users": int(p["max_users"] or 1),
+            "image_b64": (p["image_b64"] if "image_b64" in p.keys() else "") or "",
         })
     return jsonify(ok=True, plans=plans_out, payment=get_payment_settings())
 
