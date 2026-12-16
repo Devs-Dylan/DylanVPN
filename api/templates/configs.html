@@ -166,7 +166,7 @@
                 <a href="{{ url_for('edit_config', cid=r.id) }}">✏️ Éditer (durée / quota)</a>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="clone" value="{{ r.id }}">📄 Dupliquer</button></form>
                 {% if st not in ('revoque','srvdel') %}
-                <form method="post" onsubmit="var g=prompt('Go à ajouter ?','5');if(!g)return false;this.elements.gbv.value=g;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button name="addgb" value="{{ r.id }}">➕ Ajouter des Go</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button type="button" name="addgb" value="{{ r.id }}" onclick="openFormPrompt(this,'gbv','Ajouter des Go','Go à ajouter (ex: 5)','5','number')">➕ Ajouter des Go</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="ext" value="{{ r.id }}">📅 Prolonger +30 jours</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="reset" value="{{ r.id }}">🔄 Reset trafic à 0</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="pau" value="{{ r.id }}">{{ '▶️ Reprendre' if r.state=='pause' else '⏸️ Mettre en pause' }}</button></form>

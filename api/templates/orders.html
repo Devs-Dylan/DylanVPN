@@ -100,11 +100,11 @@
                 <input type="hidden" name="oid" value="{{ o.id }}">
                 <button class="ib" style="border-color:rgba(16,185,129,.5);color:var(--ok)" name="approve" value="1">✅ Valider</button>
               </form>
-              <form method="post" onsubmit="var r=prompt('Motif du refus :','Capture illisible ou transfert introuvable.');if(r===null)return false;this.elements.reason.value=r;">
+              <form method="post">
                 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
                 <input type="hidden" name="oid" value="{{ o.id }}">
                 <input type="hidden" name="reason">
-                <button class="ib red" name="reject" value="1">❌ Refuser</button>
+                <button type="button" class="ib red" name="reject" value="1" onclick="openFormPrompt(this,'reason','Refuser la commande','Motif du refus :','Capture illisible ou transfert introuvable.','text')">❌ Refuser</button>
               </form>
             {% endif %}
             <form method="post" onsubmit="return confirm('Supprimer cette commande de l\'historique ?')">

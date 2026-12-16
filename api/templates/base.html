@@ -460,6 +460,19 @@
 {% else %}
   {% block public_content %}{% endblock %}
 {% endif %}
+<div id="dv-prompt-modal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);z-index:200;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2 id="dv-pm-title" style="margin-bottom:10px">Saisie</h2>
+    <div class="f">
+      <label id="dv-pm-label">Valeur</label>
+      <input id="dv-pm-input" type="text" onkeydown="if(event.key==='Enter'){event.preventDefault();submitFormPrompt();}">
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+      <button type="button" class="btn sec" onclick="closeFormPrompt()">Annuler</button>
+      <button type="button" class="btn" onclick="submitFormPrompt()">Valider</button>
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 <script>
 function menu(o){document.body.classList.toggle('mo',!!o)}
@@ -492,7 +505,43 @@ function toggleDD(btn,ev){
     dd.classList.add('open');
   }
 }
-document.addEventListener('click',function(){document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')})});
+document.addEventListener('click',function(ev){
+  if(ev&&ev.target&&ev.target.closest&&ev.target.closest('.dd-menu')) return;
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+});
+var _pmState=null;
+function openFormPrompt(btn, fieldName, title, label, defaultVal, inputType){
+  var form=btn.closest('form');
+  if(!form) return;
+  _pmState={form:form, btn:btn, fieldName:fieldName};
+  document.getElementById('dv-pm-title').textContent=title||'Saisie';
+  document.getElementById('dv-pm-label').textContent=label||'Valeur';
+  var inp=document.getElementById('dv-pm-input');
+  inp.type=inputType||'text';
+  inp.value=(defaultVal!==undefined&&defaultVal!==null)?String(defaultVal):'';
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  var m=document.getElementById('dv-prompt-modal');
+  m.style.display='flex';
+  setTimeout(function(){inp.focus();inp.select();},30);
+}
+function closeFormPrompt(){
+  document.getElementById('dv-prompt-modal').style.display='none';
+  _pmState=null;
+}
+function submitFormPrompt(){
+  if(!_pmState) return;
+  var val=document.getElementById('dv-pm-input').value;
+  var st=_pmState;
+  closeFormPrompt();
+  if(st.form.elements[st.fieldName]) st.form.elements[st.fieldName].value=val;
+  if(st.btn&&st.btn.name){
+    var h=st.form.querySelector('input[data-pm-act="1"]');
+    if(!h){h=document.createElement('input');h.type='hidden';h.setAttribute('data-pm-act','1');st.form.appendChild(h);}
+    h.name=st.btn.name;
+    h.value=st.btn.value||'1';
+  }
+  st.form.submit();
+}
 function toggleAllChk(master, cls){
   document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
   syncBulk(cls);

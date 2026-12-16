@@ -130,7 +130,7 @@
                 <button type="button" onclick="openSuspend('{{ d.hwid }}')">⏳ Suspendre</button>
                 {% endif %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="kick" value="1">⚡ Kick immédiat</button></form>
-                <form method="post" onsubmit="var n=prompt('Note / nom pour cet appareil :','{{ d.note|e }}');if(n===null)return false;this.elements.note_val.value=n;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button name="save_note" value="1">📝 Modifier note</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button type="button" name="save_note" value="1" onclick="openFormPrompt(this,'note_val','Note appareil','Note / nom pour cet appareil :',this.dataset.cur||'','text')" data-cur="{{ d.note|e }}">📝 Modifier note</button></form>
                 {% if d.device_message %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="clear_msg" value="1">🧹 Effacer le message</button></form>
                 {% endif %}

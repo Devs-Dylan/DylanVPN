@@ -59,10 +59,10 @@
         <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
-            <form method="post" onsubmit="var g=prompt('Go à ajouter (ou négatif pour retirer) ?','50');if(!g)return false;this.elements.gbv.value=g;">
+            <form method="post">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="gbv">
-              <button class="ib" name="add_gb" value="{{ r.id }}">+Go</button>
+              <button type="button" class="ib" name="add_gb" value="{{ r.id }}" onclick="openFormPrompt(this,'gbv','Crédit revendeur','Go à ajouter (ou négatif pour retirer)','50','number')">+Go</button>
             </form>
             <div class="dd">
               <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
