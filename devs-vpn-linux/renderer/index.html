@@ -286,10 +286,16 @@
           </div>
           <h1 id="status-title" style="margin:4px 0 6px;font-size:23px">Déconnecté</h1>
           <div id="status-sub" style="color:var(--mut);font-size:13px">Sélectionnez une configuration puis cliquez sur Connecter.</div>
-          <label style="display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--mut);cursor:pointer">
-            <input type="checkbox" id="proxy-chk" checked onchange="toggleProxy(this.checked)" style="flex:none;width:auto">
-            Activer automatiquement le proxy système GNOME (SOCKS5 127.0.0.1:10808)
-          </label>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ac);cursor:pointer;font-weight:600">
+              <input type="checkbox" id="tun-chk" checked onchange="toggleTun(this.checked)" style="flex:none;width:auto">
+              Mode VPN Global (TUN) — faire passer TOUTES les applications (IDE, terminal, navigateur, DNS)
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);cursor:pointer">
+              <input type="checkbox" id="proxy-chk" checked onchange="toggleProxy(this.checked)" style="flex:none;width:auto">
+              Fallback proxy système GNOME si le mode TUN est désactivé
+            </label>
+          </div>
           <div style="display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut);cursor:pointer">
               <input type="checkbox" checked onchange="window.devsVpn.setAutoReconnect(this.checked)" style="flex:none;width:auto">
@@ -798,6 +804,7 @@
       }
     }
     function toggleProxy(v){ window.devsVpn.setProxyMode(v); }
+    function toggleTun(v){ window.devsVpn.setTunMode(v); }
     async function delCfg(cid){
       const r = await window.devsVpn.deleteConfig(cid);
       if(r && r.ok){ state.configs = r.configs; state.activeCid = r.activeCid; renderConfigs(); }
@@ -950,7 +957,7 @@
       btn.classList.toggle("on", s.connected);
       btn.textContent = s.connected ? "DÉCONNECTER" : "CONNECTER";
       document.getElementById("status-title").textContent = s.connected ? `Connecté · ${s.name || 'VPN'}` : "Déconnecté";
-      document.getElementById("status-sub").textContent = s.connected ? "Tunnel chiffré actif · Connexion protégée" : "Sélectionnez une configuration puis cliquez sur Connecter.";
+      document.getElementById("status-sub").textContent = s.connected ? (s.tun ? "VPN Global (TUN) actif · Toutes les applications protégées" : "Tunnel chiffré actif · Proxy système") : "Sélectionnez une configuration puis cliquez sur Connecter.";
       document.getElementById("sess-timer").style.display = s.connected ? "inline" : "none";
       const ipEl = document.getElementById("vpn-ip-lbl");
       if(s.connected){

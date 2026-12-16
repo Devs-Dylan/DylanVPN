@@ -13,6 +13,12 @@
     "appId": "com.devsdylan.devsvpn",
     "productName": "Devs-Vpn",
     "afterPack": "build/afterPack.js",
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin"
+      }
+    ],
     "linux": {
       "target": ["AppImage"],
       "category": "Network",

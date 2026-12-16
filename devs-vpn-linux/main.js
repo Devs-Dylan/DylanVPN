@@ -1,5 +1,6 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require("electron");
 const crypto = require("crypto");
+const dns = require("dns");
 const fs = require("fs");
 const net = require("net");
 const os = require("os");
@@ -40,6 +41,10 @@ let reconnectAttempts = 0;
 let isConnecting = false;
 let isSyncing = false;
 let systemProxyEnabled = true;
+let tunModeEnabled = true;
+let tunProc = null;
+let tunActive = false;
+const TUN_DIR = path.join(os.tmpdir(), `devsvpn-tun-${typeof process.getuid === "function" ? process.getuid() : "u"}`);
 
 let rxBytes = 0;
 let txBytes = 0;
@@ -340,11 +345,194 @@ function setGnomeProxy(enable) {
   }
 }
 
+function findHevBinary() {
+  const cands = [
+    path.join(process.resourcesPath || "", "bin", "hev-socks5-tunnel"),
+    path.join(__dirname, "bin", "hev-socks5-tunnel"),
+  ];
+  for (const p of cands) {
+    try { if (p && fs.existsSync(p)) return p; } catch {}
+  }
+  return null;
+}
+
+function stopTunGlobal() {
+  tunActive = false;
+  try {
+    fs.mkdirSync(TUN_DIR, { recursive: true });
+    fs.writeFileSync(path.join(TUN_DIR, "stop"), "1");
+  } catch {}
+  if (tunProc) {
+    try {
+      if (tunProc.stdin && !tunProc.stdin.destroyed) {
+        tunProc.stdin.write("stop\n");
+        tunProc.stdin.end();
+      }
+    } catch {}
+    tunProc = null;
+  }
+}
+
+async function resolveIpv4List(hosts) {
+  const ips = new Set();
+  for (const h of hosts) {
+    if (!h) continue;
+    const s = String(h).trim();
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) {
+      ips.add(s);
+      continue;
+    }
+    try {
+      const res = await dns.promises.lookup(s, { family: 4, all: true });
+      for (const r of res) if (r && r.address) ips.add(r.address);
+    } catch {}
+  }
+  return [...ips];
+}
+
+async function startTunGlobal(bypassHosts) {
+  stopTunGlobal();
+  const srcBin = findHevBinary();
+  if (!srcBin) return false;
+  const bypassIps = await resolveIpv4List(bypassHosts);
+  fs.mkdirSync(TUN_DIR, { recursive: true, mode: 0o755 });
+  const binDst = path.join(TUN_DIR, "hev-socks5-tunnel");
+  const ymlDst = path.join(TUN_DIR, "hev.yml");
+  const helperDst = path.join(TUN_DIR, "tun-helper.sh");
+  const stopFile = path.join(TUN_DIR, "stop");
+  try { fs.unlinkSync(stopFile); } catch {}
+  fs.copyFileSync(srcBin, binDst);
+  fs.chmodSync(binDst, 0o755);
+
+  const yml = [
+    "tunnel:",
+    "  name: devsvpn0",
+    "  mtu: 1500",
+    "  ipv4: 198.18.0.1",
+    "socks5:",
+    `  port: ${SOCKS_PORT}`,
+    "  address: 127.0.0.1",
+    "  udp: 'tcp'",
+    "mapdns:",
+    "  address: 198.18.0.2",
+    "  port: 53",
+    "  network: 198.19.0.0",
+    "  netmask: 255.255.0.0",
+    "  cache-size: 10000",
+    "misc:",
+    "  task-stack-size: 81920",
+    "  tcp-buffer-size: 65536",
+    "  connect-timeout: 5000",
+    "  read-write-timeout: 60000",
+    "  log-level: warn",
+    "",
+  ].join("\n");
+  fs.writeFileSync(ymlDst, yml, { mode: 0o644 });
+
+  const ipListStr = bypassIps.filter((x) => /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).join(" ");
+  const helperSh = `#!/bin/bash
+set -u
+DEV="devsvpn0"
+STOP_FILE="${stopFile}"
+BYPASS_IPS="${ipListStr}"
+HEV_PID=""
+
+ROUTE_LINE=$(ip route get 1.1.1.1 2>/dev/null | head -n1)
+GW=$(printf '%s' "$ROUTE_LINE" | sed -n 's/.* via \\([^ ]*\\).*/\\1/p')
+IFACE=$(printf '%s' "$ROUTE_LINE" | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p')
+
+cleanup() {
+  [ -n "$HEV_PID" ] && kill "$HEV_PID" 2>/dev/null || true
+  ip route del 0.0.0.0/1 dev "$DEV" 2>/dev/null || true
+  ip route del 128.0.0.0/1 dev "$DEV" 2>/dev/null || true
+  for ip in $BYPASS_IPS; do
+    ip route del "$ip/32" 2>/dev/null || true
+  done
+  if command -v resolvectl >/dev/null 2>&1; then
+    resolvectl revert "$DEV" 2>/dev/null || true
+  fi
+  ip link set dev "$DEV" down 2>/dev/null || true
+  ip link del "$DEV" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+ip link del "$DEV" 2>/dev/null || true
+ip tuntap add mode tun dev "$DEV" || exit 1
+ip addr add 198.18.0.1/24 dev "$DEV" || exit 1
+ip link set dev "$DEV" mtu 1500 up || exit 1
+
+if [ -n "$IFACE" ]; then
+  for ip in $BYPASS_IPS; do
+    if [ -n "$GW" ]; then
+      ip route replace "$ip/32" via "$GW" dev "$IFACE" 2>/dev/null || true
+    else
+      ip route replace "$ip/32" dev "$IFACE" 2>/dev/null || true
+    fi
+  done
+fi
+
+"${binDst}" "${ymlDst}" >/dev/null 2>&1 &
+HEV_PID=$!
+sleep 0.3
+if ! kill -0 "$HEV_PID" 2>/dev/null; then
+  exit 2
+fi
+
+ip route replace 0.0.0.0/1 dev "$DEV" || exit 3
+ip route replace 128.0.0.0/1 dev "$DEV" || exit 3
+
+if command -v resolvectl >/dev/null 2>&1; then
+  resolvectl dns "$DEV" 198.18.0.2 2>/dev/null || true
+  resolvectl domain "$DEV" '~.' 2>/dev/null || true
+fi
+
+echo "TUN_READY"
+while [ ! -f "$STOP_FILE" ] && kill -0 "$HEV_PID" 2>/dev/null; do
+  read -r -t 1 _
+  rc=$?
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+    break
+  fi
+done
+`;
+  fs.writeFileSync(helperDst, helperSh, { mode: 0o755 });
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (!settled) {
+        settled = true;
+        tunActive = ok;
+        resolve(ok);
+      }
+    };
+    const p = spawn("pkexec", ["/bin/bash", helperDst], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    tunProc = p;
+    const timer = setTimeout(() => finish(false), 30000);
+    p.stdout.on("data", (d) => {
+      if (d.toString().includes("TUN_READY")) {
+        clearTimeout(timer);
+        finish(true);
+      }
+    });
+    p.on("error", () => { clearTimeout(timer); finish(false); });
+    p.on("exit", () => {
+      clearTimeout(timer);
+      if (tunProc === p) tunProc = null;
+      tunActive = false;
+      finish(false);
+    });
+  });
+}
+
 function cleanupTunnel(isManual = false) {
   if (isManual) {
     manualDisconnect = true;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   }
+  stopTunGlobal();
   if (sshProc) {
     try { sshProc.kill("SIGTERM"); } catch {}
     sshProc = null;
@@ -696,9 +884,25 @@ async function connectConfigInner(cid) {
   reconnectAttempts = 0;
   store.activeCid = cid;
   saveStore(store);
-  setGnomeProxy(true);
-  sendToUI("tunnel-state", { connected: true, cid, socksPort: SOCKS_PORT, name: cfg.name });
-  logUI("✅ Connecté", "ok");
+
+  let modeLabel = "Proxy GNOME";
+  if (tunModeEnabled) {
+    logUI("Activation du mode VPN Global (TUN)...", "info");
+    const bypass = [cfg.host, cfg.backup && cfg.backup.host].filter(Boolean);
+    const okTun = await startTunGlobal(bypass);
+    if (okTun) {
+      setGnomeProxy(false);
+      modeLabel = "VPN Global (TUN)";
+      logUI("✅ Connecté (VPN Global — toutes les applications)", "ok");
+    } else {
+      setGnomeProxy(true);
+      logUI("Mode TUN annulé — connecté via proxy système", "warn");
+    }
+  } else {
+    setGnomeProxy(true);
+    logUI("✅ Connecté", "ok");
+  }
+  sendToUI("tunnel-state", { connected: true, cid, socksPort: SOCKS_PORT, name: cfg.name, tun: tunActive, modeLabel });
 }
 
 async function doHello() {
@@ -944,6 +1148,11 @@ ipcMain.handle("disconnect", async () => {
 ipcMain.handle("set-proxy-mode", (_e, val) => {
   systemProxyEnabled = Boolean(val);
   return systemProxyEnabled;
+});
+
+ipcMain.handle("set-tun-mode", (_e, val) => {
+  tunModeEnabled = Boolean(val);
+  return tunModeEnabled;
 });
 
 ipcMain.handle("set-auto-reconnect", (_e, val) => {

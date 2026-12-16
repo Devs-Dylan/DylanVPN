@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("devsVpn", {
   connect: (cid) => ipcRenderer.invoke("connect", cid),
   disconnect: () => ipcRenderer.invoke("disconnect"),
   setProxyMode: (v) => ipcRenderer.invoke("set-proxy-mode", v),
+  setTunMode: (v) => ipcRenderer.invoke("set-tun-mode", v),
   setAutoReconnect: (v) => ipcRenderer.invoke("set-auto-reconnect", v),
   deleteConfig: (cid) => ipcRenderer.invoke("delete-config", cid),
   pingServer: (cid) => ipcRenderer.invoke("ping-server", cid),
