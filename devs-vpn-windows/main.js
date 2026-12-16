@@ -602,8 +602,9 @@ async function connectConfigInner(cid) {
     }
   }
   if (preferBackup && endpoints.length > 1) {
-    const first = endpoints.shift();
-    endpoints.push(first);
+    const first = endpoints[0];
+    endpoints[0] = endpoints[1];
+    endpoints[1] = first;
   }
 
   let connectedEp = false;
@@ -644,7 +645,7 @@ async function connectConfigInner(cid) {
         "-o", "LogLevel=ERROR",
         "-o", "Compression=no",
         "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
-        "-o", "ConnectTimeout=10",
+        "-o", "ConnectTimeout=6",
         "-o", "IPQoS=lowdelay",
         "-o", "TCPKeepAlive=yes",
         "-o", "ServerAliveInterval=8",
@@ -693,7 +694,7 @@ async function connectConfigInner(cid) {
 
       await new Promise((resolve, reject) => {
         let done = false;
-        const deadline = Date.now() + 20000;
+        const deadline = Date.now() + 10000;
         const probe = () => {
           if (done || sshSpawnErr || sshProc !== curProc || curProc.exitCode !== null) {
             if (!done) {

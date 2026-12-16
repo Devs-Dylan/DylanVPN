@@ -51,14 +51,14 @@ class SshSocksServer(
                 sock.keepAlive = true
                 sock.receiveBufferSize = 1048576
                 sock.sendBufferSize = 1048576
-                sock.connect(InetSocketAddress(h, p), 12000)
+                sock.connect(InetSocketAddress(h, p), 6000)
                 sock.soTimeout = 0
                 return sock
             }
             override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
             override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
         })
-        s.connect(15000)
+        s.connect(8000)
         session = s
 
         val ss = ServerSocket()

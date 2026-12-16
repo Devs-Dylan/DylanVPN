@@ -184,8 +184,9 @@ class DevsVpnService : VpnService() {
                 }
             }
             if (preferBackup && endpoints.size > 1) {
-                val first = endpoints.removeAt(0)
-                endpoints.add(first)
+                val first = endpoints[0]
+                endpoints[0] = endpoints[1]
+                endpoints[1] = first
             }
 
             scanActiveNetwork()

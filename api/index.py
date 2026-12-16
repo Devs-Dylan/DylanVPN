@@ -469,8 +469,8 @@ def lock_v2(payload):
     return "devsvpn://" + base64.urlsafe_b64encode(packet).decode().rstrip("=")
 
 
-def pick_best_servers(limit=2, exclude_id=None, ensure_fresh=False):
-    """Retourne les meilleurs serveurs actifs classés par santé (last_ok), fiabilité (fail_streak) et latence (last_ms)."""
+def pick_best_servers(limit=3, exclude_id=None, ensure_fresh=False):
+    """Retourne les meilleurs serveurs actifs et sains (last_ok=TRUE d'abord), dédupliqués par host:port:user."""
     if ensure_fresh:
         now_s = int(time.time())
         last_s = parse_int(get_setting("srv_health_last", "0"), 0)
@@ -482,16 +482,27 @@ def pick_best_servers(limit=2, exclude_id=None, ensure_fresh=False):
     if exclude_id is not None:
         rows = query_all(
             "SELECT * FROM servers WHERE enabled=TRUE AND id!=%s "
-            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC LIMIT %s",
-            (exclude_id, limit),
+            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC",
+            (exclude_id,),
         )
     else:
         rows = query_all(
             "SELECT * FROM servers WHERE enabled=TRUE "
-            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC LIMIT %s",
-            (limit,),
+            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC",
         )
-    return rows
+    healthy_only = [r for r in rows if r["last_ok"]]
+    pool = healthy_only if healthy_only else rows
+    deduped = []
+    seen_ep = set()
+    for r in pool:
+        key = ((r["host"] or "").strip().lower(), int(r["port"] or 22), (r["ssh_user"] or "").strip())
+        if key in seen_ep:
+            continue
+        seen_ep.add(key)
+        deduped.append(r)
+        if len(deduped) >= limit:
+            break
+    return deduped
 
 
 def resolve_backup_server(r, primary_s, srv_map=None):
@@ -560,19 +571,28 @@ def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name=
 
 
 def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None):
-    all_srvs = pick_best_servers(limit=20, ensure_fresh=False)
+    all_srvs = pick_best_servers(limit=3, ensure_fresh=False)
     ordered = []
     seen = set()
+    seen_ep = set()
+    def _ep_key(srv):
+        return ((srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
     if s:
         ordered.append(s)
         seen.add(s["id"])
-    if backup_s and backup_s["id"] not in seen:
+        seen_ep.add(_ep_key(s))
+    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep and (backup_s["last_ok"] or not all_srvs):
         ordered.append(backup_s)
         seen.add(backup_s["id"])
+        seen_ep.add(_ep_key(backup_s))
     for cand in all_srvs:
-        if cand["id"] not in seen:
+        if len(ordered) >= 3:
+            break
+        k = _ep_key(cand)
+        if cand["id"] not in seen and k not in seen_ep:
             ordered.append(cand)
             seen.add(cand["id"])
+            seen_ep.add(k)
     if backup_s is None and len(ordered) > 1:
         backup_s = ordered[1]
     data = {
@@ -1268,15 +1288,29 @@ def servers():
             audit("Serveur modifié", f["name"].strip(), f["host"].strip())
         else:
             allow_fo = bool(f.get("allow_failover"))
-            db().execute(
-                "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (
-                    f["name"].strip(), f["country"].strip(), f["host"].strip(),
-                    parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo,
-                ),
+            h_clean = f["host"].strip()
+            p_clean = parse_int(f.get("port"), 22, 1, 65535)
+            u_clean = f["user"].strip()
+            existing = query_one(
+                "SELECT id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s ORDER BY id ASC LIMIT 1",
+                (h_clean, p_clean, u_clean),
             )
-            audit("Serveur ajouté", f["name"].strip(), f"{f['host'].strip()}:{parse_int(f.get('port'), 22, 1, 65535)}")
+            if existing:
+                db().execute(
+                    "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (f["name"].strip(), f["country"].strip(), f["pass"], f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, existing["id"]),
+                )
+                audit("Serveur mis à jour (doublon évité)", f["name"].strip(), f"{h_clean}:{p_clean}")
+            else:
+                db().execute(
+                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        f["name"].strip(), f["country"].strip(), h_clean,
+                        p_clean, u_clean, f["pass"],
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo,
+                    ),
+                )
+                audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean}")
         db().commit()
         return redirect(url_for("servers"))
 
@@ -1400,6 +1434,32 @@ def maybe_auto_failover(force=False):
                 )
         if total_moved:
             audit("Bascule auto (serveur indisponible)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) basculée(s)")
+
+    # Nettoyage automatique : supprimer doublons exacts (host, port, ssh_user) et serveurs morts (fail_streak >= 10)
+    if healthy_srvs:
+        all_srvs_clean = query_all("SELECT id, host, port, ssh_user, last_ok, fail_streak, last_ms FROM servers ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
+        seen_keys = {}
+        dup_removed = 0
+        dead_removed = 0
+        for srv in all_srvs_clean:
+            k = ((srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
+            if k in seen_keys:
+                keep_id = seen_keys[k]
+                db().execute("UPDATE configs SET server_id=%s WHERE server_id=%s", (keep_id, srv["id"]))
+                db().execute("UPDATE configs SET backup_server_id=%s WHERE backup_server_id=%s", (keep_id, srv["id"]))
+                db().execute("DELETE FROM servers WHERE id=%s", (srv["id"],))
+                dup_removed += 1
+            else:
+                seen_keys[k] = srv["id"]
+                if not srv["last_ok"] and int(srv["fail_streak"] or 0) >= 10:
+                    ref_cnt = query_one("SELECT COUNT(*) AS n FROM configs WHERE server_id=%s OR backup_server_id=%s", (srv["id"], srv["id"]))
+                    if not ref_cnt or int(ref_cnt["n"] or 0) == 0:
+                        db().execute("DELETE FROM servers WHERE id=%s", (srv["id"],))
+                        dead_removed += 1
+                    else:
+                        db().execute("UPDATE servers SET enabled=FALSE WHERE id=%s", (srv["id"],))
+        if dup_removed or dead_removed:
+            audit("Nettoyage auto serveurs", f"{dup_removed} doublon(s), {dead_removed} mort(s) supprimé(s)")
     db().commit()
     return {
         "checked": len(srvs),

@@ -79,8 +79,8 @@ class PayloadRelay(
             rawSock.keepAlive = true
             rawSock.receiveBufferSize = 1048576
             rawSock.sendBufferSize = 1048576
-            rawSock.soTimeout = 10000
-            rawSock.connect(InetSocketAddress(host, port), 10000)
+            rawSock.soTimeout = 6000
+            rawSock.connect(InetSocketAddress(host, port), 6000)
 
             val useTls = mode != "tcp" && (port == 443 || port == 8443) && sni.isNotEmpty()
             remote = if (useTls) {
