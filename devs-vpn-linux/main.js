@@ -397,52 +397,48 @@ async function resolveIpv4List(hosts) {
   return [...ips];
 }
 
-async function startTunGlobal(bypassHosts) {
-  stopTunGlobal();
-  const srcBin = findHevBinary();
-  if (!srcBin) return false;
-  const bypassIps = await resolveIpv4List(bypassHosts);
+const TUN_BIN_SYS = "/usr/local/bin/devs-vpn-tun";
+const HEV_BIN_SYS = "/usr/local/bin/hev-socks5-tunnel";
+const POLKIT_POLICY_SYS = "/usr/share/polkit-1/actions/com.devsdylan.devsvpn.tun.policy";
+const POLKIT_RULE_SYS = "/etc/polkit-1/rules.d/49-devs-vpn-tun.rules";
+
+function isTunHelperInstalled() {
+  try {
+    if (!fs.existsSync(TUN_BIN_SYS) || !fs.existsSync(HEV_BIN_SYS) || !fs.existsSync(POLKIT_POLICY_SYS) || !fs.existsSync(POLKIT_RULE_SYS)) {
+      return false;
+    }
+    const content = fs.readFileSync(TUN_BIN_SYS, "utf8");
+    return content.includes("DEVS_VPN_TUN_V1");
+  } catch {
+    return false;
+  }
+}
+
+async function ensureTunHelperInstalled(srcBin) {
+  if (isTunHelperInstalled()) return true;
   fs.mkdirSync(TUN_DIR, { recursive: true, mode: 0o755 });
-  const binDst = path.join(TUN_DIR, "hev-socks5-tunnel");
-  const ymlDst = path.join(TUN_DIR, "hev.yml");
-  const helperDst = path.join(TUN_DIR, "tun-helper.sh");
-  const stopFile = path.join(TUN_DIR, "stop");
-  try { fs.unlinkSync(stopFile); } catch {}
-  fs.copyFileSync(srcBin, binDst);
-  fs.chmodSync(binDst, 0o755);
-
-  const yml = [
-    "tunnel:",
-    "  name: devsvpn0",
-    "  mtu: 1500",
-    "  ipv4: 198.18.0.1",
-    "socks5:",
-    `  port: ${SOCKS_PORT}`,
-    "  address: 127.0.0.1",
-    "  udp: 'tcp'",
-    "mapdns:",
-    "  address: 198.18.0.2",
-    "  port: 53",
-    "  network: 198.19.0.0",
-    "  netmask: 255.255.0.0",
-    "  cache-size: 10000",
-    "misc:",
-    "  task-stack-size: 81920",
-    "  tcp-buffer-size: 65536",
-    "  connect-timeout: 5000",
-    "  read-write-timeout: 60000",
-    "  log-level: warn",
-    "",
-  ].join("\n");
-  fs.writeFileSync(ymlDst, yml, { mode: 0o644 });
-
-  const ipListStr = bypassIps.filter((x) => /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).join(" ");
-  const helperSh = `#!/bin/bash
+  const installSh = path.join(TUN_DIR, "install-tun.sh");
+  const helperScript = `#!/bin/bash
+# DEVS_VPN_TUN_V1
 set -u
+TUN_DIR="\${1:-}"
+if [ -z "$TUN_DIR" ] || [ ! -d "$TUN_DIR" ]; then exit 1; fi
 DEV="devsvpn0"
-STOP_FILE="${stopFile}"
-BYPASS_IPS="${ipListStr}"
+STOP_FILE="$TUN_DIR/stop"
+YML_FILE="$TUN_DIR/hev.yml"
+BYPASS_FILE="$TUN_DIR/bypass.ips"
 HEV_PID=""
+
+if [ ! -f "$YML_FILE" ]; then exit 1; fi
+
+BYPASS_IPS=""
+if [ -f "$BYPASS_FILE" ]; then
+  while IFS= read -r ip; do
+    if printf '%s' "$ip" | grep -Eq '^[0-9]{1,3}(\\.[0-9]{1,3}){3}$'; then
+      BYPASS_IPS="$BYPASS_IPS $ip"
+    fi
+  done < "$BYPASS_FILE"
+fi
 
 ROUTE_LINE=$(ip route get 1.1.1.1 2>/dev/null | head -n1)
 GW=$(printf '%s' "$ROUTE_LINE" | sed -n 's/.* via \\([^ ]*\\).*/\\1/p')
@@ -478,7 +474,7 @@ if [ -n "$IFACE" ]; then
   done
 fi
 
-"${binDst}" "${ymlDst}" >/dev/null 2>&1 &
+/usr/local/bin/hev-socks5-tunnel "$YML_FILE" >/dev/null 2>&1 &
 HEV_PID=$!
 sleep 0.3
 if ! kill -0 "$HEV_PID" 2>/dev/null; then
@@ -502,7 +498,101 @@ while [ ! -f "$STOP_FILE" ] && kill -0 "$HEV_PID" 2>/dev/null; do
   fi
 done
 `;
-  fs.writeFileSync(helperDst, helperSh, { mode: 0o755 });
+
+  const policyXml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="com.devsdylan.devsvpn.tun">
+    <description>Devs-Vpn Global TUN Tunnel</description>
+    <message>Autoriser Devs-Vpn a activer le tunnel VPN Global</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">${TUN_BIN_SYS}</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+`;
+
+  const polkitRule = `polkit.addRule(function(action, subject) {
+    if (action.id == "com.devsdylan.devsvpn.tun" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});
+`;
+
+  const helperTmp = path.join(TUN_DIR, "devs-vpn-tun.sh");
+  const policyTmp = path.join(TUN_DIR, "com.devsdylan.devsvpn.tun.policy");
+  const ruleTmp = path.join(TUN_DIR, "49-devs-vpn-tun.rules");
+  fs.writeFileSync(helperTmp, helperScript, { mode: 0o755 });
+  fs.writeFileSync(policyTmp, policyXml, { mode: 0o644 });
+  fs.writeFileSync(ruleTmp, polkitRule, { mode: 0o644 });
+
+  const installer = `#!/bin/bash
+set -e
+install -o root -g root -m 0755 "${srcBin}" "${HEV_BIN_SYS}"
+install -o root -g root -m 0755 "${helperTmp}" "${TUN_BIN_SYS}"
+install -o root -g root -m 0644 "${policyTmp}" "${POLKIT_POLICY_SYS}"
+mkdir -p /etc/polkit-1/rules.d
+install -o root -g root -m 0644 "${ruleTmp}" "${POLKIT_RULE_SYS}"
+`;
+  fs.writeFileSync(installSh, installer, { mode: 0o755 });
+  logUI("Configuration unique du mode VPN Global (mot de passe demandé une seule fois)...", "info");
+
+  return await new Promise((resolve) => {
+    const p = spawn("pkexec", ["/bin/bash", installSh], { stdio: "ignore" });
+    p.on("exit", (code) => resolve(code === 0 && isTunHelperInstalled()));
+    p.on("error", () => resolve(false));
+  });
+}
+
+async function startTunGlobal(bypassHosts) {
+  stopTunGlobal();
+  const srcBin = findHevBinary();
+  if (!srcBin) return false;
+  const okInstall = await ensureTunHelperInstalled(srcBin);
+  if (!okInstall) return false;
+
+  const bypassIps = await resolveIpv4List(bypassHosts);
+  fs.mkdirSync(TUN_DIR, { recursive: true, mode: 0o755 });
+  const ymlDst = path.join(TUN_DIR, "hev.yml");
+  const bypassDst = path.join(TUN_DIR, "bypass.ips");
+  const stopFile = path.join(TUN_DIR, "stop");
+  try { fs.unlinkSync(stopFile); } catch {}
+
+  const yml = [
+    "tunnel:",
+    "  name: devsvpn0",
+    "  mtu: 1500",
+    "  ipv4: 198.18.0.1",
+    "socks5:",
+    `  port: ${SOCKS_PORT}`,
+    "  address: 127.0.0.1",
+    "  udp: 'tcp'",
+    "mapdns:",
+    "  address: 198.18.0.2",
+    "  port: 53",
+    "  network: 198.19.0.0",
+    "  netmask: 255.255.0.0",
+    "  cache-size: 10000",
+    "misc:",
+    "  task-stack-size: 81920",
+    "  tcp-buffer-size: 65536",
+    "  connect-timeout: 5000",
+    "  read-write-timeout: 60000",
+    "  log-level: warn",
+    "",
+  ].join("\n");
+  fs.writeFileSync(ymlDst, yml, { mode: 0o644 });
+  fs.writeFileSync(
+    bypassDst,
+    bypassIps.filter((x) => /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).join("\n") + "\n",
+    { mode: 0o644 }
+  );
 
   return await new Promise((resolve) => {
     let settled = false;
@@ -513,7 +603,7 @@ done
         resolve(ok);
       }
     };
-    const p = spawn("pkexec", ["/bin/bash", helperDst], {
+    const p = spawn("pkexec", [TUN_BIN_SYS, TUN_DIR], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     tunProc = p;

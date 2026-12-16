@@ -1379,12 +1379,14 @@ def maybe_auto_failover(force=False):
             )
             dst = ordered[0]
             dst2 = ordered[1] if len(ordered) > 1 else None
-            need_primary = (
-                cur_sid in failing_ids
-                or cur_sid not in healthy_ms
-                or (cur_sid != dst["id"] and (healthy_ms.get(cur_sid, 9999.0) - healthy_ms.get(dst["id"], 0.0)) >= 120.0)
+            need_primary = (cur_sid in failing_ids) or (cur_sid not in allow_map)
+            cur_bk = c["backup_server_id"]
+            need_backup = bool(dst2) and (
+                cur_bk is None
+                or (cur_bk in failing_ids)
+                or (cur_bk not in allow_map)
+                or cur_bk == (dst["id"] if need_primary else cur_sid)
             )
-            need_backup = bool(dst2) and (c["backup_server_id"] in failing_ids or c["backup_server_id"] is None or c["backup_server_id"] == (dst["id"] if need_primary else cur_sid))
             if need_primary:
                 db().execute(
                     "UPDATE configs SET server_id=%s, server_name=%s, backup_server_id=%s, backup_server_name=%s, state='actif', rev=COALESCE(rev,1)+1 WHERE id=%s",
@@ -1397,7 +1399,7 @@ def maybe_auto_failover(force=False):
                     (dst2["id"], dst2["name"], c["id"]),
                 )
         if total_moved:
-            audit("Répartition auto (priorité/vitesse)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) optimisée(s)")
+            audit("Bascule auto (serveur indisponible)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) basculée(s)")
     db().commit()
     return {
         "checked": len(srvs),

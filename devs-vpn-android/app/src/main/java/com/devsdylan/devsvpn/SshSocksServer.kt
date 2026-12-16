@@ -41,8 +41,8 @@ class SshSocksServer(
         cfg["cipher.s2c"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
         cfg["cipher.c2s"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
         s.setConfig(cfg)
-        s.setServerAliveInterval(12000)
-        s.setServerAliveCountMax(4)
+        s.setServerAliveInterval(8000)
+        s.setServerAliveCountMax(3)
         s.setSocketFactory(object : SocketFactory {
             override fun createSocket(h: String, p: Int): Socket {
                 val sock = Socket()

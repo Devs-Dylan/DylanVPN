@@ -378,17 +378,18 @@ class DevsVpnService : VpnService() {
             val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) ||
                 msg.contains("introuvable", true) || msg.contains("expir", true) ||
                 msg.contains("révoqu", true) || msg.contains("épuis", true)
+            val isNetErr = msg.contains("Aucun réseau", true) || msg.contains("Réseau indisponible", true)
             val cleanErr = when {
-                msg.contains("Aucun réseau", true) || msg.contains("Réseau indisponible", true) -> "Aucun réseau actif détecté"
+                isNetErr -> "En attente du réseau..."
                 msg.contains("expir", true) -> "Abonnement expiré"
                 msg.contains("révoqu", true) -> "Configuration révoquée"
                 msg.contains("épuis", true) -> "Quota épuisé"
                 msg.contains("introuvable", true) -> "Configuration introuvable"
                 else -> "Erreur de connexion"
             }
-            log("❌ $cleanErr", "err")
-            if (!manualDisconnect && !isAuthErr && retryAttempt < 5) {
-                scheduleReconnect(cid, "Reconnexion", myGen)
+            log("❌ $cleanErr", if (isNetErr) "warn" else "err")
+            if (!manualDisconnect && !isAuthErr && (isNetErr || retryAttempt < 30)) {
+                scheduleReconnect(cid, if (isNetErr) "Réseau instable" else "Reconnexion", myGen, waitForNetwork = isNetErr)
             } else {
                 retryAttempt = 0
                 disconnect(notify = true)
@@ -398,16 +399,39 @@ class DevsVpnService : VpnService() {
         }
     }
 
-    private fun scheduleReconnect(cid: Long, reason: String, expectedGen: Long) {
+    private fun hasActiveNetwork(): Boolean {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val net = cm?.activeNetwork ?: return false
+            cm.getNetworkCapabilities(net) != null
+        } catch (_: Exception) { false }
+    }
+
+    private fun scheduleReconnect(cid: Long, reason: String, expectedGen: Long, waitForNetwork: Boolean = false) {
         if (isCancelled(expectedGen)) return
-        retryAttempt += 1
+        if (!waitForNetwork) retryAttempt += 1
         preferBackup = !activeIsBackup
-        val delays = longArrayOf(1500L, 3000L, 5000L, 8000L, 12000L)
-        val waitMs = delays[minOf(retryAttempt - 1, delays.lastIndex)]
-        log("⚠️ $reason — reconnexion (${retryAttempt}/5) dans ${waitMs / 1000.0}s...", "warn")
+        val delays = longArrayOf(1500L, 3000L, 5000L, 8000L, 10000L, 12000L, 15000L)
+        val waitMs = delays[minOf(maxOf(0, retryAttempt - 1), delays.lastIndex)]
+        if (waitForNetwork) {
+            log("⚠️ $reason — attente du retour réseau...", "warn")
+        } else {
+            log("⚠️ $reason — reconnexion (${retryAttempt}/30) dans ${waitMs / 1000.0}s...", "warn")
+        }
         disconnect(notify = true)
         Thread {
-            try { Thread.sleep(waitMs) } catch (_: Exception) {}
+            if (waitForNetwork) {
+                var waited = 0
+                while (!isCancelled(expectedGen) && !hasActiveNetwork() && waited < 120000) {
+                    try { Thread.sleep(2000) } catch (_: Exception) { break }
+                    waited += 2000
+                }
+                if (!isCancelled(expectedGen)) {
+                    try { Thread.sleep(1000) } catch (_: Exception) {}
+                }
+            } else {
+                try { Thread.sleep(waitMs) } catch (_: Exception) {}
+            }
             if (!isCancelled(expectedGen)) connect(cid, expectedGen)
         }.start()
     }
