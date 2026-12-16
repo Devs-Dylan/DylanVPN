@@ -525,16 +525,19 @@ done
 });
 `;
 
+  const binTmp = path.join(TUN_DIR, "hev-socks5-tunnel");
   const helperTmp = path.join(TUN_DIR, "devs-vpn-tun.sh");
   const policyTmp = path.join(TUN_DIR, "com.devsdylan.devsvpn.tun.policy");
   const ruleTmp = path.join(TUN_DIR, "49-devs-vpn-tun.rules");
+  fs.copyFileSync(srcBin, binTmp);
+  fs.chmodSync(binTmp, 0o755);
   fs.writeFileSync(helperTmp, helperScript, { mode: 0o755 });
   fs.writeFileSync(policyTmp, policyXml, { mode: 0o644 });
   fs.writeFileSync(ruleTmp, polkitRule, { mode: 0o644 });
 
   const installer = `#!/bin/bash
 set -e
-install -o root -g root -m 0755 "${srcBin}" "${HEV_BIN_SYS}"
+install -o root -g root -m 0755 "${binTmp}" "${HEV_BIN_SYS}"
 install -o root -g root -m 0755 "${helperTmp}" "${TUN_BIN_SYS}"
 install -o root -g root -m 0644 "${policyTmp}" "${POLKIT_POLICY_SYS}"
 mkdir -p /etc/polkit-1/rules.d
@@ -544,9 +547,15 @@ install -o root -g root -m 0644 "${ruleTmp}" "${POLKIT_RULE_SYS}"
   logUI("Configuration unique du mode VPN Global (mot de passe demandé une seule fois)...", "info");
 
   return await new Promise((resolve) => {
-    const p = spawn("pkexec", ["/bin/bash", installSh], { stdio: "ignore" });
-    p.on("exit", (code) => resolve(code === 0 && isTunHelperInstalled()));
-    p.on("error", () => resolve(false));
+    const p = spawn("pkexec", ["/bin/bash", installSh], { stdio: ["ignore", "pipe", "pipe"] });
+    let errTxt = "";
+    p.stderr.on("data", (d) => { errTxt += d.toString(); });
+    p.on("exit", (code) => {
+      const ok = code === 0 && isTunHelperInstalled();
+      if (!ok && errTxt.trim()) logUI(`Erreur config TUN : ${errTxt.trim().split("\n")[0]}`, "warn");
+      resolve(ok);
+    });
+    p.on("error", (e) => { logUI(`Erreur pkexec : ${e.message}`, "warn"); resolve(false); });
   });
 }
 
