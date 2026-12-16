@@ -676,6 +676,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun syncNow() {
+            Thread {
+                doSync()
+                doHello()
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun copyText(txt: String) {
+            runOnUiThread {
+                try {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Devs-Vpn", txt))
+                    android.widget.Toast.makeText(this@MainActivity, "Copié !", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun readClipboard(): String {
+            return try {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                val clip = cm?.primaryClip
+                if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this@MainActivity).toString() else ""
+            } catch (_: Exception) { "" }
+        }
+
+        @JavascriptInterface
         fun openUrl(url: String) {
             if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("tg://")) {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

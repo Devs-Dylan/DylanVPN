@@ -390,7 +390,7 @@
       <div style="font-size:12px;color:var(--mut)">HWID complet :</div>
       <div class="mono" id="info-hwid" style="margin-bottom:8px;word-break:break-all;font-size:12px">—</div>
       <div style="font-size:12px;color:var(--mut)">Modèle : <b id="info-mod" style="color:var(--txt)">—</b></div>
-      <div style="font-size:12px;color:var(--mut);margin-top:4px">Panel : <b id="info-pan" style="color:var(--txt)">—</b></div>
+      <div style="font-size:12px;color:var(--mut);margin-top:4px">Service : <b id="info-pan" style="color:var(--txt)">Devs-Vpn Cloud</b></div>
       <button class="btn sec" style="margin-top:10px;width:100%" onclick="copyHwid()">📋 Copier mon HWID</button>
     </div>
   </section>
@@ -519,13 +519,16 @@
     }
     function copyLogs(){
       const txt=state.logs.map(l=>`[${l.ts}] ${l.msg}`).join("\n");
-      navigator.clipboard&&navigator.clipboard.writeText(txt);
+      if(AndroidVpn.copyText) AndroidVpn.copyText(txt);
+      else if(navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{});
       addLog("Logs copiés","ok");
     }
     async function pasteClip(){
       try{
-        const t=await navigator.clipboard.readText();
+        let t = AndroidVpn.readClipboard ? AndroidVpn.readClipboard() : "";
+        if(!t && navigator.clipboard) t = await navigator.clipboard.readText();
         if(t){document.getElementById("code-in").value=t.trim();redeemCode();}
+        else addLog("Presse-papiers vide","warn");
       }catch(_){addLog("Collez le code dans le champ ci-dessus","info");}
     }
     function pingAll(){
@@ -604,7 +607,11 @@
       plot(state.chartDown,"#00e5ff","rgba(0,229,255,0.15)");
       plot(state.chartUp,"#6c5ce7","rgba(108,92,231,0.14)");
     }
-    function copyHwid(){navigator.clipboard&&navigator.clipboard.writeText(state.hwid);addLog("HWID copié : "+state.hwid,"ok");}
+    function copyHwid(){
+      if(AndroidVpn.copyText) AndroidVpn.copyText(state.hwid);
+      else if(navigator.clipboard) navigator.clipboard.writeText(state.hwid).catch(()=>{});
+      addLog("HWID copié","ok");
+    }
     function redeemCode(){const v=document.getElementById("code-in").value.trim();if(v)AndroidVpn.redeem(v);}
     function manualSync(){
       const b=document.getElementById("home-sync-btn"); if(b) b.textContent="↻ ...";
@@ -858,8 +865,9 @@
     function copyPayNum(){
       const n=document.getElementById("pay-dest-num").textContent||"";
       if(!n||n==="—") return;
-      if(navigator.clipboard) navigator.clipboard.writeText(n).catch(()=>{});
-      addLog("📋 Numéro copié : "+n,"ok");
+      if(AndroidVpn.copyText) AndroidVpn.copyText(n);
+      else if(navigator.clipboard) navigator.clipboard.writeText(n).catch(()=>{});
+      addLog("Numéro copié : "+n,"ok");
     }
     function onProofFile(inp){
       const f=inp.files&&inp.files[0];
@@ -913,7 +921,7 @@
       document.getElementById("hwid-short").textContent=init.hwid;
       document.getElementById("info-hwid").textContent=init.hwid;
       document.getElementById("info-mod").textContent=init.deviceModel;
-      document.getElementById("info-pan").textContent=init.panelUrl;
+      document.getElementById("info-pan").textContent="Devs-Vpn Cloud";
       document.getElementById("ver-lbl").textContent="Android · v"+init.version;
       document.getElementById("upd-cur").textContent="v"+init.version;
       applySocials(init.socials||{});
