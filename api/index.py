@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE TABLE IF NOT EXISTS app_updates (
   platform TEXT PRIMARY KEY, latest_version TEXT NOT NULL DEFAULT '1.0.0',
   min_version TEXT NOT NULL DEFAULT '1.0.0', force_update INTEGER NOT NULL DEFAULT 0,
+  deadline_at INTEGER NOT NULL DEFAULT 0,
   download_url TEXT NOT NULL DEFAULT '', changelog TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
@@ -618,12 +619,12 @@ def get_socials():
 @app.post("/api/hello")
 def api_hello():
     """Appelé au lancement du VPN (Android/Ubuntu/Windows): enregistre l'appareil, vérifie les MAJ obligatoires et pousse les configs assignées."""
-    if limited("h:" + ip(), 60):
-        return jsonify(ok=False, error="Trop de requêtes"), 429
     j = request.get_json(silent=True) or {}
     hwid = (j.get("hwid") or "").upper()
     if not HWID_RE.match(hwid):
         return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("h:" + hwid, 30):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
     d = device(hwid)
     blk = device_block_response(d)
     if blk:
@@ -751,12 +752,12 @@ def api_redeem():
 
 @app.post("/api/sync")
 def api_sync():
-    if limited("y:" + ip(), 120):
-        return jsonify(ok=False, error="Trop de requêtes"), 429
     j = request.get_json(silent=True) or {}
     hwid = (j.get("hwid") or "").upper()
     if not HWID_RE.match(hwid):
         return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("y:" + hwid, 30):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
     d_sync = device(hwid)
     blk = device_block_response(d_sync)
     if blk:
@@ -1445,7 +1446,16 @@ def configs():
             exp_s = calc_expires(days, hours, minutes, seconds)
             cname = (f.get("client") or "").strip()
             is_bcast = bool(f.get("is_broadcast"))
-            qmode = "individual" if f.get("quota_mode") == "individual" else "common"
+            qmode_raw = f.get("quota_mode") or "common"
+            if qmode_raw == "split" and gb > 0:
+                cnt_row = query_one("SELECT COUNT(*) AS c FROM devices WHERE banned=FALSE")
+                dev_cnt = max(1, int(cnt_row["c"] or 1)) if cnt_row else 1
+                gb = round(gb / dev_cnt, 2)
+                qmode = "individual"
+            elif qmode_raw == "individual":
+                qmode = "individual"
+            else:
+                qmode = "common"
             if is_bcast:
                 hwid = ""
             created_codes = []

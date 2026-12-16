@@ -41,16 +41,16 @@ class SshSocksServer(
         cfg["cipher.s2c"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
         cfg["cipher.c2s"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
         s.setConfig(cfg)
-        s.setServerAliveInterval(5000)
-        s.setServerAliveCountMax(3)
+        s.setServerAliveInterval(12000)
+        s.setServerAliveCountMax(4)
         s.setSocketFactory(object : SocketFactory {
             override fun createSocket(h: String, p: Int): Socket {
                 val sock = Socket()
                 if (h != "127.0.0.1" && h != "localhost") vpn.protect(sock)
                 sock.tcpNoDelay = true
                 sock.keepAlive = true
-                sock.receiveBufferSize = 524288
-                sock.sendBufferSize = 524288
+                sock.receiveBufferSize = 1048576
+                sock.sendBufferSize = 1048576
                 sock.connect(InetSocketAddress(h, p), 12000)
                 sock.soTimeout = 0
                 return sock
@@ -89,8 +89,8 @@ class SshSocksServer(
         var ch: ChannelDirectTCPIP? = null
         try {
             client.tcpNoDelay = true
-            client.receiveBufferSize = 524288
-            client.sendBufferSize = 524288
+            client.receiveBufferSize = 1048576
+            client.sendBufferSize = 1048576
             val inp = DataInputStream(client.getInputStream())
             val out = client.getOutputStream()
 
@@ -142,7 +142,7 @@ class SshSocksServer(
                 out.flush()
 
                 val t = pool.submit {
-                    val buf = ByteArray(65536)
+                    val buf = ByteArray(131072)
                     try {
                         while (running) {
                             val n = inp.read(buf)
@@ -157,7 +157,7 @@ class SshSocksServer(
                         buf.fill(0)
                     }
                 }
-                val buf = ByteArray(65536)
+                val buf = ByteArray(131072)
                 try {
                     while (running) {
                         val n = chIn.read(buf)

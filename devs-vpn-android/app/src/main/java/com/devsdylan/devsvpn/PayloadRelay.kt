@@ -71,14 +71,14 @@ class PayloadRelay(
         try {
             client.tcpNoDelay = true
             client.keepAlive = true
-            client.receiveBufferSize = 524288
-            client.sendBufferSize = 524288
+            client.receiveBufferSize = 1048576
+            client.sendBufferSize = 1048576
             val rawSock = Socket()
             vpn.protect(rawSock)
             rawSock.tcpNoDelay = true
             rawSock.keepAlive = true
-            rawSock.receiveBufferSize = 524288
-            rawSock.sendBufferSize = 524288
+            rawSock.receiveBufferSize = 1048576
+            rawSock.sendBufferSize = 1048576
             rawSock.soTimeout = 10000
             rawSock.connect(InetSocketAddress(host, port), 10000)
 
@@ -177,7 +177,7 @@ class PayloadRelay(
     }
 
     private fun pipe(inp: InputStream, out: OutputStream) {
-        val buf = ByteArray(65536)
+        val buf = ByteArray(131072)
         try {
             while (running) {
                 val n = inp.read(buf)

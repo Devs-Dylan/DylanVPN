@@ -239,6 +239,28 @@ class DevsVpnService : VpnService() {
                             upBps = maxOf(0L, txBytes - lastTx)
                             lastRx = rxBytes
                             lastTx = txBytes
+                            if (gbLim > 0.0 && (usedLocal + txBytes + rxBytes) >= (gbLim * 1073741824.0).toLong()) {
+                                log("⛔ Quota épuisé — déconnexion et blocage automatique", "err")
+                                manualDisconnect = true
+                                try {
+                                    val stJson = ConfigStore.load(this@DevsVpnService)
+                                    val cArr = stJson.optJSONArray("configs")
+                                    if (cArr != null) {
+                                        for (i in 0 until cArr.length()) {
+                                            val co = cArr.getJSONObject(i)
+                                            if (co.optLong("cid") == cid) {
+                                                co.put("used", usedLocal + txBytes + rxBytes)
+                                                co.put("state", "quota")
+                                                break
+                                            }
+                                        }
+                                        ConfigStore.save(this@DevsVpnService, stJson)
+                                    }
+                                } catch (_: Exception) {}
+                                disconnect(notify = true)
+                                stopSelf()
+                                return
+                            }
                             onStatsTick?.invoke()
                         } catch (_: Exception) {}
                     }

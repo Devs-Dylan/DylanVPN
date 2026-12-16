@@ -18,7 +18,7 @@ const CODE_PEPPER = process.env.CODE_PEPPER || "DevsVpn_2026_Pepper_9xK4mQ2z";
 const APP_VERSION = app.getVersion() || "1.0.0";
 const SOCKS_PORT = 10808;
 const MAX_HEADER_BYTES = 16384;
-const SOCKET_HWM = 524288;
+const SOCKET_HWM = 1048576;
 const HANDSHAKE_TIMEOUT_MS = 10000;
 const MAX_CONFIGS = 200;
 
@@ -29,6 +29,8 @@ let askpassPath = null;
 let syncTimer = null;
 let speedTimer = null;
 let activeCid = null;
+let activeGbLimit = 0;
+let activeBaseUsed = 0;
 let isConnected = false;
 let connectedAt = null;
 let manualDisconnect = false;
@@ -499,10 +501,10 @@ async function connectConfig(cid) {
   } catch (e) {
     const msg = String(e && e.message ? e.message : e);
     const isAuth = /permission denied|auth fail|introuvable|expir|révoqu|épuis/i.test(msg);
-    if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 4) {
-      const delayMs = 1000 * Math.pow(2, reconnectAttempts);
+    if (!manualDisconnect && autoReconnectEnabled && !isAuth && reconnectAttempts < 20) {
+      const delayMs = Math.min(10000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 3)));
       reconnectAttempts++;
-      logUI(`${msg} — nouvel essai (${reconnectAttempts}/4) dans ${Math.round(delayMs / 1000)}s...`, "warn");
+      logUI(`${msg} — nouvel essai (${reconnectAttempts}/20) dans ${Math.round(delayMs / 1000)}s...`, "warn");
       reconnectTimer = setTimeout(() => { connectConfig(cid).catch(() => {}); }, delayMs);
     } else {
       reconnectAttempts = 0;
@@ -580,8 +582,8 @@ async function connectConfigInner(cid) {
     "-o", "ConnectTimeout=10",
     "-o", "IPQoS=lowdelay",
     "-o", "TCPKeepAlive=yes",
-    "-o", "ServerAliveInterval=5",
-    "-o", "ServerAliveCountMax=3",
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=4",
     "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
     "-p", String(targetPort),
     `${cfg.user}@${targetHost}`,
@@ -644,7 +646,9 @@ async function connectConfigInner(cid) {
 
   isConnected = true;
   connectedAt = Date.now();
-  setTimeout(() => { if (isConnected) reconnectAttempts = 0; }, 15000);
+  activeGbLimit = gbLim;
+  activeBaseUsed = Number(entry.used || 0);
+  reconnectAttempts = 0;
   store.activeCid = cid;
   saveStore(store);
   setGnomeProxy(true);
@@ -792,7 +796,20 @@ app.whenReady().then(() => {
     const upBps = Math.max(0, txBytes - lastTx);
     lastRx = rxBytes;
     lastTx = txBytes;
-    sendToUI("speed-tick", { downBps, upBps, rxBytes, txBytes, totalBytes: rxBytes + txBytes, connectedAt });
+    const totalNow = rxBytes + txBytes;
+    if (isConnected && activeGbLimit > 0 && (activeBaseUsed + totalNow) >= activeGbLimit * 1073741824) {
+      const cidDone = activeCid;
+      logUI("⛔ Quota épuisé — déconnexion et blocage automatique", "err");
+      if (cidDone) {
+        const st = loadStore();
+        const c = st.configs.find((x) => x.cid === cidDone);
+        if (c) { c.used = activeBaseUsed + totalNow; c.state = "quota"; saveStore(st); }
+      }
+      doSync().catch(() => {});
+      cleanupTunnel(true);
+      return;
+    }
+    sendToUI("speed-tick", { downBps, upBps, rxBytes, txBytes, totalBytes: totalNow, connectedAt });
   }, 1000);
 });
 
