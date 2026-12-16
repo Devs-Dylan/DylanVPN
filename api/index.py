@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS servers (
   ssh_pass TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', sni TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
   allow_failover INTEGER NOT NULL DEFAULT 1, last_ok INTEGER NOT NULL DEFAULT 1,
+  last_ms REAL NOT NULL DEFAULT 9999,
   last_check_ts INTEGER NOT NULL DEFAULT 0, fail_streak INTEGER NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -98,7 +99,9 @@ CREATE TABLE IF NOT EXISTS resellers (
 CREATE TABLE IF NOT EXISTS configs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL DEFAULT '',
   server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
-  server_name TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, expires TEXT,
+  server_name TEXT NOT NULL DEFAULT '',
+  backup_server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+  backup_server_name TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, expires TEXT,
   revoked INTEGER NOT NULL DEFAULT 0, code TEXT, gb REAL NOT NULL DEFAULT 0,
   down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
   plan_name TEXT NOT NULL DEFAULT '',
@@ -441,8 +444,53 @@ def lock_v2(payload):
     return "devsvpn://" + base64.urlsafe_b64encode(packet).decode().rstrip("=")
 
 
-def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name=""):
-    return {
+def pick_best_servers(limit=2, exclude_id=None, ensure_fresh=False):
+    """Retourne les meilleurs serveurs actifs classés par santé (last_ok), fiabilité (fail_streak) et latence (last_ms)."""
+    if ensure_fresh:
+        now_s = int(time.time())
+        last_s = parse_int(get_setting("srv_health_last", "0"), 0)
+        if (now_s - last_s) > 300:
+            try:
+                maybe_auto_failover(force=True)
+            except Exception:
+                pass
+    if exclude_id is not None:
+        rows = query_all(
+            "SELECT * FROM servers WHERE enabled=TRUE AND id!=%s "
+            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC LIMIT %s",
+            (exclude_id, limit),
+        )
+    else:
+        rows = query_all(
+            "SELECT * FROM servers WHERE enabled=TRUE "
+            "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC LIMIT %s",
+            (limit,),
+        )
+    return rows
+
+
+def resolve_backup_server(r, primary_s, srv_map=None):
+    """Résout le serveur de secours d'une config (explicite ou 2ème meilleur serveur actif automatiquement)."""
+    if not primary_s:
+        return None
+    b_id = r["backup_server_id"] if (r and "backup_server_id" in r.keys()) else None
+    if b_id and b_id != primary_s["id"]:
+        bs = srv_map.get(b_id) if srv_map is not None else query_one("SELECT * FROM servers WHERE id=%s", (b_id,))
+        if bs and bs["enabled"]:
+            return bs
+    if srv_map is not None:
+        cands = [s for s in srv_map.values() if s["enabled"] and s["id"] != primary_s["id"]]
+        cands.sort(key=lambda s: (0 if s["last_ok"] else 1, int(s["fail_streak"] or 0), float(s["last_ms"] or 9999), s["id"]))
+        return cands[0] if cands else None
+    best = pick_best_servers(limit=1, exclude_id=primary_s["id"], ensure_fresh=False)
+    return best[0] if best else None
+
+
+def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None):
+    if backup_s is None and s:
+        best_b = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
+        backup_s = best_b[0] if best_b else None
+    data = {
         "cid": cid,
         "name": (client or "").strip() or BRAND_NAME,
         "host": s["host"],
@@ -459,6 +507,17 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         "plan": plan_name or "",
         "iat": iat,
     }
+    if backup_s and backup_s["id"] != s["id"]:
+        data["backup"] = {
+            "host": backup_s["host"],
+            "port": backup_s["port"],
+            "user": backup_s["ssh_user"],
+            "pass": backup_s["ssh_pass"],
+            "payload": backup_s["payload"] or "",
+            "sni": backup_s["sni"] or "",
+            "mode": backup_s["mode"] or "",
+        }
+    return data
 
 
 def gen_code9():
@@ -570,10 +629,12 @@ def get_assigned_configs(hwid):
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
             continue
+        bsrv = resolve_backup_server(r, srv)
         blob = lock(
             cfg_payload(
                 srv, r["id"], ts_of(r["expires"]), gb_val, r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+                backup_s=bsrv,
             ),
             hwid,
         )
@@ -730,10 +791,12 @@ def api_redeem():
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
+        bsrv = resolve_backup_server(r, srv)
         blob = lock(
             cfg_payload(
                 srv, r["id"], ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+                backup_s=bsrv,
             ),
             hwid,
         )
@@ -863,10 +926,12 @@ def api_sync():
                 revs[str(c)] = cur_rev
                 rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
                 if j.get("refresh") or rev_changed:
+                    bsrv = resolve_backup_server(r, srv)
                     codes[str(c)] = lock(
                         cfg_payload(
                             srv, c, ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
                             ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+                            backup_s=bsrv,
                         ),
                         hwid,
                     )
@@ -1104,7 +1169,7 @@ def servers():
         db().commit()
         return redirect(url_for("servers"))
 
-    rows = query_all("SELECT * FROM servers ORDER BY id DESC")
+    rows = query_all("SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
     return render_template("servers.html", rows=rows, e=edit_srv)
@@ -1147,31 +1212,34 @@ def maybe_auto_failover(force=False):
         return {"checked": 0, "migrated": 0}
 
     def _probe(s):
+        if not (s["ssh_user"] or "").strip() or not (s["ssh_pass"] or "").strip():
+            return s["id"], False, 9999.0
         res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], timeout=6.0)
-        return s["id"], bool(res.get("ok"))
+        return s["id"], bool(res.get("ok")), float(res.get("ms") or 9999.0)
 
     results = {}
     with ThreadPoolExecutor(max_workers=min(6, len(srvs))) as ex:
-        for sid, ok in ex.map(_probe, srvs):
-            results[sid] = ok
+        for sid, ok, ms in ex.map(_probe, srvs):
+            results[sid] = (ok, ms)
 
     healthy = []
     failing = []
     for s in srvs:
-        ok = results.get(s["id"], False)
+        ok, ms = results.get(s["id"], (False, 9999.0))
         streak = 0 if ok else (int(s["fail_streak"] or 0) + 1)
         db().execute(
-            "UPDATE servers SET last_ok=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
-            (ok, now_s, streak, s["id"]),
+            "UPDATE servers SET last_ok=%s, last_ms=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
+            (ok, ms if ok else 9999.0, now_s, streak, s["id"]),
         )
         if ok:
-            healthy.append(s)
+            healthy.append((ms, s))
         elif streak >= 2 and s["allow_failover"]:
             failing.append(s)
 
+    healthy.sort(key=lambda item: (item[0], item[1]["id"]))
     total_moved = 0
     if failing and healthy:
-        dst = healthy[0]
+        dst = healthy[0][1]
         for s in failing:
             if s["id"] == dst["id"]:
                 continue
@@ -1292,10 +1360,18 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", timeout=6.0, attemp
 @app.post("/servers/test/<int:sid>")
 @admin
 def test_saved_server(sid):
-    s = query_one("SELECT host, port, sni, mode, payload FROM servers WHERE id=%s", (sid,))
+    s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Serveur introuvable"), 404
-    return jsonify(**_test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"]))
+    res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"])
+    ok = bool(res.get("ok"))
+    ms = float(res.get("ms") or 9999.0) if ok else 9999.0
+    db().execute(
+        "UPDATE servers SET last_ok=%s, last_ms=%s, last_check_ts=%s, fail_streak=%s WHERE id=%s",
+        (ok, ms, int(time.time()), 0 if ok else 1, sid),
+    )
+    db().commit()
+    return jsonify(**res)
 
 
 @app.post("/servers/test-raw")
@@ -1471,7 +1547,26 @@ def configs():
 
         hwid = (f.get("hwid") or "").strip().upper()
         nusers = parse_int(f.get("users") or 1, default=0, min_val=0)
-        s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(f.get("server"), 0),))
+        srv_choice = (f.get("server") or "auto").strip().lower()
+        bsrv_choice = (f.get("backup_server") or "auto").strip().lower()
+        s = None
+        bs = None
+        if srv_choice in ("", "auto"):
+            top2 = pick_best_servers(limit=2, ensure_fresh=True)
+            if top2:
+                s = top2[0]
+                if len(top2) > 1:
+                    bs = top2[1]
+        else:
+            s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(srv_choice, 0),))
+        if s:
+            if bsrv_choice not in ("", "auto", "none"):
+                cand_b = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(bsrv_choice, 0),))
+                if cand_b and cand_b["id"] != s["id"]:
+                    bs = cand_b
+            elif bsrv_choice != "none" and bs is None:
+                best_b = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
+                bs = best_b[0] if best_b else None
         gb = parse_float(f.get("gb"), -1.0)
         down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
         up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
@@ -1525,20 +1620,24 @@ def configs():
                 tok_i = secrets.token_urlsafe(16)
                 label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else cname
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
                 device(hwid)
             new = created_codes[0][0]
             newlink = base_url() + "c/" + created_codes[0][1]
-            audit("Code(s) généré(s)", f"{'🎁 ' if is_bcast else ''}{qty}x {cname or new}", f"{s['name']} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
+            b_lbl = f" + {bs['name']}" if bs else ""
+            audit("Code(s) généré(s)", f"{'🎁 ' if is_bcast else ''}{qty}x {cname or new}", f"{s['name']}{b_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
-    srv = [{"id": s["id"], "name": s["name"], "country": s["country"]} for s in srv_map.values() if s["enabled"]]
+    srv = sorted(
+        [{"id": s["id"], "name": s["name"], "country": s["country"], "last_ok": s["last_ok"], "last_ms": s["last_ms"]} for s in srv_map.values() if s["enabled"]],
+        key=lambda x: (0 if x["last_ok"] else 1, float(x["last_ms"] or 9999), x["id"]),
+    )
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
     raw_rows = query_all(
         "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
@@ -1550,12 +1649,15 @@ def configs():
     for r in raw_rows:
         rd = dict(r)
         s_obj = srv_map.get(rd["server_id"])
+        bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
+        rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
         rd["devsvpn_uri"] = (
             lock_v2(
                 cfg_payload(
                     s_obj, rd["id"], ts_of(rd["expires"]), rd["gb"] or 0,
                     rd["client"] or "", ts_of(rd["created"]),
                     rd["down_mbps"] or 0, rd["up_mbps"] or 0, rd["plan_name"] or "",
+                    backup_s=bs_obj,
                 )
             )
             if s_obj
@@ -1577,11 +1679,13 @@ def export_devsvpn_file(cid):
     s_obj = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
     if not s_obj:
         return "Serveur introuvable", 404
+    bs_obj = resolve_backup_server(r, s_obj)
     uri = lock_v2(
         cfg_payload(
             s_obj, r["id"], ts_of(r["expires"]), r["gb"] or 0,
             r["client"] or "", ts_of(r["created"]),
             r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
+            backup_s=bs_obj,
         )
     )
     fname = re.sub(r"[^\w\-]", "_", (r["client"] or r["code9"] or f"config_{cid}")) + ".devsvpn"
@@ -2188,7 +2292,9 @@ def reseller_portal():
         cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
         rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
         cost_gb = gb * nusers if qmode == "individual" else gb
-        srv = query_one("SELECT * FROM servers WHERE enabled=TRUE ORDER BY last_ok DESC, id ASC LIMIT 1")
+        top2 = pick_best_servers(limit=2, ensure_fresh=True)
+        srv = top2[0] if top2 else None
+        bsrv = top2[1] if len(top2) > 1 else None
         if not srv:
             err = "Aucun serveur actif disponible. Contactez l'administrateur."
         elif cur_cnt >= int(res["max_codes"] or 100):
@@ -2200,9 +2306,9 @@ def reseller_portal():
             tok_i = secrets.token_urlsafe(16)
             exp_s = calc_expires(days, 0, 0, 0)
             db().execute(
-                "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                ("", srv["id"], srv["name"], now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
+                "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
             )
             db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
             audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")

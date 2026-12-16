@@ -37,9 +37,17 @@
       <div class="f"><label>HWID (optionnel)</label><input name="hwid" value="{{ request.args.get('hwid', '') }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
       <div class="f"><label>Max appareils (si sans HWID)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
       <div class="f">
-        <label>Serveur VPN</label>
+        <label>Serveur principal</label>
         <select id="in-srv" name="server">
-          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }})</option>{% else %}<option value="">Aucun serveur actif</option>{% endfor %}
+          <option value="auto">⚡ Automatique (Meilleur serveur #1)</option>
+          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% else %}<option value="">Aucun serveur actif</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Serveur de secours (failover auto côté client)</label>
+        <select id="in-bsrv" name="backup_server">
+          <option value="auto">⚡ Automatique (2ème meilleur serveur)</option>
+          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% endfor %}
         </select>
       </div>
     </div>
@@ -119,7 +127,7 @@
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
           {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
-          <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}</span>
+          <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}{% if r.resolved_backup_name %} <span title="Serveur de secours embarqué">+ {{ r.resolved_backup_name }}</span>{% endif %}</span>
           <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
         </td>
         <td class="m mono">

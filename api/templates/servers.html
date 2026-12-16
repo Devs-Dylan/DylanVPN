@@ -64,7 +64,11 @@
     <tbody>
       {% for s in rows %}
       <tr>
-        <td><b>{{ s.name }}</b><br><span class="m">{{ s.country }}</span></td>
+        <td>
+          <b>{{ s.name }}</b>
+          {% if s.enabled and s.last_ok and loop.index == 1 %}<span class="badge b-ok" style="padding:1px 7px;font-size:10px;margin-left:4px">#1 Meilleur</span>{% elif s.enabled and s.last_ok and loop.index == 2 %}<span class="badge b-gold" style="padding:1px 7px;font-size:10px;margin-left:4px">#2 Secours</span>{% endif %}
+          <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
+        </td>
         <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
         <td><span class="m">{{ 'TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto') }}</span></td>
         <td>
