@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
   target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL,
+  plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+  plan_name TEXT NOT NULL DEFAULT '', amount TEXT NOT NULL DEFAULT '',
+  payment_method TEXT NOT NULL DEFAULT 'OM', sender_phone TEXT NOT NULL DEFAULT '',
+  proof_b64 TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '', config_id INTEGER REFERENCES configs(id) ON DELETE SET NULL,
+  created TEXT NOT NULL, reviewed_at TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS app_updates (
   platform TEXT PRIMARY KEY, latest_version TEXT NOT NULL DEFAULT '1.0.0',
   min_version TEXT NOT NULL DEFAULT '1.0.0', force_update INTEGER NOT NULL DEFAULT 0,
@@ -566,9 +575,18 @@ def ts_filter(v):
     return datetime.fromtimestamp(n, tz=timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
 
 
+def pending_orders_count():
+    try:
+        r = query_one("SELECT COUNT(*) AS c FROM orders WHERE status='pending'")
+        return int(r["c"] or 0) if r else 0
+    except Exception:
+        return 0
+
+
 app.jinja_env.globals.update(
     csrf_token=csrf_token,
     cstatus=cstatus,
+    pending_orders_count=pending_orders_count,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
 )
@@ -2456,6 +2474,188 @@ def reseller_portal():
         "reseller_portal.html", res=res, rows=rows, rem_gb=rem_gb,
         err=err, new_code=new_code, new_link=new_link, base=base_url(),
     )
+
+
+# ---------------------------------------------------------------------------
+# Commandes & Paiements Mobile Money (Orange Money / MTN MoMo)
+# ---------------------------------------------------------------------------
+def get_payment_settings():
+    return {
+        "om_number": get_setting("om_number", ""),
+        "om_name": get_setting("om_name", ""),
+        "momo_number": get_setting("momo_number", ""),
+        "momo_name": get_setting("momo_name", ""),
+        "instructions": get_setting(
+            "payment_instructions",
+            "Effectuez le transfert du montant exact sur le numéro affiché, puis envoyez la capture d'écran de confirmation.",
+        ),
+    }
+
+
+@app.get("/api/plans")
+def api_plans():
+    rows = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id ASC")
+    plans_out = []
+    for p in rows:
+        plans_out.append({
+            "id": p["id"],
+            "name": p["name"],
+            "price": p["price"] or "",
+            "badge_color": p["badge_color"] or "#00e5ff",
+            "description": p["description"] or "",
+            "duration_days": int(p["duration_days"] or 0),
+            "duration_hours": int(p["duration_hours"] or 0),
+            "duration_minutes": int(p["duration_minutes"] or 0),
+            "duration_seconds": int(p["duration_seconds"] or 0),
+            "gb": float(p["gb"] or 0),
+            "down_mbps": float(p["down_mbps"] or 0),
+            "up_mbps": float(p["up_mbps"] or 0),
+            "max_users": int(p["max_users"] or 1),
+        })
+    return jsonify(ok=True, plans=plans_out, payment=get_payment_settings())
+
+
+@app.post("/api/orders")
+def api_create_order():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("ord:" + hwid, 8):
+        return jsonify(ok=False, error="Trop de demandes, patientez une minute."), 429
+    plan_id = parse_int(j.get("plan_id"), 0)
+    plan = query_one("SELECT * FROM plans WHERE id=%s AND enabled=TRUE", (plan_id,))
+    if not plan:
+        return jsonify(ok=False, error="Forfait introuvable ou inactif"), 404
+    method = (j.get("payment_method") or "OM").strip().upper()
+    if method not in ("OM", "MOMO"):
+        method = "OM"
+    sender_phone = (j.get("sender_phone") or "").strip()[:80]
+    proof_b64 = (j.get("proof_b64") or "").strip()
+    if not proof_b64 or len(proof_b64) < 60:
+        return jsonify(ok=False, error="Veuillez joindre la capture d'écran du paiement."), 400
+    if len(proof_b64) > 1_500_000:
+        return jsonify(ok=False, error="Capture trop lourde (max 1 Mo)."), 400
+    if not proof_b64.startswith("data:image/"):
+        proof_b64 = "data:image/jpeg;base64," + proof_b64
+
+    device(hwid)
+    ts_now = now_sec()
+    db().execute(
+        "INSERT INTO orders(hwid,plan_id,plan_name,amount,payment_method,sender_phone,proof_b64,status,created) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,'pending',%s)",
+        (hwid, plan["id"], plan["name"], plan["price"] or "", method, sender_phone, proof_b64, ts_now),
+    )
+    audit("Nouvelle commande", hwid, f"{plan['name']} ({plan['price'] or '—'}) · {method}")
+    db().commit()
+    row = query_one("SELECT id FROM orders WHERE hwid=%s AND created=%s ORDER BY id DESC LIMIT 1", (hwid, ts_now))
+    return jsonify(ok=True, order_id=row["id"] if row else 0, status="pending")
+
+
+@app.get("/api/orders/my")
+def api_my_orders():
+    hwid = (request.args.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    rows = query_all(
+        "SELECT id, plan_id, plan_name, amount, payment_method, sender_phone, status, admin_note, config_id, created, reviewed_at "
+        "FROM orders WHERE hwid=%s ORDER BY id DESC LIMIT 20",
+        (hwid,),
+    )
+    return jsonify(ok=True, orders=[dict(r) for r in rows])
+
+
+@app.route("/orders", methods=["GET", "POST"])
+@admin
+def orders():
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("save_payment"):
+            set_setting("om_number", (f.get("om_number") or "").strip()[:60])
+            set_setting("om_name", (f.get("om_name") or "").strip()[:80])
+            set_setting("momo_number", (f.get("momo_number") or "").strip()[:60])
+            set_setting("momo_name", (f.get("momo_name") or "").strip()[:80])
+            set_setting("payment_instructions", (f.get("payment_instructions") or "").strip()[:300])
+            audit("Paiements configurés", "OM / MoMo")
+            db().commit()
+            return redirect(url_for("orders"))
+        oid = parse_int(f.get("oid"), 0)
+        if oid > 0:
+            ord_row = query_one("SELECT * FROM orders WHERE id=%s", (oid,))
+            if f.get("del"):
+                db().execute("DELETE FROM orders WHERE id=%s", (oid,))
+                audit("Commande supprimée", f"#{oid}")
+                db().commit()
+                return redirect(url_for("orders"))
+            if ord_row and f.get("approve") and ord_row["status"] != "approved":
+                plan = query_one("SELECT * FROM plans WHERE id=%s", (ord_row["plan_id"],)) if ord_row["plan_id"] else None
+                dd = int(plan["duration_days"] or 30) if plan else 30
+                dh = int(plan["duration_hours"] or 0) if plan else 0
+                dm = int(plan["duration_minutes"] or 0) if plan else 0
+                ds = int(plan["duration_seconds"] or 0) if plan else 0
+                gb = float(plan["gb"] or 0) if plan else 10.0
+                down_m = float(plan["down_mbps"] or 0) if plan else 0.0
+                up_m = float(plan["up_mbps"] or 0) if plan else 0.0
+                plan_name = plan["name"] if plan else (ord_row["plan_name"] or "Forfait")
+
+                s = None
+                bs = None
+                if plan and plan["server_id"]:
+                    s = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE", (plan["server_id"],))
+                if not s:
+                    top2 = pick_best_servers(limit=2, ensure_fresh=True)
+                    s = top2[0] if top2 else None
+                    bs = top2[1] if len(top2) > 1 else None
+                if s and not bs:
+                    b_list = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
+                    bs = b_list[0] if b_list else None
+
+                if s:
+                    code_i = gen_code9()
+                    tok_i = secrets.token_urlsafe(16)
+                    exp_s = calc_expires(dd, dh, dm, ds)
+                    dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
+                    client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
+                    db().execute(
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,%s)",
+                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, tok_i),
+                    )
+                    cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+                    cid_new = cfg_created["id"] if cfg_created else None
+                    note_ok = (f.get("note") or "").strip()[:200] or f"Forfait {plan_name} activé !"
+                    db().execute(
+                        "UPDATE orders SET status='approved', admin_note=%s, config_id=%s, reviewed_at=%s WHERE id=%s",
+                        (note_ok, cid_new, now_sec(), oid),
+                    )
+                    db().execute(
+                        "UPDATE devices SET device_message=%s WHERE hwid=%s",
+                        (f"✅ Paiement validé ! Votre forfait {plan_name} est prêt dans l'application.", ord_row["hwid"]),
+                    )
+                    audit("Commande validée", f"#{oid} · {ord_row['hwid']}", f"{plan_name} -> {s['name']}")
+                    db().commit()
+                return redirect(url_for("orders"))
+            if ord_row and f.get("reject"):
+                reason = (f.get("reason") or "Capture non valide ou montant introuvable.").strip()[:200]
+                db().execute(
+                    "UPDATE orders SET status='rejected', admin_note=%s, reviewed_at=%s WHERE id=%s",
+                    (reason, now_sec(), oid),
+                )
+                db().execute(
+                    "UPDATE devices SET device_message=%s WHERE hwid=%s",
+                    (f"❌ Commande #{oid} refusée : {reason}", ord_row["hwid"]),
+                )
+                audit("Commande refusée", f"#{oid} · {ord_row['hwid']}", reason)
+                db().commit()
+                return redirect(url_for("orders"))
+
+    rows = query_all(
+        "SELECT o.*, d.note AS dev_note FROM orders o LEFT JOIN devices d ON d.hwid=o.hwid "
+        "ORDER BY CASE WHEN o.status='pending' THEN 0 ELSE 1 END, o.id DESC LIMIT 200"
+    )
+    return render_template("orders.html", rows=rows, pay=get_payment_settings())
 
 
 if __name__ == "__main__":

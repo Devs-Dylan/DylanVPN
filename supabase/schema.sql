@@ -102,6 +102,22 @@ CREATE TABLE IF NOT EXISTS configs (
   npvs_name TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS orders (
+  id BIGSERIAL PRIMARY KEY,
+  hwid TEXT NOT NULL,
+  plan_id BIGINT REFERENCES plans(id) ON DELETE SET NULL,
+  plan_name TEXT NOT NULL DEFAULT '',
+  amount TEXT NOT NULL DEFAULT '',
+  payment_method TEXT NOT NULL DEFAULT 'OM',
+  sender_phone TEXT NOT NULL DEFAULT '',
+  proof_b64 TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '',
+  config_id BIGINT REFERENCES configs(id) ON DELETE SET NULL,
+  created TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS app_updates (
   platform TEXT PRIMARY KEY,
   latest_version TEXT NOT NULL DEFAULT '1.0.0',

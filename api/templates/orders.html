@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Commandes &amp; Paiements · {{ BRAND_NAME }}{% endblock %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Commandes &amp; Paiements</h1>
+    <p class="sub" style="margin:0">Vérifiez les captures Orange Money / MTN MoMo et activez automatiquement le fichier du forfait choisi.</p>
+  </div>
+  <button class="btn sec" onclick="tg('pay-cfg')">⚙️ Numéros OM / MoMo</button>
+</div>
+
+<div class="card {{ '' if (not pay.om_number and not pay.momo_number) else 'hide' }}" id="pay-cfg">
+  <h2>⚙️ Configuration Orange Money &amp; MTN Mobile Money</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="save_payment" value="1">
+    <div class="grid g2">
+      <div class="f"><label>🟠 Numéro Orange Money</label><input name="om_number" value="{{ pay.om_number }}" placeholder="Ex. 699 00 00 00"></div>
+      <div class="f"><label>Nom du compte Orange Money</label><input name="om_name" value="{{ pay.om_name }}" placeholder="Ex. Devs-Dylan"></div>
+      <div class="f"><label>🟡 Numéro MTN Mobile Money</label><input name="momo_number" value="{{ pay.momo_number }}" placeholder="Ex. 677 00 00 00"></div>
+      <div class="f"><label>Nom du compte MTN MoMo</label><input name="momo_name" value="{{ pay.momo_name }}" placeholder="Ex. Devs-Dylan"></div>
+    </div>
+    <div class="f"><label>Consignes affichées au client</label><input name="payment_instructions" value="{{ pay.instructions }}" placeholder="Envoyez le montant exact puis importez la capture de confirmation."></div>
+    <button class="btn full">Enregistrer les coordonnées de paiement</button>
+  </form>
+</div>
+
+<div class="chips">
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Toutes</button>
+  <button class="chip" data-f="pending" onclick="chip(this,'pending')">⏳ En attente</button>
+  <button class="chip" data-f="approved" onclick="chip(this,'approved')">✅ Validées</button>
+  <button class="chip" data-f="rejected" onclick="chip(this,'rejected')">❌ Refusées</button>
+</div>
+
+<div class="card" style="padding:0">
+  <table>
+    <thead>
+      <tr>
+        <th>Commande / Appareil</th>
+        <th>Forfait &amp; Montant</th>
+        <th>Paiement</th>
+        <th>Capture</th>
+        <th>État</th>
+        <th style="text-align:right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for o in rows %}
+      <tr data-st="{{ o.status }}">
+        <td>
+          <b>#{{ o.id }}</b> · <span class="mono">{{ o.hwid }}</span>
+          {% if o.dev_note %}<div style="color:var(--ac);font-size:12px;font-weight:600">{{ o.dev_note }}</div>{% endif %}
+          <div class="m">{{ o.created }}</div>
+        </td>
+        <td>
+          <b>{{ o.plan_name }}</b>
+          <div class="m" style="color:var(--ok);font-weight:700">{{ o.amount or '—' }}</div>
+        </td>
+        <td>
+          {% if o.payment_method == 'MOMO' %}
+            <span class="badge b-gold">🟡 MTN MoMo</span>
+          {% else %}
+            <span class="badge b-warn">🟠 Orange Money</span>
+          {% endif %}
+          {% if o.sender_phone %}<div class="m mono" style="margin-top:4px">{{ o.sender_phone }}</div>{% endif %}
+        </td>
+        <td>
+          {% if o.proof_b64 %}
+            <img src="{{ o.proof_b64 }}" alt="Capture #{{ o.id }}" onclick="zoomProof(this.src, '#{{ o.id }} · {{ o.plan_name|e }} ({{ o.amount|e }})')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:pointer" title="Cliquer pour agrandir">
+          {% else %}
+            <span class="m">—</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if o.status == 'pending' %}
+            <span class="badge b-warn">⏳ En attente</span>
+          {% elif o.status == 'approved' %}
+            <span class="badge b-ok">✅ Validée</span>
+            {% if o.config_id %}<div class="m">Config #{{ o.config_id }}</div>{% endif %}
+          {% else %}
+            <span class="badge b-bad">❌ Refusée</span>
+          {% endif %}
+          {% if o.admin_note %}<div class="m" style="max-width:190px">{{ o.admin_note }}</div>{% endif %}
+        </td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            {% if o.status == 'pending' %}
+              <form method="post" onsubmit="return confirm('Valider ce paiement et générer automatiquement le fichier du forfait {{ o.plan_name|e }} pour {{ o.hwid }} ?')">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="oid" value="{{ o.id }}">
+                <button class="ib" style="border-color:rgba(16,185,129,.5);color:var(--ok)" name="approve" value="1">✅ Valider</button>
+              </form>
+              <form method="post" onsubmit="var r=prompt('Motif du refus :','Capture illisible ou transfert introuvable.');if(r===null)return false;this.elements.reason.value=r;">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="oid" value="{{ o.id }}">
+                <input type="hidden" name="reason">
+                <button class="ib red" name="reject" value="1">❌ Refuser</button>
+              </form>
+            {% endif %}
+            <form method="post" onsubmit="return confirm('Supprimer cette commande de l\'historique ?')">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="oid" value="{{ o.id }}">
+              <button class="ib red" name="del" value="1">🗑️</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucune commande pour le moment. Configurez vos numéros OM / MoMo ci-dessus.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="m-proof" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.84);z-index:80;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:560px;width:100%;margin:0;text-align:center">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <b id="proof-title">Preuve de paiement</b>
+      <button type="button" class="ib" onclick="document.getElementById('m-proof').style.display='none'">✕</button>
+    </div>
+    <img id="proof-img" src="" alt="Preuve" style="max-width:100%;max-height:72vh;border-radius:10px;border:1px solid var(--line)">
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function zoomProof(src, title){
+  document.getElementById('proof-img').src = src;
+  document.getElementById('proof-title').textContent = title;
+  document.getElementById('m-proof').style.display = 'flex';
+}
+</script>
+{% endblock %}

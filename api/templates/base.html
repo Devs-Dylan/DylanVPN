@@ -412,6 +412,8 @@
       <a href="{{ url_for('home') }}" class="{{ 'on' if request.endpoint == 'home' }}"><span>📊</span><span>Tableau de bord</span></a>
       <div class="grp">Gestion VPN</div>
       <a href="{{ url_for('plans') }}" class="{{ 'on' if request.endpoint == 'plans' }}"><span>💎</span><span>Forfaits</span></a>
+      {% set _po = pending_orders_count() %}
+      <a href="{{ url_for('orders') }}" class="{{ 'on' if request.endpoint == 'orders' }}"><span>💳</span><span>Commandes{% if _po %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _po }}</span>{% endif %}</span></a>
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
       <a href="{{ url_for('codes') }}" class="{{ 'on' if request.endpoint == 'codes' }}"><span>⚡</span><span>Recharges Data</span></a>
       <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
