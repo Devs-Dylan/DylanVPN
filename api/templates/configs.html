@@ -13,7 +13,7 @@
   </div>
 </div>
 
-<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid')) else 'hide' }}" id="addbox">
+<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid') or request.args.get('new')) else 'hide' }}" id="addbox">
   <h2>Nouveau(x) code(s) client</h2>
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -93,13 +93,27 @@
   <button class="chip" data-f="revoque" onclick="chip(this,'revoque')">Révoqués</button>
 </div>
 
-<div class="card" style="padding:0">
+<form method="post" id="bulk-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div id="bulk-bar" class="bulk-bar">
+    <span class="m"><b id="bulk-cnt">0</b> code(s) sélectionné(s)</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ib" name="bulk_action" value="extend30">+30 jours</button>
+      <button class="ib" name="bulk_action" value="pause">Pause / Play</button>
+      <button class="ib red" name="bulk_action" value="revoke" onclick="return confirm('Révoquer les codes sélectionnés ?')">Révoquer</button>
+      <button class="ib red" name="bulk_action" value="delete" onclick="return confirm('Supprimer définitivement les codes sélectionnés ?')">Supprimer</button>
+    </div>
+  </div>
+</form>
+
+<div class="card" style="padding:0;overflow:visible">
   <table>
-    <thead><tr><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th></th></tr></thead>
+    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this)" style="width:auto;margin:0"></th><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
     <tbody>
       {% for r in rows %}
       {% set st = cstatus(r) %}
       <tr data-st="{{ st }}" data-on="{{ 1 if (r.online_ts or 0) > nowts else 0 }}">
+        <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk()" style="width:auto;margin:0"></td>
         <td>
           <b>{{ r.client or 'Client' }}</b>
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
@@ -121,27 +135,35 @@
         </td>
         <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
-        <td>
-          <div class="act">
-            {% if r.devsvpn_uri %}<button type="button" class="ib" data-c="{{ r.devsvpn_uri }}" onclick="cp(this)" title="Copier lien chiffré devsvpn://">🔐 URI</button>{% endif %}
-            {% if r.devsvpn_uri %}<a class="ib" href="{{ url_for('export_devsvpn_file', cid=r.id) }}" title="Télécharger fichier .devsvpn">⬇️ .devsvpn</a>{% endif %}
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
-            {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier lien">Lien</button>{% endif %}
-            <a class="ib" href="{{ url_for('edit_config', cid=r.id) }}" title="Modifier durée / quota / débit">Éditer</a>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="clone" value="{{ r.id }}" title="Dupliquer">Cloner</button></form>
-            {% if st not in ('revoque','srvdel') %}
-            <form method="post" onsubmit="var g=prompt('Go à ajouter ?','5');if(!g)return false;this.elements.gbv.value=g;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button class="ib" name="addgb" value="{{ r.id }}">+Go</button></form>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset" value="{{ r.id }}" title="Reset trafic">Reset</button></form>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}">{{ 'Play' if r.state=='pause' else 'Pause' }}</button></form>
-            <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Rév.</button></form>
-            {% endif %}
-            <form method="post" onsubmit="return confirm('Supprimer ce client ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ r.id }}">Suppr.</button></form>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this)">Actions ▾</button>
+              <div class="dd-menu">
+                {% if r.link_token %}<button type="button" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">🔗 Copier lien portail</button>{% endif %}
+                {% if r.devsvpn_uri %}<button type="button" data-c="{{ r.devsvpn_uri }}" onclick="cp(this)">🔐 Copier URI devsvpn://</button>{% endif %}
+                {% if r.devsvpn_uri %}<a href="{{ url_for('export_devsvpn_file', cid=r.id) }}">⬇️ Télécharger .devsvpn</a>{% endif %}
+                <div class="dd-sep"></div>
+                <a href="{{ url_for('edit_config', cid=r.id) }}">✏️ Éditer (durée / quota)</a>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="clone" value="{{ r.id }}">📄 Dupliquer</button></form>
+                {% if st not in ('revoque','srvdel') %}
+                <form method="post" onsubmit="var g=prompt('Go à ajouter ?','5');if(!g)return false;this.elements.gbv.value=g;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button name="addgb" value="{{ r.id }}">➕ Ajouter des Go</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="ext" value="{{ r.id }}">📅 Prolonger +30 jours</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="reset" value="{{ r.id }}">🔄 Reset trafic à 0</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="pau" value="{{ r.id }}">{{ '▶️ Reprendre' if r.state=='pause' else '⏸️ Mettre en pause' }}</button></form>
+                <div class="dd-sep"></div>
+                <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="rev" value="{{ r.id }}">🚫 Révoquer</button></form>
+                {% endif %}
+                <form method="post" onsubmit="return confirm('Supprimer définitivement ce client ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
           </div>
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="6" class="empty">Aucun code pour le moment.</td></tr>
+      <tr><td colspan="7" class="empty">Aucun code pour le moment.</td></tr>
       {% endfor %}
     </tbody>
   </table>

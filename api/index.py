@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS plans (
   protocols TEXT NOT NULL DEFAULT 'SSH,WS,TLS,UDP', block_p2p INTEGER NOT NULL DEFAULT 1,
   enabled INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS resellers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+  credit_gb REAL NOT NULL DEFAULT 0, used_gb REAL NOT NULL DEFAULT 0,
+  max_codes INTEGER NOT NULL DEFAULT 100, enabled INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS configs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL DEFAULT '',
   server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
@@ -99,6 +106,7 @@ CREATE TABLE IF NOT EXISTS configs (
   used INTEGER NOT NULL DEFAULT 0, quota_mode TEXT NOT NULL DEFAULT 'common', max_users INTEGER NOT NULL DEFAULT 1,
   online_ts INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1,
   is_broadcast INTEGER NOT NULL DEFAULT 0,
+  reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS config_online (
@@ -889,10 +897,25 @@ def collect_stats():
     db_ms = round((time.perf_counter() - t0) * 1000, 1)
 
     cf = query_all("SELECT * FROM configs")
-    srvs = query_all("SELECT id, name, country, enabled FROM servers")
+    srvs = query_all("SELECT id, name, country, enabled, last_ok, fail_streak FROM servers")
     sts = [cstatus(r) for r in cf]
     nowts = int(time.time())
     online = sum(1 for r in cf if (r["online_ts"] or 0) > nowts)
+    expiring_24h = []
+    high_quota = []
+    for r in cf:
+        if cstatus(r) != "actif":
+            continue
+        exp_t = ts_of(r["expires"])
+        if exp_t > nowts and (exp_t - nowts) <= 86400:
+            expiring_24h.append({"id": r["id"], "client": r["client"] or r["code9"] or f"#{r['id']}", "hours": max(1, int((exp_t - nowts) // 3600))})
+        gb_v = r["gb"] or 0
+        if gb_v > 0:
+            p_v = (r["used"] or 0) / (gb_v * 1073741824.0) * 100
+            if p_v >= 90:
+                high_quota.append({"id": r["id"], "client": r["client"] or r["code9"] or f"#{r['id']}", "pct": min(100, round(p_v, 1))})
+    down_servers = [{"id": s["id"], "name": s["name"], "streak": s["fail_streak"] or 1} for s in srvs if s["enabled"] and not s["last_ok"]]
+    res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE enabled=TRUE") or {"c": 0})["c"])
     real = sum((r["used"] or 0) for r in cf)
     alloc = int(sum((r["gb"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]) * 1024**3)
     used = int(sum((r["used"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]))
@@ -943,7 +966,7 @@ def collect_stats():
         for r in live_devs
     ]
 
-    audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs ORDER BY id DESC LIMIT 6")]
+    audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs ORDER BY id DESC LIMIT 15")]
     uptime_s = int(time.time() - START_TS)
     h_up, rem = divmod(uptime_s, 3600)
     m_up, s_up = divmod(rem, 60)
@@ -954,8 +977,13 @@ def collect_stats():
             "real": real, "real_fmt": fmt(real),
             "used_fmt": fmt(used), "alloc_fmt": fmt(alloc), "left_fmt": fmt(max(0, alloc - used)),
         },
+        "alerts": {
+            "expiring_24h": expiring_24h[:6],
+            "high_quota": high_quota[:6],
+            "down_servers": down_servers[:6],
+        },
         "counts": {
-            "clients": len(cf), "online": online,
+            "clients": len(cf), "online": online, "resellers": res_cnt,
             "servers_active": sum(1 for s in srvs if s["enabled"]), "servers_total": len(srvs),
             "actif": sts.count("actif"), "pause": sts.count("pause"),
             "expire": sts.count("expire"), "revoque": sts.count("revoque"),
@@ -1343,6 +1371,27 @@ def configs():
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
+        if f.get("bulk_action"):
+            bact = f.get("bulk_action")
+            ids = [parse_int(x, 0) for x in f.getlist("ids") if parse_int(x, 0) > 0]
+            if ids:
+                now_ts = int(time.time())
+                for cid in ids:
+                    if bact == "extend30":
+                        cur = query_one("SELECT expires FROM configs WHERE id=%s", (cid,))
+                        if cur:
+                            base_ts = max(now_ts, ts_of(cur["expires"]))
+                            new_exp = datetime.fromtimestamp(base_ts + 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                            db().execute("UPDATE configs SET expires=%s WHERE id=%s", (new_exp, cid))
+                    elif bact == "revoke":
+                        db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
+                    elif bact == "pause":
+                        db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE", (cid,))
+                    elif bact == "delete":
+                        db().execute("DELETE FROM configs WHERE id=%s", (cid,))
+                audit("Action groupée", bact, f"{len(ids)} code(s)")
+                db().commit()
+            return redirect(url_for("configs"))
         if f.get("rev"):
             cid = parse_int(f["rev"], 0)
             db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
@@ -1586,15 +1635,16 @@ def edit_config(cid):
 
 
 @app.get("/configs/export.csv")
+@app.get("/export/configs.csv")
 @admin
 def export_configs_csv():
-    rows = query_all("SELECT id,client,hwid,server_name,code9,gb,used,expires,state,created FROM configs ORDER BY id DESC")
+    rows = query_all("SELECT id, client, code9, hwid, server_name, plan_name, gb, used, quota_mode, expires, state, revoked, created FROM configs ORDER BY id DESC")
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["ID", "Client", "HWID", "Serveur", "Code", "Quota_Go", "Utilise_Octets", "Expiration", "Etat", "Creation"])
+    w.writerow(["ID", "Client", "Code", "HWID", "Serveur", "Forfait", "Quota Go", "Conso octets", "Mode Quota", "Expiration", "État", "Créé le"])
     for r in rows:
-        w.writerow([r["id"], r["client"], r["hwid"] or "Partage", r["server_name"], r["code9"], r["gb"], r["used"], r["expires"] or "Illimitee", cstatus(r), r["created"]])
-    return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=devs-vpn-clients.csv"})
+        w.writerow([r["id"], r["client"], r["code9"], r["hwid"] or "Partagé", r["server_name"], r["plan_name"], r["gb"], r["used"], r["quota_mode"], r["expires"] or "Illimitée", cstatus(r), r["created"]])
+    return Response(buf.getvalue(), mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="devs-vpn-configs.csv"'})
 
 
 @app.get("/configs/<int:cid>/connectes")
@@ -1711,6 +1761,27 @@ def devices():
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
+        if f.get("bulk_action"):
+            bact = f.get("bulk_action")
+            hwids = [h.strip().upper() for h in f.getlist("hwids") if HWID_RE.match(h.strip().upper())]
+            if hwids:
+                now_ts = int(time.time())
+                msg_val = (f.get("bulk_msg") or "").strip()[:240]
+                gb_val = max(0.0, parse_float(f.get("bulk_gb"), 0.0))
+                for hw in hwids:
+                    if bact == "kick":
+                        db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hw,))
+                        db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (now_ts, hw))
+                    elif bact == "msg" and msg_val:
+                        db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hw))
+                    elif bact == "gift_gb" and gb_val > 0:
+                        add_b = int(gb_val * 1024**3)
+                        db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add_b, add_b, hw))
+                        if msg_val:
+                            db().execute("UPDATE devices SET device_message=%s WHERE hwid=%s", (msg_val, hw))
+                audit("Action groupée appareils", bact, f"{len(hwids)} appareil(s)")
+                db().commit()
+            return redirect(url_for("devices"))
         hwid = (f.get("hwid") or "").strip().upper()
         if hwid:
             if f.get("ban"):
@@ -1959,6 +2030,193 @@ def telecharger():
         plat = ""
     rows = {r["platform"]: dict(r) for r in query_all("SELECT * FROM app_updates")}
     return render_template("download.html", rows=rows, only_plat=plat)
+
+
+# ---------------------------------------------------------------------------
+# Exports CSV (Admin)
+# ---------------------------------------------------------------------------
+@app.get("/export/devices.csv")
+@admin
+def export_devices_csv():
+    import csv
+    import io
+    rows = query_all('SELECT hwid, promo, total, "left" AS left_b, used_bytes, banned, note, created FROM devices ORDER BY created DESC')
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["HWID", "Promo", "Solde Total", "Solde Restant", "Conso Totale", "Banni", "Note", "Créé le"])
+    for r in rows:
+        w.writerow([r["hwid"], r["promo"], r["total"], r["left_b"], r["used_bytes"], "Oui" if r["banned"] else "Non", r["note"], r["created"]])
+    return buf.getvalue(), 200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="devs-vpn-devices.csv"',
+    }
+
+
+# ---------------------------------------------------------------------------
+# Système Revendeurs (Admin + Portail Revendeur)
+# ---------------------------------------------------------------------------
+def _hash_pw(pw):
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+    return f"pbkdf2:{salt}:{dk}"
+
+
+def _verify_pw(pw, stored):
+    if not stored or not stored.startswith("pbkdf2:"):
+        return False
+    parts = stored.split(":")
+    if len(parts) != 3:
+        return False
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), parts[1].encode("utf-8"), 120000).hex()
+    return secrets.compare_digest(dk, parts[2])
+
+
+def reseller_required(f):
+    @wraps(f)
+    def w(*a, **k):
+        rid = session.get("reseller_id")
+        if not rid:
+            return redirect(url_for("reseller_login"))
+        r = query_one("SELECT * FROM resellers WHERE id=%s AND enabled=TRUE", (rid,))
+        if not r:
+            session.pop("reseller_id", None)
+            return redirect(url_for("reseller_login"))
+        g.reseller = r
+        return f(*a, **k)
+    return w
+
+
+@app.route("/resellers", methods=["GET", "POST"])
+@admin
+def resellers():
+    err = None
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            rid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM resellers WHERE id=%s", (rid,))
+            audit("Revendeur supprimé", f"ID {rid}")
+            db().commit()
+            return redirect(url_for("resellers"))
+        if f.get("tog"):
+            rid = parse_int(f["tog"], 0)
+            db().execute("UPDATE resellers SET enabled=NOT enabled WHERE id=%s", (rid,))
+            audit("Statut revendeur", f"ID {rid}")
+            db().commit()
+            return redirect(url_for("resellers"))
+        if f.get("add_gb"):
+            rid = parse_int(f["add_gb"], 0)
+            add_v = parse_float(f.get("gbv"), 0.0)
+            if add_v != 0:
+                db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s", (add_v, add_v, rid))
+                audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
+                db().commit()
+            return redirect(url_for("resellers"))
+        uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
+        pw = (f.get("password") or "").strip()
+        dname = (f.get("display_name") or uname).strip()[:60]
+        cgb = max(0.0, parse_float(f.get("credit_gb"), 50.0))
+        mcodes = max(1, parse_int(f.get("max_codes"), 100))
+        note = (f.get("note") or "").strip()[:160]
+        if len(uname) < 3 or len(pw) < 4:
+            err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
+        elif query_one("SELECT 1 FROM resellers WHERE username=%s", (uname,)):
+            err = "Cet identifiant revendeur existe déjà."
+        else:
+            db().execute(
+                "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,created) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                (uname, _hash_pw(pw), dname, cgb, mcodes, note, now()),
+            )
+            audit("Revendeur créé", uname, f"{cgb} Go · max {mcodes} codes")
+            db().commit()
+            return redirect(url_for("resellers"))
+    rows = query_all(
+        "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
+        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
+        "FROM resellers r ORDER BY r.id DESC"
+    )
+    return render_template("resellers.html", rows=rows, err=err, portal_url=base_url() + "reseller/login")
+
+
+@app.route("/reseller/login", methods=["GET", "POST"])
+def reseller_login():
+    err = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            err = "Session expirée, rechargez la page."
+        elif limited("rl:" + ip(), 8):
+            err = "Trop d'essais, patientez une minute."
+        else:
+            u = (request.form.get("u") or "").strip().lower()
+            pw = request.form.get("p") or ""
+            r = query_one("SELECT * FROM resellers WHERE username=%s AND enabled=TRUE", (u,))
+            if r and _verify_pw(pw, r["password_hash"]):
+                session["reseller_id"] = r["id"]
+                return redirect(url_for("reseller_portal"))
+            err = "Identifiants revendeur invalides ou compte désactivé."
+    return render_template("reseller_login.html", err=err)
+
+
+@app.get("/reseller/logout")
+def reseller_logout():
+    session.pop("reseller_id", None)
+    return redirect(url_for("reseller_login"))
+
+
+@app.route("/reseller", methods=["GET", "POST"])
+@reseller_required
+def reseller_portal():
+    res = g.reseller
+    err = new_code = new_link = None
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("rev"):
+            cid = parse_int(f["rev"], 0)
+            db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            audit("Revendeur révocation", res["username"], f"ID {cid}")
+            db().commit()
+            return redirect(url_for("reseller_portal"))
+        cname = (f.get("client") or "").strip()[:60]
+        gb = max(0.5, parse_float(f.get("gb"), 10.0))
+        days = max(1, parse_int(f.get("days"), 30, 1, 365))
+        nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
+        qmode = "individual" if f.get("quota_mode") == "individual" else "common"
+        cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
+        rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
+        cost_gb = gb * nusers if qmode == "individual" else gb
+        srv = query_one("SELECT * FROM servers WHERE enabled=TRUE ORDER BY last_ok DESC, id ASC LIMIT 1")
+        if not srv:
+            err = "Aucun serveur actif disponible. Contactez l'administrateur."
+        elif cur_cnt >= int(res["max_codes"] or 100):
+            err = "Limite maximale de codes atteinte pour votre compte."
+        elif cost_gb > rem_gb:
+            err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
+        else:
+            code_i = gen_code9()
+            tok_i = secrets.token_urlsafe(16)
+            exp_s = calc_expires(days, 0, 0, 0)
+            db().execute(
+                "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("", srv["id"], srv["name"], now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
+            )
+            db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
+            audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")
+            db().commit()
+            res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
+            new_code = code_i
+            new_link = base_url() + "c/" + tok_i
+
+    rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 200", (res["id"],))
+    rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
+    return render_template(
+        "reseller_portal.html", res=res, rows=rows, rem_gb=rem_gb,
+        err=err, new_code=new_code, new_link=new_link, base=base_url(),
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Espace Revendeur · {{ BRAND_NAME }}{% endblock %}
+{% block public_content %}
+<div style="max-width:1040px;margin:0 auto;padding:24px 18px 60px">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--line)">
+    <div style="display:flex;align-items:center;gap:12px">
+      <div class="logo" style="width:40px;height:40px;font-size:15px">&lt;/&gt;</div>
+      <div>
+        <b style="font-size:18px;display:block">{{ BRAND_NAME }} · Espace Revendeur</b>
+        <span class="m">Connecté en tant que <b>{{ res.display_name or res.username }}</b> (@{{ res.username }})</span>
+      </div>
+    </div>
+    <a class="btn sec" href="{{ url_for('reseller_logout') }}">Déconnexion</a>
+  </div>
+
+  <div class="grid g3" style="margin-bottom:18px">
+    <div class="card" style="margin:0">
+      <div class="k-l">Crédit restant</div>
+      <div class="k-v" style="color:var(--ok)">{{ '%.1f'|format(rem_gb) }} Go</div>
+      <div class="m">sur {{ '%.1f'|format(res.credit_gb or 0) }} Go alloués</div>
+    </div>
+    <div class="card" style="margin:0">
+      <div class="k-l">Crédit vendu</div>
+      <div class="k-v">{{ '%.1f'|format(res.used_gb or 0) }} Go</div>
+      <div class="m">Quota distribué à vos clients</div>
+    </div>
+    <div class="card" style="margin:0">
+      <div class="k-l">Codes générés</div>
+      <div class="k-v">{{ rows|length }} / {{ res.max_codes or 100 }}</div>
+      <div class="m">Limite de votre compte</div>
+    </div>
+  </div>
+
+  {% if new_code %}
+  <div class="card" style="border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.08)">
+    <h2 style="color:var(--ok);margin-bottom:10px">✅ Code client généré avec succès</h2>
+    <p class="m" style="margin:0 0 6px">Code à remettre au client :</p>
+    <div class="res" style="margin-bottom:10px"><span class="mono" style="font-size:18px">{{ new_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div>
+    <p class="m" style="margin:0 0 6px">Lien portail client :</p>
+    <div class="res"><span class="mono">{{ new_link }}</span><button type="button" class="ib" data-c="{{ new_link }}" onclick="cp(this)">Copier</button></div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Vendre / Générer un nouveau code</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="grid g3">
+        <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
+        <div class="f"><label>Quota (Go)</label><input name="gb" type="number" step="0.5" min="0.5" value="10" required></div>
+        <div class="f"><label>Durée (jours)</label><input name="days" type="number" min="1" max="365" value="30" required></div>
+      </div>
+      <div class="grid g2">
+        <div class="f"><label>Nombre d'appareils max</label><input name="users" type="number" min="1" max="10" value="1"></div>
+        <div class="f">
+          <label>Mode de quota</label>
+          <select name="quota_mode">
+            <option value="common">Quota commun (partagé)</option>
+            <option value="individual">Quota individuel (chaque appareil reçoit le quota)</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn full">Générer le code client</button>
+    </form>
+    {% if err %}<p class="err">{{ err }}</p>{% endif %}
+  </div>
+
+  <div class="card" style="padding:0">
+    <table>
+      <thead><tr><th>Client / Code</th><th>Consommation</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        {% set st = cstatus(r) %}
+        <tr>
+          <td>
+            <b>{{ r.client or 'Client' }}</b>
+            <div class="m mono">{{ r.code9|fcode if r.code9 else '' }} · max {{ r.max_users or 1 }} app.</div>
+          </td>
+          <td>
+            <span>{{ (r.used or 0)|fmt }} / {{ '%g'|format(r.gb or 0) }} Go</span>
+            {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
+          </td>
+          <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
+          <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
+          <td style="text-align:right">
+            <div class="act" style="justify-content:flex-end">
+              {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
+              {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
+              {% if st not in ('revoque','srvdel') %}
+              <form method="post" onsubmit="return confirm('Révoquer ce code ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Révoquer</button></form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty">Vous n'avez encore généré aucun code.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -74,6 +74,14 @@
   </div>
 </div>
 
+<div id="alerts-card" class="card hide" style="margin-bottom:18px;border-color:rgba(245,158,11,.35)">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <h2 style="margin:0">⚠️ Alertes commerciales & Supervision</h2>
+    <span class="m" id="alerts-cnt"></span>
+  </div>
+  <div id="alerts-box" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+</div>
+
 <div class="card" style="margin-bottom:18px">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
     <h2 style="margin:0;display:flex;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);display:inline-block"></span> Trafic en temps réel (Montant + Descendant)</h2>
@@ -100,17 +108,6 @@
   </div>
 </div>
 
-<div class="card" style="margin-bottom:18px">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-    <h2 style="margin:0;display:flex;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);display:inline-block"></span> Trafic en temps réel (Montant + Descendant)</h2>
-    <div style="display:flex;gap:14px;align-items:center">
-      <span class="m mono" id="live-bps" style="color:var(--ac);font-weight:700">0 o/s</span>
-      <span class="m mono" id="live-tot">Total: {{ q.used_fmt }}</span>
-    </div>
-  </div>
-  <div class="chart-box" id="chart-live" style="height:130px"></div>
-</div>
-
 <div class="grid g2" style="margin-bottom:18px">
   <div class="card">
     <h2>Top Serveurs (consommation)</h2>
@@ -121,7 +118,15 @@
   <div class="card">
     <h2>Derniers appareils vus</h2>
     <div id="live-devs" style="margin-bottom:18px"></div>
-    <h2>Journal d'audit</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 style="margin:0">Journal d'audit</h2>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button type="button" class="ib" onclick="setAuditFilter('all',this)">Tous</button>
+        <button type="button" class="ib" onclick="setAuditFilter('code',this)">Codes</button>
+        <button type="button" class="ib" onclick="setAuditFilter('srv',this)">Serveurs</button>
+        <button type="button" class="ib" onclick="setAuditFilter('rev',this)">Revendeurs</button>
+      </div>
+    </div>
     <div id="audit-list"></div>
   </div>
 </div>
@@ -213,6 +218,26 @@ function drawBarChart(elId, totId, data, color){
   }).join('');
   el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
 }
+var auditFilter = 'all';
+var lastAudits = [];
+function setAuditFilter(f, btn){
+  auditFilter = f;
+  renderAuditList();
+}
+function renderAuditList(){
+  var al = document.getElementById('audit-list');
+  if(!al) return;
+  var list = lastAudits.filter(function(a){
+    var txt = ((a.action||'')+' '+(a.target||'')).toLowerCase();
+    if(auditFilter==='code') return /code|compte|migration|quota|client/.test(txt);
+    if(auditFilter==='srv') return /serveur|bascule/.test(txt);
+    if(auditFilter==='rev') return /revendeur|vente/.test(txt);
+    return true;
+  }).slice(0, 8);
+  al.innerHTML = !list.length ? '<p class=m>Aucune action dans cette catégorie.</p>' : list.map(function(a){
+    return '<div class=srow><span><b>'+a.action+'</b> <span class=m>'+a.target+(a.detail?' · '+a.detail:'')+'</span></span><span class="m mono">'+a.created+'</span></div>';
+  }).join('');
+}
 function renderStats(s){
   var c=s.counts, q=s.quota, sys=s.system;
   var nowMs = Date.now();
@@ -264,10 +289,30 @@ function renderStats(s){
     return '<div class=srow><span><span class="badge '+(d.online?'b-ok':'b-gold')+'">'+(d.online?'En ligne':'Vu')+'</span> <b>'+d.client+'</b> <span class=m>'+d.model+'</span></span><span class="m mono">'+(d.used_fmt||'0 o')+' · '+d.last_seen+'</span></div>';
   }).join('');
 
-  var al=document.getElementById('audit-list');
-  al.innerHTML = !s.audits.length ? '<p class=m>Aucune action récente.</p>' : s.audits.map(function(a){
-    return '<div class=srow><span><b>'+a.action+'</b> <span class=m>'+a.target+(a.detail?' · '+a.detail:'')+'</span></span><span class="m mono">'+a.created+'</span></div>';
-  }).join('');
+  var topOn = document.getElementById('top-online');
+  if(topOn) topOn.textContent = c.online + ' en ligne · ' + c.servers_active + '/' + c.servers_total + ' srv';
+
+  var acard = document.getElementById('alerts-card');
+  var abox = document.getElementById('alerts-box');
+  if(acard && abox && s.alerts){
+    var pills = [];
+    (s.alerts.down_servers||[]).forEach(function(x){
+      pills.push('<a href="/servers" class="alert-pill alert-bad">🔴 Serveur en panne : '+x.name+' ('+x.streak+'x)</a>');
+    });
+    (s.alerts.expiring_24h||[]).forEach(function(x){
+      pills.push('<a href="/configs" class="alert-pill alert-warn">⏳ Expire dans '+x.hours+'h : '+x.client+'</a>');
+    });
+    (s.alerts.high_quota||[]).forEach(function(x){
+      pills.push('<a href="/configs" class="alert-pill alert-warn">📊 Quota '+x.pct+'% : '+x.client+'</a>');
+    });
+    acard.classList.toggle('hide', pills.length === 0);
+    abox.innerHTML = pills.join('');
+    var acnt = document.getElementById('alerts-cnt');
+    if(acnt) acnt.textContent = pills.length + ' alerte(s)';
+  }
+
+  lastAudits = s.audits || [];
+  renderAuditList();
 }
 renderStats(INIT_STATS);
 function refreshStats(manual){

@@ -77,11 +77,16 @@
         <td>
           <div class="act">
             <button type="button" class="ib" onclick="testSavedSrv({{ s.id }}, this)" title="Tester le relais + bannière SSH">Tester</button>
-            <button type="button" class="ib" onclick="probeSrv({{ s.id }}, this)" title="Tester la latence TCP">Ping</button>
             <a class="ib" href="{{ url_for('servers', edit=s.id) }}">Éditer</a>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog_failover" value="{{ s.id }}" title="Autoriser/interdire le basculement auto">{{ '🔒 Auto OFF' if s.allow_failover else '🔄 Auto ON' }}</button></form>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ s.id }}">{{ 'Off' if s.enabled else 'On' }}</button></form>
-            <form method="post" onsubmit="return confirm('Supprimer ce serveur ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ s.id }}">Suppr.</button></form>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                <button type="button" onclick="probeSrv({{ s.id }}, this)">⚡ Ping TCP</button>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog_failover" value="{{ s.id }}">{{ '🔒 Interdire bascule auto' if s.allow_failover else '🔄 Autoriser bascule auto' }}</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ s.id }}">{{ '⏸️ Désactiver' if s.enabled else '▶️ Activer' }}</button></form>
+                <form method="post" onsubmit="return confirm('Supprimer ce serveur ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ s.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
           </div>
         </td>
       </tr>

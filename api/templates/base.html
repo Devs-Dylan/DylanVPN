@@ -284,6 +284,52 @@
     }
     .empty { color: var(--mut); text-align: center; padding: 28px 0; }
     .hide { display: none; }
+    .dtop {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 26px; background: rgba(6, 9, 17, 0.82); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .dtop-left { display: flex; align-items: center; gap: 10px; }
+    .dtop-right { display: flex; align-items: center; gap: 10px; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 99px;
+      background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--ok); font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dd { position: relative; display: inline-block; }
+    .dd-menu {
+      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 175px;
+      background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px;
+      padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); z-index: 50;
+    }
+    .dd.open .dd-menu { display: flex; flex-direction: column; gap: 3px; }
+    .dd-menu button, .dd-menu a {
+      width: 100%; text-align: left; background: transparent; border: 0; color: var(--txt);
+      padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; text-decoration: none;
+      display: flex; align-items: center; gap: 8px; font-family: inherit;
+    }
+    .dd-menu button:hover, .dd-menu a:hover { background: var(--card2); }
+    .dd-menu .red { color: var(--bad); }
+    .dd-menu form { margin: 0; width: 100%; }
+    .bulk-bar {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+      padding: 12px 16px; margin-bottom: 14px; border-radius: 14px;
+      background: linear-gradient(90deg, rgba(0, 229, 255, 0.12), rgba(108, 92, 231, 0.12));
+      border: 1px solid rgba(0, 229, 255, 0.35);
+    }
+    .bulk-bar.show { display: flex; }
+    .alert-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .alert-warn { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .alert-bad { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.35); color: #fda4af; }
+    .card { transition: border-color .18s ease, transform .18s ease; }
+    .card:hover { border-color: rgba(148, 163, 184, 0.24); }
+    .card:has(table) { overflow: visible; }
+    @media (max-width: 900px) { .dtop { display: none; } }
     #toast {
       position: fixed;
       left: 50%;
@@ -369,11 +415,13 @@
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
       <a href="{{ url_for('codes') }}" class="{{ 'on' if request.endpoint == 'codes' }}"><span>⚡</span><span>Recharges Data</span></a>
       <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
+      <a href="{{ url_for('resellers') }}" class="{{ 'on' if request.endpoint == 'resellers' }}"><span>🤝</span><span>Revendeurs</span></a>
       <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs SSH</span></a>
       <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>
       <a href="{{ url_for('backup') }}" class="{{ 'on' if request.endpoint == 'backup' }}"><span>💾</span><span>Backup & Annonces</span></a>
       <div class="grp">Public</div>
       <a href="{{ url_for('telecharger') }}" target="_blank"><span>📦</span><span>Page APK</span></a>
+      <a href="{{ url_for('reseller_login') }}" target="_blank"><span>🏪</span><span>Portail Revendeur</span></a>
     </nav>
     <div class="user">
       <div class="av">D</div>
@@ -390,6 +438,15 @@
       <div class="tb"><div class="logo">&lt;/&gt;</div>{{ BRAND_NAME }}</div>
       <span style="width:34px"></span>
     </header>
+    <div class="dtop">
+      <div class="dtop-left">
+        <a href="{{ url_for('devices') }}?f=online" class="live-pill"><span class="live-dot"></span><span id="top-online">En ligne</span></a>
+      </div>
+      <div class="dtop-right">
+        <a href="{{ url_for('resellers') }}" class="btn sec" style="padding:7px 12px;font-size:12.5px">🤝 Revendeurs</a>
+        <a href="{{ url_for('configs') }}" class="btn" style="padding:7px 14px;font-size:12.5px">+ Nouveau code</a>
+      </div>
+    </div>
     <main>{% block content %}{% endblock %}</main>
   </div>
 </div>
@@ -416,6 +473,32 @@ function af(){
   });
 }
 (function(){var f=new URLSearchParams(location.search).get('f');if(f){var b=document.querySelector('.chip[data-f="'+f+'"]');if(b)chip(b,f)}})();
+function toggleDD(btn,ev){
+  if(ev) ev.stopPropagation();
+  var dd=btn.closest('.dd');
+  var was=dd.classList.contains('open');
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open')});
+  if(!was) dd.classList.add('open');
+}
+document.addEventListener('click',function(){document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open')})});
+function toggleAllChk(master, cls){
+  document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
+  syncBulk(cls);
+}
+function syncBulk(cls){
+  var n=document.querySelectorAll('.'+cls+':checked').length;
+  var bar=document.getElementById('bulk-bar');
+  var cnt=document.getElementById('bulk-cnt');
+  if(bar) bar.classList.toggle('show', n>0);
+  if(cnt) cnt.textContent=n+' sélectionné(s)';
+}
+(function(){
+  var el=document.getElementById('top-online');
+  if(!el) return;
+  fetch('/api/stats',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){
+    if(d&&d.ok&&d.counts) el.textContent=d.counts.online+' en ligne · '+d.counts.servers_active+'/'+d.counts.servers_total+' srv';
+  }).catch(function(){});
+})();
 </script>
 {% block scripts %}{% endblock %}
 </body>

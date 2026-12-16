@@ -1,23 +1,42 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Appareils connectés</h1>
-<p class="sub">Récompensez (Go + message), sanctionnez (retrait Mo, suspension temporaire J/H/M/S, kick, ban) ou assignez une config.</p>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px">
+  <div>
+    <h1>Appareils connectés</h1>
+    <p class="sub" style="margin:0">Suivi en temps réel, récompenses, sanctions et actions groupées.</p>
+  </div>
+  <a href="{{ url_for('export_devices_csv') }}" class="btn sec" style="padding:8px 14px;font-size:13px">⬇️ Exporter CSV</a>
+</div>
 <div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un HWID, modèle, note ou code promo…"></div>
 <div class="chips">
-  <button class="chip on" onclick="chip(this,'all')">Tous</button>
-  <button class="chip" onclick="chip(this,'online')">En ligne</button>
-  <button class="chip" onclick="chip(this,'actif')">Avec config</button>
-  <button class="chip" onclick="chip(this,'suspended')">Suspendus</button>
-  <button class="chip" onclick="chip(this,'banned')">Bannis</button>
-  <button class="chip" onclick="chip(this,'sans')">Sans config</button>
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
+  <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Avec config</button>
+  <button class="chip" data-f="suspended" onclick="chip(this,'suspended')">Suspendus</button>
+  <button class="chip" data-f="banned" onclick="chip(this,'banned')">Bannis</button>
+  <button class="chip" data-f="sans" onclick="chip(this,'sans')">Sans config</button>
 </div>
+<form method="post" id="bulk-dev-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div id="bulk-bar" class="bulk-bar">
+    <b id="bulk-cnt" style="color:var(--ac)">0 sélectionné(s)</b>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <input name="bulk_gb" type="number" step="0.5" min="0" placeholder="+Go" style="width:78px;padding:6px 8px">
+      <input name="bulk_msg" placeholder="Message groupé..." style="width:180px;padding:6px 8px">
+      <button class="ib" name="bulk_action" value="gift_gb">🎁 Offrir Go</button>
+      <button class="ib" name="bulk_action" value="msg">💬 Envoyer msg</button>
+      <button class="ib red" name="bulk_action" value="kick">⚡ Kick</button>
+    </div>
+  </div>
+</form>
 <div class="card" style="padding:0">
   <table>
-    <thead><tr><th>Appareil / HWID</th><th>Promo</th><th>Solde Appareil</th><th>Configs / Conso</th><th>Actions</th></tr></thead>
+    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'dev-chk')" style="width:auto"></th><th>Appareil / HWID</th><th>Promo</th><th>Solde</th><th>Configs / Conso</th><th>Actions</th></tr></thead>
     <tbody>
       {% for d in rows %}
       {% set is_susp = d.suspend_until and d.suspend_until > now_s %}
       <tr data-st="{{ 'banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans')) }}" data-on="{{ 1 if d.is_online else 0 }}">
+        <td data-label=""><input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto"></td>
         <td data-label="Appareil">
           <div>
             <b class="mono">{{ d.hwid }}</b>
@@ -35,23 +54,28 @@
         <td data-label="">
           <div class="act">
             <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Offrir des Go + message">🎁 Go</button>
-            <button type="button" class="ib red" onclick="openPenalty('{{ d.hwid }}')" title="Retirer des Mo + message">-Mo</button>
-            {% if is_susp %}
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib" name="unsuspend" value="1">Lever susp.</button></form>
-            {% else %}
-            <button type="button" class="ib red" onclick="openSuspend('{{ d.hwid }}')" title="Suspendre temporairement">⏳ Susp.</button>
-            {% endif %}
             <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Assigner une config">+Config</a>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib" name="kick" value="1">Kick</button></form>
-            <form method="post" onsubmit="var n=prompt('Note / nom pour cet appareil :','{{ d.note|e }}');if(n===null)return false;this.elements.note_val.value=n;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button class="ib" name="save_note" value="1">Note</button></form>
-            <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib {{ '' if d.banned else 'red' }}" name="ban" value="1">{{ 'Déban' if d.banned else 'Bannir' }}</button></form>
-            <form method="post" onsubmit="return confirm('Révoquer toutes les configs ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib red" name="rev_all" value="1">Rév.</button></form>
-            <form method="post" onsubmit="return confirm('Supprimer cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="ib red" name="del" value="1">Suppr.</button></form>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                <button type="button" onclick="openPenalty('{{ d.hwid }}')">⚠️ Retirer Mo</button>
+                {% if is_susp %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="unsuspend" value="1">✅ Lever suspension</button></form>
+                {% else %}
+                <button type="button" onclick="openSuspend('{{ d.hwid }}')">⏳ Suspendre</button>
+                {% endif %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="kick" value="1">⚡ Kick immédiat</button></form>
+                <form method="post" onsubmit="var n=prompt('Note / nom pour cet appareil :','{{ d.note|e }}');if(n===null)return false;this.elements.note_val.value=n;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button name="save_note" value="1">📝 Modifier note</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="{{ '' if d.banned else 'red' }}" name="ban" value="1">{{ '🔓 Débannir' if d.banned else '🚫 Bannir' }}</button></form>
+                <form method="post" onsubmit="return confirm('Révoquer toutes les configs ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
+                <form method="post" onsubmit="return confirm('Supprimer cet appareil ?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
+              </div>
+            </div>
           </div>
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="empty">Aucun appareil enregistré.</td></tr>
+      <tr><td colspan="6" class="empty">Aucun appareil enregistré.</td></tr>
       {% endfor %}
     </tbody>
   </table>

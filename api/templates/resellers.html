@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Revendeurs · {{ BRAND_NAME }}{% endblock %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Revendeurs</h1>
+    <p class="sub" style="margin:0">Créez des comptes revendeurs avec crédit Go, limite de codes et portail dédié isolé.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn sec" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
+    <a class="btn sec" href="{{ url_for('reseller_login') }}" target="_blank">Ouvrir portail</a>
+    <button class="btn" onclick="tg('addres')">+ Nouveau revendeur</button>
+  </div>
+</div>
+
+<div class="card {{ '' if err else 'hide' }}" id="addres">
+  <h2>Créer un compte revendeur</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g3">
+      <div class="f"><label>Identifiant (connexion)</label><input name="username" required minlength="3" placeholder="Ex. revendeur01"></div>
+      <div class="f"><label>Mot de passe</label><input name="password" type="password" required minlength="4" placeholder="••••••••"></div>
+      <div class="f"><label>Nom affiché</label><input name="display_name" placeholder="Ex. Boutique Douala"></div>
+    </div>
+    <div class="grid g3">
+      <div class="f"><label>Crédit initial (Go)</label><input name="credit_gb" type="number" step="1" min="0" value="100"></div>
+      <div class="f"><label>Limite max de codes</label><input name="max_codes" type="number" min="1" value="100"></div>
+      <div class="f"><label>Note interne (optionnel)</label><input name="note" placeholder="Téléphone, WhatsApp, commission..."></div>
+    </div>
+    <button class="btn full">Créer le revendeur</button>
+  </form>
+  {% if err %}<p class="err">{{ err }}</p>{% endif %}
+</div>
+
+<div class="card" style="padding:0;overflow:visible">
+  <table>
+    <thead><tr><th>Revendeur</th><th>Crédit Go</th><th>Codes vendus</th><th>Conso clients</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      {% set rem = [0, (r.credit_gb or 0) - (r.used_gb or 0)]|max %}
+      {% set pct = [100 * (r.used_gb or 0) / (r.credit_gb or 1), 100]|min if (r.credit_gb or 0) > 0 else 0 %}
+      <tr>
+        <td>
+          <b>{{ r.display_name or r.username }}</b>
+          <div class="m mono">@{{ r.username }}{% if r.note %} · {{ r.note }}{% endif %}</div>
+          <div class="m">Créé le {{ r.created }}</div>
+        </td>
+        <td>
+          <span><b>{{ '%.1f'|format(rem) }} Go</b> restants</span>
+          <div class="m">{{ '%.1f'|format(r.used_gb or 0) }} / {{ '%.1f'|format(r.credit_gb or 0) }} Go</div>
+          <div class="bar"><i style="width:{{ pct }}%"></i></div>
+        </td>
+        <td class="mono">{{ r.nb_codes or 0 }} / {{ r.max_codes or 100 }}</td>
+        <td class="mono">{{ (r.clients_used or 0)|fmt }}</td>
+        <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            <form method="post" onsubmit="var g=prompt('Go à ajouter (ou négatif pour retirer) ?','50');if(!g)return false;this.elements.gbv.value=g;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="gbv">
+              <button class="ib" name="add_gb" value="{{ r.id }}">+Go</button>
+            </form>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this)">Actions ▾</button>
+              <div class="dd-menu">
+                <button type="button" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ r.id }}">{{ '⏸️ Désactiver' if r.enabled else '▶️ Activer' }}</button></form>
+                <div class="dd-sep"></div>
+                <form method="post" onsubmit="return confirm('Supprimer ce compte revendeur ? (ses codes existants resteront)')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucun revendeur pour le moment. Cliquez sur « + Nouveau revendeur » pour démarrer.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

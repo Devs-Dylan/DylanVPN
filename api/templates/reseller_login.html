@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Portail Revendeur · {{ BRAND_NAME }}{% endblock %}
+{% block public_content %}
+<div style="min-height:100vh;display:grid;place-items:center;padding:20px">
+  <div class="card" style="width:100%;max-width:400px;padding:32px">
+    <div class="brand" style="justify-content:center;border:0;padding:0 0 24px">
+      <div class="logo" style="width:48px;height:48px;font-size:18px">&lt;/&gt;</div>
+      <div><b style="font-size:20px">{{ BRAND_NAME }}</b><span>Espace Revendeur</span></div>
+    </div>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="f">
+        <label>Identifiant revendeur</label>
+        <input type="text" name="u" autofocus placeholder="revendeur01" required>
+      </div>
+      <div class="f">
+        <label>Mot de passe</label>
+        <input type="password" name="p" placeholder="••••••••" required>
+      </div>
+      <button class="btn full">Accéder à mon espace</button>
+      {% if err %}<p class="err" style="text-align:center">{{ err }}</p>{% endif %}
+    </form>
+  </div>
+</div>
+{% endblock %}
