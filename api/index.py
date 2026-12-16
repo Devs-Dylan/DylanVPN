@@ -918,7 +918,7 @@ def api_sync():
         )
     if own:
         dev = re.sub(r"[^\w .\-+/()]", "", str(j.get("device") or ""))[:60].strip()
-        online_until = int(time.time()) + 60 if j.get("connected") else 0
+        online_until = int(time.time()) + 180 if j.get("connected") else 0
         db().execute(
             "INSERT INTO config_online(config_id,hwid,model,online_ts,last_seen) VALUES(%s,%s,%s,%s,%s) "
             "ON CONFLICT(config_id,hwid) DO UPDATE SET "
