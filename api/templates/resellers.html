@@ -65,7 +65,7 @@
               <button class="ib" name="add_gb" value="{{ r.id }}">+Go</button>
             </form>
             <div class="dd">
-              <button type="button" class="ib" onclick="toggleDD(this)">Actions ▾</button>
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
               <div class="dd-menu">
                 <a href="{{ url_for('resellers', edit=r.id) }}">✏️ Éditer le revendeur</a>
                 <button type="button" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>

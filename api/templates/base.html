@@ -480,7 +480,8 @@ function af(){
 }
 (function(){var f=new URLSearchParams(location.search).get('f');if(f){var b=document.querySelector('.chip[data-f="'+f+'"]');if(b)chip(b,f)}})();
 function toggleDD(btn,ev){
-  if(ev) ev.stopPropagation();
+  ev = ev || window.event;
+  if(ev && ev.stopPropagation) ev.stopPropagation();
   var dd=btn.closest('.dd');
   var was=dd.classList.contains('open');
   document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});

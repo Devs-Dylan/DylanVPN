@@ -116,12 +116,12 @@
 
 <div class="card" style="padding:0;overflow:visible">
   <table>
-    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this)" style="width:auto;margin:0"></th><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'row-chk')" style="width:auto;margin:0"></th><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
     <tbody>
       {% for r in rows %}
       {% set st = cstatus(r) %}
       <tr data-st="{{ st }}" data-on="{{ 1 if (r.online_ts or 0) > nowts else 0 }}">
-        <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk()" style="width:auto;margin:0"></td>
+        <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk('row-chk')" style="width:auto;margin:0"></td>
         <td>
           <b>{{ r.client or 'Client' }}</b>
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
@@ -148,7 +148,7 @@
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
             <div class="dd">
-              <button type="button" class="ib" onclick="toggleDD(this)">Actions ▾</button>
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
               <div class="dd-menu">
                 {% if r.link_token %}<button type="button" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">🔗 Copier lien portail</button>{% endif %}
                 {% if r.devsvpn_uri %}<button type="button" data-c="{{ r.devsvpn_uri }}" onclick="cp(this)">🔐 Copier URI devsvpn://</button>{% endif %}
