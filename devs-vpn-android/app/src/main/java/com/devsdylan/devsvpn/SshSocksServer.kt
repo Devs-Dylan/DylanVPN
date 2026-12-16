@@ -61,7 +61,9 @@ class SshSocksServer(
         s.connect(15000)
         session = s
 
-        val ss = ServerSocket(socksPort, 128, InetAddress.getByName("127.0.0.1"))
+        val ss = ServerSocket()
+        ss.reuseAddress = true
+        ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), socksPort), 128)
         server = ss
         running = true
         pool.execute {

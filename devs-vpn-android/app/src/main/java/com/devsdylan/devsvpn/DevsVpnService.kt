@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.atomic.AtomicLong
 
 class DevsVpnService : VpnService() {
 
@@ -45,6 +46,8 @@ class DevsVpnService : VpnService() {
     private var sshSocks: SshSocksServer? = null
     private var statsTimer: Timer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val stateLock = Any()
+    private val connectGen = AtomicLong(0L)
     @Volatile private var manualDisconnect = false
     @Volatile private var retryAttempt = 0
     @Volatile private var preferBackup = false
@@ -56,8 +59,10 @@ class DevsVpnService : VpnService() {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
                 manualDisconnect = true
-                disconnect()
+                connectGen.incrementAndGet()
+                disconnect(notify = true)
                 log("Déconnecté", "info")
+                stopForegroundCompat()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -68,18 +73,32 @@ class DevsVpnService : VpnService() {
                     retryAttempt = 0
                     preferBackup = false
                     activeIsBackup = false
+                    val myGen = connectGen.incrementAndGet()
                     val notif = buildNotif("Connexion en cours...")
                     if (Build.VERSION.SDK_INT >= 34) {
                         startForeground(1, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                     } else {
                         startForeground(1, notif)
                     }
-                    Thread { connect(cid) }.start()
+                    Thread { connect(cid, myGen) }.start()
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
+
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun isCancelled(myGen: Long): Boolean = manualDisconnect || connectGen.get() != myGen
 
     private fun scanActiveNetwork(): String {
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -109,8 +128,10 @@ class DevsVpnService : VpnService() {
         if (cb != null) cb.invoke(msg, lvl) else android.util.Log.d("DevsVpn", "[$lvl] $msg")
     }
 
-    private fun connect(cid: Long) {
+    private fun connect(cid: Long, myGen: Long) {
+        if (isCancelled(myGen)) return
         disconnect(notify = false)
+        if (isCancelled(myGen)) return
         try {
             val store = ConfigStore.load(this)
             val arr = store.optJSONArray("configs")
@@ -173,6 +194,7 @@ class DevsVpnService : VpnService() {
             var connectedSsh: SshSocksServer? = null
             var lastEpErr: Exception? = null
             for (idx in endpoints.indices) {
+                if (isCancelled(myGen)) return
                 val (isBk, ep) = endpoints[idx]
                 val epHost = ep.optString("host", "")
                 val epPort = ep.optInt("port", 22)
@@ -219,6 +241,10 @@ class DevsVpnService : VpnService() {
             if (connectedSsh == null) {
                 throw (lastEpErr ?: IllegalStateException("Impossible de joindre les serveurs"))
             }
+            if (isCancelled(myGen)) {
+                disconnect(notify = false)
+                return
+            }
 
             val builder = Builder()
                 .setSession("Devs-Vpn")
@@ -229,6 +255,11 @@ class DevsVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
             try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
             val fd = builder.establish() ?: throw IllegalStateException("Impossible de créer l'interface TUN")
+            if (isCancelled(myGen)) {
+                try { fd.close() } catch (_: Exception) {}
+                disconnect(notify = false)
+                return
+            }
             tunFd = fd
 
             val ymlFile = File(filesDir, "hev-tunnel.yml")
@@ -240,7 +271,19 @@ class DevsVpnService : VpnService() {
             )
             val tStarted = TProxyService.TProxyStartService(ymlFile.absolutePath, fd.fd)
             if (!tStarted) {
+                try { fd.close() } catch (_: Exception) {}
+                tunFd = null
                 throw IllegalStateException("Échec démarrage TUN natif (TProxyService)")
+            }
+            // Wait briefly for native tunnel thread to report running
+            var waitNative = 0
+            while (!TProxyService.TProxyIsRunning() && waitNative < 500) {
+                if (isCancelled(myGen)) {
+                    disconnect(notify = false)
+                    return
+                }
+                try { Thread.sleep(25) } catch (_: Exception) { break }
+                waitNative += 25
             }
 
             isRunning = true
@@ -264,21 +307,26 @@ class DevsVpnService : VpnService() {
             onStateChange?.invoke(true, cid, name)
             log("✅ Connecté", "ok")
 
+            var deadTicks = 0
             statsTimer = Timer().apply {
                 scheduleAtFixedRate(object : TimerTask() {
                     override fun run() {
-                        if (!isRunning) return
+                        if (!isRunning || isCancelled(myGen)) return
                         if (sshSocks?.isAlive() != true || !TProxyService.TProxyIsRunning()) {
+                            deadTicks += 1
+                            if (deadTicks < 2) return
                             val retryCid = activeCid
                             if (!manualDisconnect && retryCid != null) {
-                                scheduleReconnect(retryCid, "Coupure détectée")
+                                scheduleReconnect(retryCid, "Coupure détectée", myGen)
                             } else {
                                 log("Déconnecté", "info")
                                 disconnect(notify = true)
+                                stopForegroundCompat()
                                 stopSelf()
                             }
                             return
                         }
+                        deadTicks = 0
                         try {
                             var curTx = sshSocks?.txCounter?.get() ?: 0L
                             var curRx = sshSocks?.rxCounter?.get() ?: 0L
@@ -312,6 +360,7 @@ class DevsVpnService : VpnService() {
                                     }
                                 } catch (_: Exception) {}
                                 disconnect(notify = true)
+                                stopForegroundCompat()
                                 stopSelf()
                                 return
                             }
@@ -321,6 +370,10 @@ class DevsVpnService : VpnService() {
                 }, 1000L, 1000L)
             }
         } catch (e: Exception) {
+            if (isCancelled(myGen)) {
+                disconnect(notify = false)
+                return
+            }
             val msg = e.message ?: ""
             val isAuthErr = msg.contains("Auth fail", true) || msg.contains("Permission denied", true) ||
                 msg.contains("introuvable", true) || msg.contains("expir", true) ||
@@ -335,16 +388,18 @@ class DevsVpnService : VpnService() {
             }
             log("❌ $cleanErr", "err")
             if (!manualDisconnect && !isAuthErr && retryAttempt < 5) {
-                scheduleReconnect(cid, "Reconnexion")
+                scheduleReconnect(cid, "Reconnexion", myGen)
             } else {
                 retryAttempt = 0
                 disconnect(notify = true)
+                stopForegroundCompat()
                 stopSelf()
             }
         }
     }
 
-    private fun scheduleReconnect(cid: Long, reason: String) {
+    private fun scheduleReconnect(cid: Long, reason: String, expectedGen: Long) {
+        if (isCancelled(expectedGen)) return
         retryAttempt += 1
         preferBackup = !activeIsBackup
         val delays = longArrayOf(1500L, 3000L, 5000L, 8000L, 12000L)
@@ -353,24 +408,35 @@ class DevsVpnService : VpnService() {
         disconnect(notify = true)
         Thread {
             try { Thread.sleep(waitMs) } catch (_: Exception) {}
-            if (!manualDisconnect) connect(cid)
+            if (!isCancelled(expectedGen)) connect(cid, expectedGen)
         }.start()
     }
 
     private fun disconnect(notify: Boolean = true) {
-        statsTimer?.cancel(); statsTimer = null
-        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
-        wakeLock = null
-        try { TProxyService.TProxyStopService() } catch (_: Exception) {}
-        try { tunFd?.close() } catch (_: Exception) {}
-        tunFd = null
-        try { sshSocks?.stop() } catch (_: Exception) {}
-        sshSocks = null
-        try { relay?.stop() } catch (_: Exception) {}
-        relay = null
-        isRunning = false
-        connectedAt = 0L
-        downBps = 0L; upBps = 0L
+        synchronized(stateLock) {
+            statsTimer?.cancel(); statsTimer = null
+            try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+            wakeLock = null
+            try {
+                if (TProxyService.TProxyIsRunning()) {
+                    TProxyService.TProxyStopService()
+                    var w = 0
+                    while (TProxyService.TProxyIsRunning() && w < 600) {
+                        try { Thread.sleep(40) } catch (_: Exception) { break }
+                        w += 40
+                    }
+                }
+            } catch (_: Exception) {}
+            try { tunFd?.close() } catch (_: Exception) {}
+            tunFd = null
+            try { sshSocks?.stop() } catch (_: Exception) {}
+            sshSocks = null
+            try { relay?.stop() } catch (_: Exception) {}
+            relay = null
+            isRunning = false
+            connectedAt = 0L
+            downBps = 0L; upBps = 0L
+        }
         if (notify) onStateChange?.invoke(false, null, "")
     }
 
@@ -395,14 +461,18 @@ class DevsVpnService : VpnService() {
 
     override fun onRevoke() {
         manualDisconnect = true
+        connectGen.incrementAndGet()
         disconnect(notify = true)
+        stopForegroundCompat()
         stopSelf()
         super.onRevoke()
     }
 
     override fun onDestroy() {
         manualDisconnect = true
+        connectGen.incrementAndGet()
         disconnect(notify = true)
+        stopForegroundCompat()
         super.onDestroy()
     }
 }
