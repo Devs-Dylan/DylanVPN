@@ -747,7 +747,7 @@
         if(typeof d.left_bytes==="number")state.panelLeftBytes=d.left_bytes;
         if(d.configs){state.configs=d.configs;state.syncedSessionBytes=state.liveSessionBytes;if(!state.activeCid&&state.configs.length)state.activeCid=state.configs[0].cid;renderConfigs();}
         if(d.socials)applySocials(d.socials);
-      } else if(ev==="plansData"){
+      } else if(name==="plansData"){
         if(d.ok){
           state.plans=d.plans||[];
           state.payment=d.payment||{};
@@ -755,7 +755,7 @@
         } else {
           document.getElementById("plans-grid").innerHTML='<div style="color:var(--bad);font-size:12.5px">Impossible de charger les forfaits : '+esc(d.error||'Hors ligne')+'</div>';
         }
-      } else if(ev==="ordersData"){
+      } else if(name==="ordersData"){
         if(d.ok){
           const prevApproved=(state.orders||[]).filter(o=>o.status==="approved").length;
           state.orders=d.orders||[];
@@ -763,7 +763,7 @@
           renderOrders();
           if(nowApproved>prevApproved) AndroidVpn.syncNow();
         }
-      } else if(ev==="updateProgress"){
+      } else if(name==="updateProgress"){
         const pct=Number(d.pct||0), msg=d.msg||"";
         const b1=document.getElementById("ov-upd-btn"), b2=document.getElementById("upd-dl-btn");
         const st=document.getElementById("ov-upd-st"), fill=document.getElementById("ov-upd-fill");
@@ -775,7 +775,7 @@
           if(b1){ b1.disabled=false; b1.textContent="Mettre à jour automatiquement"; }
           if(b2){ b2.disabled=false; b2.textContent="⬇️ Mettre à jour"; }
         }
-      } else if(ev==="orderResult"){
+      } else if(name==="orderResult"){
         const btn=document.getElementById("pay-submit-btn");
         btn.disabled=false; btn.textContent="✅ Soumettre la preuve de paiement";
         if(d.ok){
