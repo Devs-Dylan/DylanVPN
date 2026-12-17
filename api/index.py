@@ -469,7 +469,7 @@ def lock_v2(payload):
     return "devsvpn://" + base64.urlsafe_b64encode(packet).decode().rstrip("=")
 
 
-def pick_best_servers(limit=3, exclude_id=None, ensure_fresh=False):
+def pick_best_servers(limit=50, exclude_id=None, ensure_fresh=False):
     """Retourne les meilleurs serveurs actifs et sains (last_ok=TRUE d'abord), dédupliqués par host:port:user."""
     if ensure_fresh:
         now_s = int(time.time())
@@ -571,7 +571,7 @@ def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name=
 
 
 def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None):
-    all_srvs = pick_best_servers(limit=3, ensure_fresh=False)
+    all_srvs = pick_best_servers(limit=50, ensure_fresh=False)
     ordered = []
     seen = set()
     seen_ep = set()
@@ -586,8 +586,6 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         seen.add(backup_s["id"])
         seen_ep.add(_ep_key(backup_s))
     for cand in all_srvs:
-        if len(ordered) >= 3:
-            break
         k = _ep_key(cand)
         if cand["id"] not in seen and k not in seen_ep:
             ordered.append(cand)

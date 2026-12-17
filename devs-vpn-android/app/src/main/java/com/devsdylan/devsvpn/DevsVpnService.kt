@@ -183,6 +183,16 @@ class DevsVpnService : VpnService() {
                     endpoints.add(Pair(true, backupObj))
                 }
             }
+            val prefEp = entryObj?.optString("preferredEp", "") ?: ""
+            if (prefEp.isNotEmpty() && endpoints.size > 1) {
+                val pIdx = endpoints.indexOfFirst { (_, ep) ->
+                    "${ep.optString("host")}:${ep.optInt("port", 22)}:${ep.optString("user")}" == prefEp
+                }
+                if (pIdx > 0) {
+                    val chosen = endpoints.removeAt(pIdx)
+                    endpoints.add(0, Pair(false, chosen.second))
+                }
+            }
             if (preferBackup && endpoints.size > 1) {
                 val first = endpoints[0]
                 endpoints[0] = endpoints[1]
@@ -193,6 +203,7 @@ class DevsVpnService : VpnService() {
             log("Connexion en cours...", "info")
 
             var connectedSsh: SshSocksServer? = null
+            var connectedEpKey = ""
             var lastEpErr: Exception? = null
             for (idx in endpoints.indices) {
                 if (isCancelled(myGen)) return
@@ -216,7 +227,9 @@ class DevsVpnService : VpnService() {
                     var targetHost = epHost
                     var targetPort = epPort
                     if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
-                        val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { _, _ -> }
+                        val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { m, _ ->
+                            android.util.Log.w("DevsVpn", "Relay[$idx]: $m")
+                        }
                         targetPort = r.start()
                         targetHost = "127.0.0.1"
                         relay = r
@@ -226,10 +239,12 @@ class DevsVpnService : VpnService() {
                     ssh.start()
                     sshSocks = ssh
                     connectedSsh = ssh
+                    connectedEpKey = "$epHost:$epPort:$epUser"
                     activeIsBackup = isBk
                     break
                 } catch (epEx: Exception) {
                     lastEpErr = epEx
+                    android.util.Log.w("DevsVpn", "EP[$idx] err: ${epEx.javaClass.simpleName}: ${epEx.message}")
                     try { sshSocks?.stop() } catch (_: Exception) {}
                     sshSocks = null
                     try { relay?.stop() } catch (_: Exception) {}
@@ -301,6 +316,9 @@ class DevsVpnService : VpnService() {
                 }
             } catch (_: Exception) {}
             store.put("activeCid", cid)
+            if (connectedEpKey.isNotEmpty() && entryObj != null) {
+                entryObj.put("preferredEp", connectedEpKey)
+            }
             ConfigStore.save(this, store)
 
             val nm = getSystemService(NotificationManager::class.java)

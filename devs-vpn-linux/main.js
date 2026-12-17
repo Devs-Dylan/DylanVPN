@@ -883,6 +883,13 @@ async function connectConfigInner(cid) {
       endpoints.push({ isBackup: true, ep: cfg.backup });
     }
   }
+  if (entry.preferredEp && endpoints.length > 1) {
+    const pIdx = endpoints.findIndex(({ ep }) => `${ep.host}:${ep.port}:${ep.user}` === entry.preferredEp);
+    if (pIdx > 0) {
+      const [chosen] = endpoints.splice(pIdx, 1);
+      endpoints.unshift({ isBackup: false, ep: chosen.ep });
+    }
+  }
   if (preferBackup && endpoints.length > 1) {
     const first = endpoints[0];
     endpoints[0] = endpoints[1];
@@ -890,6 +897,7 @@ async function connectConfigInner(cid) {
   }
 
   let connectedEp = false;
+  let connectedEpKey = "";
   let lastEpErr = null;
   for (let idx = 0; idx < endpoints.length; idx++) {
     const { isBackup, ep } = endpoints[idx];
@@ -987,6 +995,7 @@ async function connectConfigInner(cid) {
       }
       activeIsBackup = isBackup;
       connectedEp = true;
+      connectedEpKey = `${ep.host}:${ep.port}:${ep.user}`;
       break;
     } catch (epErr) {
       lastEpErr = epErr;
@@ -1006,6 +1015,7 @@ async function connectConfigInner(cid) {
   activeBaseUsed = Number(entry.used || 0);
   reconnectAttempts = 0;
   store.activeCid = cid;
+  if (connectedEpKey) entry.preferredEp = connectedEpKey;
   saveStore(store);
 
   let modeLabel = "Proxy GNOME";
