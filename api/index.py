@@ -490,12 +490,10 @@ def pick_best_servers(limit=50, exclude_id=None, ensure_fresh=False):
             "SELECT * FROM servers WHERE enabled=TRUE "
             "ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC",
         )
-    healthy_only = [r for r in rows if r["last_ok"]]
-    pool = healthy_only if healthy_only else rows
     deduped = []
     seen_ep = set()
-    for r in pool:
-        key = ((r["host"] or "").strip().lower(), int(r["port"] or 22), (r["ssh_user"] or "").strip())
+    for r in rows:
+        key = ((r["protocol"] if "protocol" in r.keys() else None) or "ssh", (r["host"] or "").strip().lower(), int(r["port"] or 22), (r["ssh_user"] or "").strip())
         if key in seen_ep:
             continue
         seen_ep.add(key)
@@ -589,7 +587,7 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         ordered.append(s)
         seen.add(s["id"])
         seen_ep.add(_ep_key(s))
-    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep and (backup_s["last_ok"] or not all_srvs):
+    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep:
         ordered.append(backup_s)
         seen.add(backup_s["id"])
         seen_ep.add(_ep_key(backup_s))
@@ -1477,31 +1475,24 @@ def maybe_auto_failover(force=False):
         if total_moved:
             audit("Bascule auto (serveur indisponible)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) basculée(s)")
 
-    # Nettoyage automatique : supprimer doublons exacts (host, port, ssh_user) et serveurs morts (fail_streak >= 10)
-    if healthy_srvs:
-        all_srvs_clean = query_all("SELECT id, host, port, ssh_user, last_ok, fail_streak, last_ms FROM servers ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
-        seen_keys = {}
-        dup_removed = 0
-        dead_removed = 0
-        for srv in all_srvs_clean:
-            k = ((srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
-            if k in seen_keys:
-                keep_id = seen_keys[k]
-                db().execute("UPDATE configs SET server_id=%s WHERE server_id=%s", (keep_id, srv["id"]))
-                db().execute("UPDATE configs SET backup_server_id=%s WHERE backup_server_id=%s", (keep_id, srv["id"]))
-                db().execute("DELETE FROM servers WHERE id=%s", (srv["id"],))
-                dup_removed += 1
-            else:
-                seen_keys[k] = srv["id"]
-                if not srv["last_ok"] and int(srv["fail_streak"] or 0) >= 10:
-                    ref_cnt = query_one("SELECT COUNT(*) AS n FROM configs WHERE server_id=%s OR backup_server_id=%s", (srv["id"], srv["id"]))
-                    if not ref_cnt or int(ref_cnt["n"] or 0) == 0:
-                        db().execute("DELETE FROM servers WHERE id=%s", (srv["id"],))
-                        dead_removed += 1
-                    else:
-                        db().execute("UPDATE servers SET enabled=FALSE WHERE id=%s", (srv["id"],))
-        if dup_removed or dead_removed:
-            audit("Nettoyage auto serveurs", f"{dup_removed} doublon(s), {dead_removed} mort(s) supprimé(s)")
+    # Nettoyage automatique : supprimer uniquement les doublons exacts (protocol, host, port, ssh_user)
+    # Ne jamais supprimer/désactiver un serveur en échec depuis Vercel car il peut fonctionner sur le réseau SIM client.
+    all_srvs_clean = query_all("SELECT id, host, port, ssh_user, protocol, last_ok, fail_streak, last_ms FROM servers ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
+    seen_keys = {}
+    dup_removed = 0
+    for srv in all_srvs_clean:
+        proto = (srv["protocol"] if "protocol" in srv.keys() else None) or "ssh"
+        k = (proto, (srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
+        if k in seen_keys:
+            keep_id = seen_keys[k]
+            db().execute("UPDATE configs SET server_id=%s WHERE server_id=%s", (keep_id, srv["id"]))
+            db().execute("UPDATE configs SET backup_server_id=%s WHERE backup_server_id=%s", (keep_id, srv["id"]))
+            db().execute("DELETE FROM servers WHERE id=%s", (srv["id"],))
+            dup_removed += 1
+        else:
+            seen_keys[k] = srv["id"]
+    if dup_removed:
+        audit("Nettoyage auto doublons serveurs", f"{dup_removed} doublon(s) supprimé(s)")
     db().commit()
     return {
         "checked": len(srvs),
