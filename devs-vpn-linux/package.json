@@ -12,6 +12,7 @@
   "build": {
     "appId": "com.devsdylan.devsvpn",
     "productName": "Devs-Vpn",
+    "electronDist": "node_modules/electron/dist",
     "files": ["**/*", "!*.AppImage"],
     "afterPack": "build/afterPack.js",
     "extraResources": [
