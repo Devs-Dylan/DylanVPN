@@ -1059,16 +1059,42 @@ async function connectConfigInner(cid) {
       endpoints.push({ isBackup: true, ep: cfg.backup });
     }
   }
+function detectCarrier() {
+  try {
+    let info = Object.keys(os.networkInterfaces()).join(" ");
+    try {
+      info += " " + execFileSync("nmcli", ["-t", "-f", "NAME,DEVICE", "con", "show", "--active"], { timeout: 1000, encoding: "utf8" });
+    } catch {}
+    const low = info.toLowerCase();
+    if (low.includes("orange")) return "orange";
+    if (/\bmtn\b/.test(low) || low.includes("momo")) return "mtn";
+    if (low.includes("camtel")) return "camtel";
+  } catch {}
+  return "all";
+}
+
+  const detectedCarrier = detectCarrier();
+  let poolEps = endpoints;
+  if (detectedCarrier !== "all") {
+    const matched = endpoints.filter(({ ep }) => {
+      const c = String(ep.carrier || "all").toLowerCase();
+      return c === detectedCarrier || c === "all" || !c;
+    });
+    if (matched.length) {
+      logUI(`📡 Opérateur détecté : ${detectedCarrier.toUpperCase()} (${matched.length} serveur(s))`, "info");
+      poolEps = matched;
+    }
+  }
   let activeEps = [];
   if (Array.isArray(entry.rankedEps) && entry.rankedEps.length) {
-    const byKey = new Map(endpoints.map(({ ep }) => [epKey(ep), ep]));
+    const byKey = new Map(poolEps.map(({ ep }) => [epKey(ep), ep]));
     for (const k of entry.rankedEps) {
       const found = byKey.get(k);
       if (found) activeEps.push({ isBackup: activeEps.length > 0, ep: found });
     }
   }
-  if (!activeEps.length && endpoints.length > 1) {
-    const ranked = await rankAllEndpoints(endpoints);
+  if (!activeEps.length && poolEps.length > 1) {
+    const ranked = await rankAllEndpoints(poolEps);
     if (manualDisconnect) throw new Error("Connexion annulée");
     if (ranked.length) {
       entry.rankedEps = ranked.map(epKey);
@@ -1076,7 +1102,7 @@ async function connectConfigInner(cid) {
       activeEps = ranked.map((ep, i) => ({ isBackup: i > 0, ep }));
     }
   }
-  if (!activeEps.length) activeEps = endpoints.slice();
+  if (!activeEps.length) activeEps = poolEps.slice();
   if (preferBackup && activeEps.length > 1) {
     const first = activeEps[0];
     activeEps[0] = activeEps[1];

@@ -101,6 +101,23 @@ class DevsVpnService : VpnService() {
 
     private fun isCancelled(myGen: Long): Boolean = manualDisconnect || connectGen.get() != myGen
 
+    private fun detectCarrier(): String {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val net = cm?.activeNetwork ?: return "all"
+            val nc = cm.getNetworkCapabilities(net) ?: return "all"
+            if (!nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "all"
+            val tm = getSystemService(TelephonyManager::class.java)
+            val op = ((tm?.networkOperatorName ?: "") + " " + (tm?.simOperatorName ?: "")).lowercase()
+            when {
+                op.contains("orange") -> "orange"
+                op.contains("mtn") -> "mtn"
+                op.contains("camtel") -> "camtel"
+                else -> "all"
+            }
+        } catch (_: Exception) { "all" }
+    }
+
     private fun scanActiveNetwork(): String {
         val cm = getSystemService(ConnectivityManager::class.java)
         val net = cm?.activeNetwork
@@ -329,19 +346,30 @@ class DevsVpnService : VpnService() {
                 }
             }
             scanActiveNetwork()
+            val detectedCarrier = detectCarrier()
+            val poolEps = if (detectedCarrier != "all") {
+                val matched = endpoints.filter { (_, ep) ->
+                    val c = ep.optString("carrier", "all").lowercase()
+                    c == detectedCarrier || c == "all" || c.isEmpty()
+                }
+                if (matched.isNotEmpty()) {
+                    log("📡 Opérateur détecté : ${detectedCarrier.uppercase()} (${matched.size} serveur(s))", "info")
+                    matched
+                } else endpoints
+            } else endpoints
 
             val rankedArr = entryObj?.optJSONArray("rankedEps")
             val activeEps = mutableListOf<Pair<Boolean, JSONObject>>()
             if (rankedArr != null && rankedArr.length() > 0) {
-                val byKey = endpoints.associateBy { epKey(it.second) }
+                val byKey = poolEps.associateBy { epKey(it.second) }
                 for (i in 0 until rankedArr.length()) {
                     val k = rankedArr.optString(i, "")
                     val foundEp = byKey[k]
                     if (foundEp != null) activeEps.add(Pair(activeEps.isNotEmpty(), foundEp.second))
                 }
             }
-            if (activeEps.isEmpty() && endpoints.size > 1) {
-                val ranked = rankAllEndpoints(endpoints, myGen)
+            if (activeEps.isEmpty() && poolEps.size > 1) {
+                val ranked = rankAllEndpoints(poolEps, myGen)
                 if (isCancelled(myGen)) return
                 if (ranked.isNotEmpty()) {
                     val newArr = org.json.JSONArray()
@@ -354,7 +382,7 @@ class DevsVpnService : VpnService() {
                 }
             }
             if (activeEps.isEmpty()) {
-                activeEps.addAll(endpoints)
+                activeEps.addAll(poolEps)
             }
             if (preferBackup && activeEps.size > 1) {
                 val first = activeEps[0]

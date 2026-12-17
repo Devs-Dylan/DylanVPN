@@ -33,6 +33,15 @@
           <option value="vless" {{ 'selected' if e and e.protocol == 'vless' else '' }}>VLESS (Xray-core)</option>
         </select>
       </div>
+      <div class="f">
+        <label>Opérateur cible</label>
+        <select name="carrier" id="srv-carrier">
+          <option value="all" {{ 'selected' if not e or (e.carrier or 'all') == 'all' else '' }}>🌐 Tous opérateurs</option>
+          <option value="orange" {{ 'selected' if e and e.carrier == 'orange' else '' }}>🟠 Orange uniquement / priorité</option>
+          <option value="mtn" {{ 'selected' if e and e.carrier == 'mtn' else '' }}>🟡 MTN uniquement / priorité</option>
+          <option value="camtel" {{ 'selected' if e and e.carrier == 'camtel' else '' }}>🔵 Camtel uniquement / priorité</option>
+        </select>
+      </div>
       <div class="f"><label>Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="France 1" required></div>
       <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="France" required></div>
       <div class="f"><label>Hôte / IP / Address</label><input name="host" value="{{ e.host if e else '' }}" placeholder="41.202.219.250" required></div>
@@ -94,7 +103,14 @@
           <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
         </td>
         <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
-        <td><span class="badge {{ 'b-gold' if s.protocol == 'vless' else '' }}">{{ 'VLESS' if s.protocol == 'vless' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span></td>
+        <td>
+          <span class="badge {{ 'b-gold' if s.protocol == 'vless' else '' }}">{{ 'VLESS' if s.protocol == 'vless' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
+          <br>
+          {% if s.carrier == 'orange' %}<span class="badge b-warn" style="margin-top:4px">🟠 Orange</span>
+          {% elif s.carrier == 'mtn' %}<span class="badge b-gold" style="margin-top:4px">🟡 MTN</span>
+          {% elif s.carrier == 'camtel' %}<span class="badge" style="margin-top:4px">🔵 Camtel</span>
+          {% else %}<span class="m">🌐 Tous</span>{% endif %}
+        </td>
         <td>
           <span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span>
           {% if s.enabled %}
@@ -168,6 +184,10 @@ function parseRawServer(){
     var m = raw.match(re);
     return m ? m[1].trim() : '';
   };
+  if(/orange|maxit/i.test(raw)) form.carrier.value = 'orange';
+  else if(/\bmtn\b|momo/i.test(raw)) form.carrier.value = 'mtn';
+  else if(/camtel/i.test(raw)) form.carrier.value = 'camtel';
+  else form.carrier.value = 'all';
   var vlessUri = raw.match(/vless:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
   var isVless = Boolean(vlessUri || /VLESS\s+EXTRACTED|UUID\s*:/i.test(raw));
   if(isVless){

@@ -522,8 +522,10 @@ def resolve_backup_server(r, primary_s, srv_map=None):
 
 def _srv_ep(s):
     proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
+    carrier = (s["carrier"] if "carrier" in s.keys() else None) or "all"
     ep = {
         "protocol": proto,
+        "carrier": carrier,
         "host": s["host"],
         "port": s["port"],
         "user": s["ssh_user"],
@@ -1282,6 +1284,8 @@ def servers():
             sid = parse_int(f["sid"], 0)
             allow_fo = bool(f.get("allow_failover"))
             proto = "vless" if f.get("protocol") == "vless" else "ssh"
+            car_raw = (f.get("carrier") or "all").strip().lower()
+            car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
             u_val = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
             p_val = "" if proto == "vless" else (f.get("pass") or "")
             vcfg = json.dumps({
@@ -1293,17 +1297,19 @@ def servers():
                 "encryption": (f.get("vless_enc") or "none").strip(),
             }) if proto == "vless" else ""
             db().execute(
-                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
                 (
                     f["name"].strip(), f["country"].strip(), f["host"].strip(),
                     parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535), u_val, p_val,
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, sid,
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, sid,
                 ),
             )
             audit("Serveur modifié", f["name"].strip(), f["host"].strip())
         else:
             allow_fo = bool(f.get("allow_failover"))
             proto = "vless" if f.get("protocol") == "vless" else "ssh"
+            car_raw = (f.get("carrier") or "all").strip().lower()
+            car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
             h_clean = f["host"].strip()
             p_clean = parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535)
             u_clean = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
@@ -1322,17 +1328,17 @@ def servers():
             )
             if existing:
                 db().execute(
-                    "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
-                    (f["name"].strip(), f["country"].strip(), p_val, f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, existing["id"]),
+                    "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (f["name"].strip(), f["country"].strip(), p_val, f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, existing["id"]),
                 )
                 audit("Serveur mis à jour (doublon évité)", f["name"].strip(), f"{h_clean}:{p_clean}")
             else:
                 db().execute(
-                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg,carrier) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         f["name"].strip(), f["country"].strip(), h_clean,
                         p_clean, u_clean, p_val,
-                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg,
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car,
                     ),
                 )
                 audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean}")
