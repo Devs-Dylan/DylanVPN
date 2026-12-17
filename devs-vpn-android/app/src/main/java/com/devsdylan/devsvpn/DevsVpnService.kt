@@ -44,6 +44,7 @@ class DevsVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var relay: PayloadRelay? = null
     private var sshSocks: SshSocksServer? = null
+    private var xrayProc: Process? = null
     private var statsTimer: Timer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val stateLock = Any()
@@ -129,7 +130,94 @@ class DevsVpnService : VpnService() {
     }
 
     private fun epKey(ep: JSONObject): String =
-        "${ep.optString("host", "")}:${ep.optInt("port", 22)}:${ep.optString("user", "")}"
+        "${ep.optString("protocol", "ssh")}:${ep.optString("host", "")}:${ep.optInt("port", 22)}:${ep.optString("user", "")}"
+
+    private fun findXrayBinary(): String? {
+        val f = File(applicationInfo.nativeLibraryDir, "libxray.so")
+        return if (f.exists() && f.canExecute()) f.absolutePath else null
+    }
+
+    private fun isProcAlive(p: Process?): Boolean {
+        if (p == null) return false
+        return try { p.exitValue(); false } catch (_: IllegalThreadStateException) { true }
+    }
+
+    private fun buildXrayConfig(ep: JSONObject, socksPort: Int): String {
+        val vc = ep.optJSONObject("vless") ?: JSONObject()
+        val uuid = vc.optString("uuid", ep.optString("user", "")).trim()
+        val port = ep.optInt("port", 443)
+        val security = vc.optString("security", if (port == 443) "tls" else "none").lowercase()
+        val transport = vc.optString("transport", "tcp").lowercase()
+        val host = ep.optString("host", "").trim()
+        val sni = ep.optString("sni", host).ifEmpty { host }.trim()
+        val netType = if (transport in listOf("tcp", "ws", "grpc")) transport else "tcp"
+
+        val stream = JSONObject().apply {
+            put("network", netType)
+            put("security", if (security == "tls") "tls" else "none")
+            if (security == "tls") {
+                put("tlsSettings", JSONObject().apply {
+                    put("serverName", sni)
+                    put("allowInsecure", true)
+                })
+            }
+            if (netType == "ws") {
+                put("wsSettings", JSONObject().apply {
+                    put("path", vc.optString("path", "/").ifEmpty { "/" })
+                    put("headers", JSONObject().put("Host", vc.optString("host_hdr", sni).ifEmpty { sni }))
+                })
+            } else if (netType == "grpc") {
+                put("grpcSettings", JSONObject().apply {
+                    put("serviceName", vc.optString("path", ""))
+                })
+            }
+        }
+        val root = JSONObject().apply {
+            put("log", JSONObject().put("loglevel", "warning"))
+            put("inbounds", org.json.JSONArray().put(JSONObject().apply {
+                put("listen", "127.0.0.1")
+                put("port", socksPort)
+                put("protocol", "socks")
+                put("settings", JSONObject().put("udp", true))
+            }))
+            put("outbounds", org.json.JSONArray().put(JSONObject().apply {
+                put("protocol", "vless")
+                put("settings", JSONObject().put("vnext", org.json.JSONArray().put(JSONObject().apply {
+                    put("address", host)
+                    put("port", port)
+                    put("users", org.json.JSONArray().put(JSONObject().apply {
+                        put("id", uuid)
+                        put("encryption", vc.optString("encryption", "none").ifEmpty { "none" })
+                    }))
+                })))
+                put("streamSettings", stream)
+            }))
+        }
+        return root.toString()
+    }
+
+    private fun startXrayOnPort(ep: JSONObject, socksPort: Int, cfgName: String): Process {
+        val bin = findXrayBinary() ?: throw IllegalStateException("Binaire Xray-core introuvable")
+        val cfgFile = File(filesDir, cfgName)
+        cfgFile.writeText(buildXrayConfig(ep, socksPort))
+        val proc = ProcessBuilder(bin, "run", "-c", cfgFile.absolutePath)
+            .redirectErrorStream(true)
+            .start()
+        val deadline = System.currentTimeMillis() + 10000L
+        while (System.currentTimeMillis() < deadline) {
+            if (!isProcAlive(proc)) throw IllegalStateException("Xray-core arrêté")
+            try {
+                java.net.Socket().use { s ->
+                    s.connect(java.net.InetSocketAddress("127.0.0.1", socksPort), 400)
+                }
+                return proc
+            } catch (_: Exception) {
+                try { Thread.sleep(150) } catch (_: Exception) { break }
+            }
+        }
+        try { proc.destroyForcibly() } catch (_: Exception) {}
+        throw IllegalStateException("Timeout démarrage Xray-core")
+    }
 
     private fun rankAllEndpoints(endpoints: List<Pair<Boolean, JSONObject>>, myGen: Long): List<JSONObject> {
         if (endpoints.isEmpty() || isCancelled(myGen)) return emptyList()
@@ -147,7 +235,14 @@ class DevsVpnService : VpnService() {
                 val epSni = ep.optString("sni", "")
                 val epMode = ep.optString("mode", "tcp")
                 var tmpRelay: PayloadRelay? = null
+                var tmpXray: Process? = null
                 try {
+                    if (ep.optString("protocol", "ssh") == "vless") {
+                        val t0 = System.currentTimeMillis()
+                        tmpXray = startXrayOnPort(ep, 10820 + idx, "xray-probe-$idx.json")
+                        passed.add(Pair(System.currentTimeMillis() - t0, ep))
+                        return@submit
+                    }
                     var targetHost = epHost
                     var targetPort = epPort
                     if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
@@ -163,6 +258,7 @@ class DevsVpnService : VpnService() {
                 } catch (e: Exception) {
                     android.util.Log.w("DevsVpn", "Probe[$idx] fail: ${e.javaClass.simpleName}: ${e.message}")
                 } finally {
+                    try { tmpXray?.destroyForcibly() } catch (_: Exception) {}
                     try { tmpRelay?.stop() } catch (_: Exception) {}
                 }
             }
@@ -290,8 +386,18 @@ class DevsVpnService : VpnService() {
                     try {
                         try { sshSocks?.stop() } catch (_: Exception) {}
                         sshSocks = null
+                        try { xrayProc?.destroyForcibly() } catch (_: Exception) {}
+                        xrayProc = null
                         try { relay?.stop() } catch (_: Exception) {}
                         relay = null
+
+                        if (ep.optString("protocol", "ssh") == "vless") {
+                            val xp = startXrayOnPort(ep, SOCKS_PORT, "xray-active.json")
+                            xrayProc = xp
+                            connectedSsh = null
+                            activeIsBackup = isBk
+                            break
+                        }
 
                         var targetHost = epHost
                         var targetPort = epPort
@@ -319,7 +425,7 @@ class DevsVpnService : VpnService() {
                         relay = null
                     }
                 }
-                if (connectedSsh != null || didReRank || endpoints.size <= 1) {
+                if (connectedSsh != null || xrayProc != null || didReRank || endpoints.size <= 1) {
                     break
                 }
                 // All ranked servers failed: clear ranking and re-test all servers from panel
@@ -338,7 +444,7 @@ class DevsVpnService : VpnService() {
                 ConfigStore.save(this, store)
                 attemptList = nextList
             }
-            if (connectedSsh == null) {
+            if (connectedSsh == null && xrayProc == null) {
                 throw (lastEpErr ?: IllegalStateException("Impossible de joindre les serveurs"))
             }
             if (isCancelled(myGen)) {
@@ -412,7 +518,8 @@ class DevsVpnService : VpnService() {
                 scheduleAtFixedRate(object : TimerTask() {
                     override fun run() {
                         if (!isRunning || isCancelled(myGen)) return
-                        if (sshSocks?.isAlive() != true || !TProxyService.TProxyIsRunning()) {
+                        val backendAlive = (sshSocks?.isAlive() == true) || isProcAlive(xrayProc)
+                        if (!backendAlive || !TProxyService.TProxyIsRunning()) {
                             deadTicks += 1
                             if (deadTicks < 2) return
                             val retryCid = activeCid
@@ -555,6 +662,8 @@ class DevsVpnService : VpnService() {
             tunFd = null
             try { sshSocks?.stop() } catch (_: Exception) {}
             sshSocks = null
+            try { xrayProc?.destroyForcibly() } catch (_: Exception) {}
+            xrayProc = null
             try { relay?.stop() } catch (_: Exception) {}
             relay = null
             isRunning = false
