@@ -354,6 +354,68 @@ function setGnomeProxy(enable) {
   }
 }
 
+function findXrayBinary() {
+  const cands = [
+    path.join(process.resourcesPath || "", "bin", "xray"),
+    path.join(__dirname, "bin", "xray"),
+  ];
+  for (const p of cands) {
+    try { if (p && fs.existsSync(p)) return p; } catch {}
+  }
+  return null;
+}
+
+function buildXrayConfig(ep, socksPort) {
+  const vc = (ep && ep.vless) || {};
+  const uuid = (vc.uuid || ep.user || "").trim();
+  const security = (vc.security || (Number(ep.port) === 443 ? "tls" : "none")).toLowerCase();
+  const transport = (vc.transport || "tcp").toLowerCase();
+  const sni = (ep.sni || ep.host || "").trim();
+  const streamSettings = {
+    network: ["tcp", "ws", "grpc"].includes(transport) ? transport : "tcp",
+    security: security === "tls" ? "tls" : "none",
+  };
+  if (streamSettings.security === "tls") {
+    streamSettings.tlsSettings = {
+      serverName: sni,
+      allowInsecure: true,
+    };
+  }
+  if (streamSettings.network === "ws") {
+    streamSettings.wsSettings = {
+      path: vc.path || "/",
+      headers: { Host: vc.host_hdr || sni },
+    };
+  } else if (streamSettings.network === "grpc") {
+    streamSettings.grpcSettings = {
+      serviceName: vc.path || "",
+    };
+  }
+  return {
+    log: { loglevel: "warning" },
+    inbounds: [{
+      listen: "127.0.0.1",
+      port: Number(socksPort),
+      protocol: "socks",
+      settings: { udp: true },
+    }],
+    outbounds: [{
+      protocol: "vless",
+      settings: {
+        vnext: [{
+          address: String(ep.host || "").trim(),
+          port: Number(ep.port) || 443,
+          users: [{
+            id: uuid,
+            encryption: vc.encryption || "none",
+          }],
+        }],
+      },
+      streamSettings,
+    }],
+  };
+}
+
 function findHevBinary() {
   const cands = [
     path.join(process.resourcesPath || "", "bin", "hev-socks5-tunnel"),
@@ -870,7 +932,38 @@ async function probeOneEndpoint(ep, probePort) {
   let tmpRelay = null;
   let tmpSsh = null;
   let askpassPath = null;
+  let xrayCfgPath = null;
   try {
+    if (ep.protocol === "vless") {
+      const xrayBin = findXrayBinary();
+      if (!xrayBin) return null;
+      xrayCfgPath = path.join(os.tmpdir(), `dvp-xray-${process.pid}-${probePort}.json`);
+      fs.writeFileSync(xrayCfgPath, JSON.stringify(buildXrayConfig(ep, probePort)), { mode: 0o600 });
+      await new Promise((resolve, reject) => {
+        let done = false;
+        const deadline = Date.now() + 10000;
+        tmpSsh = spawn(xrayBin, ["run", "-c", xrayCfgPath], { stdio: ["ignore", "pipe", "pipe"] });
+        tmpSsh.on("exit", () => { if (!done) { done = true; reject(new Error("exit")); } });
+        tmpSsh.on("error", (e) => { if (!done) { done = true; reject(e); } });
+        const check = () => {
+          if (done || manualDisconnect) { if (!done) { done = true; reject(new Error("abort")); } return; }
+          const s = net.connect({ host: "127.0.0.1", port: probePort }, () => {
+            s.destroy();
+            if (!done) { done = true; resolve(); }
+          });
+          s.on("error", () => {
+            s.destroy();
+            if (Date.now() > deadline) {
+              if (!done) { done = true; reject(new Error("timeout")); }
+            } else {
+              setTimeout(check, 200);
+            }
+          });
+        };
+        setTimeout(check, 250);
+      });
+      return { ep, ms: Date.now() - t0 };
+    }
     let targetHost = ep.host;
     let targetPort = Number(ep.port) || 22;
     if (ep.payload || ep.sni || ep.mode === "tcp") {
@@ -924,6 +1017,7 @@ async function probeOneEndpoint(ep, probePort) {
     if (tmpSsh) { try { tmpSsh.kill("SIGTERM"); } catch {} }
     if (tmpRelay) { try { tmpRelay.close(); } catch {} }
     if (askpassPath) { try { fs.unlinkSync(askpassPath); } catch {} }
+    if (xrayCfgPath) { try { fs.unlinkSync(xrayCfgPath); } catch {} }
   }
 }
 
@@ -1001,46 +1095,61 @@ async function connectConfigInner(cid) {
     }
     try {
       cleanupTunnel(false);
-      let targetHost = ep.host;
-      let targetPort = Number(ep.port) || 22;
-
-      if (ep.payload || ep.sni || ep.mode === "tcp") {
-        targetPort = await startRelay(ep);
-        targetHost = "127.0.0.1";
-      }
-
-      askpassPath = path.join(os.tmpdir(), `devsvpn-ask-${process.pid}.sh`);
-      const escapedPass = String(ep.pass || "").replace(/'/g, "'\\''");
-      fs.writeFileSync(askpassPath, `#!/bin/sh\nprintf '%s\\n' '${escapedPass}'\n`, { mode: 0o700 });
-
-      const args = [
-        "-o", "StrictHostKeyChecking=no",
-        "-o", "UserKnownHostsFile=/dev/null",
-        "-o", "ExitOnForwardFailure=yes",
-        "-o", "LogLevel=ERROR",
-        "-o", "Compression=no",
-        "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
-        "-o", "ConnectTimeout=12",
-        "-o", "IPQoS=lowdelay",
-        "-o", "TCPKeepAlive=yes",
-        "-o", "ServerAliveInterval=10",
-        "-o", "ServerAliveCountMax=3",
-        "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
-        "-p", String(targetPort),
-        `${ep.user}@${targetHost}`,
-      ];
-
       let sshAuthDenied = false;
-      const curProc = spawn("/usr/bin/ssh", args, {
-        env: { ...process.env, DISPLAY: ":0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      sshProc = curProc;
+      let curProc = null;
 
-      curProc.stderr.on("data", (d) => {
-        const txt = d.toString().trim();
-        if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
-      });
+      if (ep.protocol === "vless") {
+        const xrayBin = findXrayBinary();
+        if (!xrayBin) throw new Error("Binaire Xray-core introuvable");
+        askpassPath = path.join(os.tmpdir(), `dvp-xray-${process.pid}.json`);
+        fs.writeFileSync(askpassPath, JSON.stringify(buildXrayConfig(ep, SOCKS_PORT)), { mode: 0o600 });
+        curProc = spawn(xrayBin, ["run", "-c", askpassPath], { stdio: ["ignore", "pipe", "pipe"] });
+        sshProc = curProc;
+        curProc.stderr.on("data", (d) => {
+          const txt = d.toString().trim();
+          if (/failed|error/i.test(txt)) logUI(`Xray : ${txt.slice(0, 120)}`, "warn");
+        });
+      } else {
+        let targetHost = ep.host;
+        let targetPort = Number(ep.port) || 22;
+
+        if (ep.payload || ep.sni || ep.mode === "tcp") {
+          targetPort = await startRelay(ep);
+          targetHost = "127.0.0.1";
+        }
+
+        askpassPath = path.join(os.tmpdir(), `devsvpn-ask-${process.pid}.sh`);
+        const escapedPass = String(ep.pass || "").replace(/'/g, "'\\''");
+        fs.writeFileSync(askpassPath, `#!/bin/sh\nprintf '%s\\n' '${escapedPass}'\n`, { mode: 0o700 });
+
+        const args = [
+          "-o", "StrictHostKeyChecking=no",
+          "-o", "UserKnownHostsFile=/dev/null",
+          "-o", "ExitOnForwardFailure=yes",
+          "-o", "LogLevel=ERROR",
+          "-o", "Compression=no",
+          "-c", "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-ctr",
+          "-o", "ConnectTimeout=12",
+          "-o", "IPQoS=lowdelay",
+          "-o", "TCPKeepAlive=yes",
+          "-o", "ServerAliveInterval=10",
+          "-o", "ServerAliveCountMax=3",
+          "-N", "-D", `127.0.0.1:${SOCKS_PORT}`,
+          "-p", String(targetPort),
+          `${ep.user}@${targetHost}`,
+        ];
+
+        curProc = spawn("/usr/bin/ssh", args, {
+          env: { ...process.env, DISPLAY: ":0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        sshProc = curProc;
+
+        curProc.stderr.on("data", (d) => {
+          const txt = d.toString().trim();
+          if (/permission denied|authentication failed/i.test(txt)) sshAuthDenied = true;
+        });
+      }
 
       curProc.on("exit", () => {
         if (sshProc !== curProc) return;

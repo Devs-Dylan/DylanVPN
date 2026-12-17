@@ -523,7 +523,9 @@ def resolve_backup_server(r, primary_s, srv_map=None):
 
 
 def _srv_ep(s):
-    return {
+    proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
+    ep = {
+        "protocol": proto,
         "host": s["host"],
         "port": s["port"],
         "user": s["ssh_user"],
@@ -532,6 +534,12 @@ def _srv_ep(s):
         "sni": s["sni"] or "",
         "mode": s["mode"] or "",
     }
+    if proto == "vless":
+        try:
+            ep["vless"] = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
+        except Exception:
+            ep["vless"] = {}
+    return ep
 
 
 def plan_priority_tier(gb=0, is_broadcast=False, plan_name=""):
@@ -1275,37 +1283,58 @@ def servers():
         elif f.get("sid"):
             sid = parse_int(f["sid"], 0)
             allow_fo = bool(f.get("allow_failover"))
+            proto = "vless" if f.get("protocol") == "vless" else "ssh"
+            u_val = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
+            p_val = "" if proto == "vless" else (f.get("pass") or "")
+            vcfg = json.dumps({
+                "uuid": u_val,
+                "security": (f.get("vless_security") or "tls").strip(),
+                "transport": (f.get("vless_transport") or "tcp").strip(),
+                "path": (f.get("vless_path") or "").strip(),
+                "host_hdr": (f.get("vless_host") or "").strip(),
+                "encryption": (f.get("vless_enc") or "none").strip(),
+            }) if proto == "vless" else ""
             db().execute(
-                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
                 (
                     f["name"].strip(), f["country"].strip(), f["host"].strip(),
-                    parse_int(f.get("port"), 22, 1, 65535), f["user"].strip(), f["pass"],
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, sid,
+                    parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535), u_val, p_val,
+                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, sid,
                 ),
             )
             audit("Serveur modifié", f["name"].strip(), f["host"].strip())
         else:
             allow_fo = bool(f.get("allow_failover"))
+            proto = "vless" if f.get("protocol") == "vless" else "ssh"
             h_clean = f["host"].strip()
-            p_clean = parse_int(f.get("port"), 22, 1, 65535)
-            u_clean = f["user"].strip()
+            p_clean = parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535)
+            u_clean = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
+            p_val = "" if proto == "vless" else (f.get("pass") or "")
+            vcfg = json.dumps({
+                "uuid": u_clean,
+                "security": (f.get("vless_security") or "tls").strip(),
+                "transport": (f.get("vless_transport") or "tcp").strip(),
+                "path": (f.get("vless_path") or "").strip(),
+                "host_hdr": (f.get("vless_host") or "").strip(),
+                "encryption": (f.get("vless_enc") or "none").strip(),
+            }) if proto == "vless" else ""
             existing = query_one(
-                "SELECT id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s ORDER BY id ASC LIMIT 1",
-                (h_clean, p_clean, u_clean),
+                "SELECT id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s AND COALESCE(protocol,'ssh')=%s ORDER BY id ASC LIMIT 1",
+                (h_clean, p_clean, u_clean, proto),
             )
             if existing:
                 db().execute(
-                    "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
-                    (f["name"].strip(), f["country"].strip(), f["pass"], f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, existing["id"]),
+                    "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (f["name"].strip(), f["country"].strip(), p_val, f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, existing["id"]),
                 )
                 audit("Serveur mis à jour (doublon évité)", f["name"].strip(), f"{h_clean}:{p_clean}")
             else:
                 db().execute(
-                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         f["name"].strip(), f["country"].strip(), h_clean,
-                        p_clean, u_clean, f["pass"],
-                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo,
+                        p_clean, u_clean, p_val,
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg,
                     ),
                 )
                 audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean}")
@@ -1315,7 +1344,11 @@ def servers():
     rows = query_all("SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
-    return render_template("servers.html", rows=rows, e=edit_srv)
+    try:
+        edit_vless = json.loads((edit_srv["vless_cfg"] if edit_srv and "vless_cfg" in edit_srv.keys() else "") or "{}")
+    except Exception:
+        edit_vless = {}
+    return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless)
 
 
 def migrate_active_configs(src_id, dst):
@@ -1355,6 +1388,17 @@ def maybe_auto_failover(force=False):
         return {"checked": 0, "migrated": 0}
 
     def _probe(s):
+        proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
+        if proto == "vless":
+            try:
+                vc = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
+            except Exception:
+                vc = {}
+            res = _test_vless_endpoint(
+                s["host"], s["port"], sni=s["sni"] or "",
+                security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"), timeout=6.0,
+            )
+            return s["id"], bool(res.get("ok")), float(res.get("ms") or 9999.0), False
         if not (s["ssh_user"] or "").strip() or not (s["ssh_pass"] or "").strip():
             return s["id"], False, 9999.0, True
         res = _test_ssh_relay(
@@ -1641,13 +1685,42 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", ssh_user="", ssh_pa
     return last_err
 
 
+def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", timeout=6.0):
+    host = (host or "").strip()
+    port = parse_int(port, 443, 1, 65535)
+    if not host:
+        return {"ok": False, "error": "Hôte manquant"}
+    t0 = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as raw:
+            if security == "tls":
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                with ctx.wrap_socket(raw, server_hostname=(sni or host).strip()) as ss:
+                    ms = round((time.perf_counter() - t0) * 1000, 1)
+                    return {"ok": True, "ms": ms, "proxy": f"{ss.version()} (SNI {sni or host})", "ssh": f"VLESS ({transport})"}
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            return {"ok": True, "ms": ms, "proxy": "TCP direct", "ssh": f"VLESS ({transport})"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 @app.post("/servers/test/<int:sid>")
 @admin
 def test_saved_server(sid):
-    s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass FROM servers WHERE id=%s", (sid,))
+    s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass, protocol, vless_cfg FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Serveur introuvable"), 404
-    res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"])
+    proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
+    if proto == "vless":
+        try:
+            vc = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
+        except Exception:
+            vc = {}
+        res = _test_vless_endpoint(s["host"], s["port"], sni=s["sni"] or "", security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"))
+    else:
+        res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"])
     ok = bool(res.get("ok"))
     ms = float(res.get("ms") or 9999.0) if ok else 9999.0
     db().execute(
@@ -1662,6 +1735,11 @@ def test_saved_server(sid):
 @admin
 def test_raw_server():
     j = request.get_json(silent=True) or {}
+    if j.get("protocol") == "vless":
+        return jsonify(**_test_vless_endpoint(
+            j.get("host"), j.get("port"), sni=j.get("sni", ""),
+            security=j.get("vless_security", "tls"), transport=j.get("vless_transport", "tcp"),
+        ))
     return jsonify(**_test_ssh_relay(
         j.get("host"), j.get("port"), j.get("sni", ""), j.get("mode", ""), j.get("payload", ""),
         ssh_user=j.get("user", ""), ssh_pass=j.get("pass", ""),

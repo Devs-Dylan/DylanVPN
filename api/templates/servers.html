@@ -15,8 +15,8 @@
   <h2>{{ 'Modifier le serveur' if e else 'Nouveau serveur VPN' }}</h2>
   {% if not e %}
   <div class="f" style="background:rgba(0,229,255,.05);border:1px dashed rgba(0,229,255,.3);border-radius:12px;padding:12px;margin-bottom:14px">
-    <label style="color:var(--ac)">📋 Coller une config brute (SSH Extracted Info / HTTP Injector / host:port@user:pass)</label>
-    <textarea id="raw-srv-in" rows="4" placeholder="Collez ici le bloc complet (NAME, HOST, PORT, USER, PASS, PAYLOAD...) ou host:port@user:pass" style="width:100%;margin-top:6px"></textarea>
+    <label style="color:var(--ac)">📋 Coller une config brute (SSH Extracted Info / VLESS Extracted Info / vless:// / host:port@user:pass)</label>
+    <textarea id="raw-srv-in" rows="4" placeholder="Collez ici le bloc complet (SSH ou VLESS), un lien vless://..., ou host:port@user:pass" style="width:100%;margin-top:6px"></textarea>
     <div style="display:flex;justify-content:flex-end;margin-top:8px">
       <button type="button" class="btn sec" onclick="parseRawServer()">⚡ Remplir automatiquement</button>
     </div>
@@ -26,17 +26,41 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     {% if e %}<input type="hidden" name="sid" value="{{ e.id }}">{% endif %}
     <div class="grid g2">
+      <div class="f">
+        <label>Protocole</label>
+        <select name="protocol" id="srv-proto" onchange="toggleProtoFields()">
+          <option value="ssh" {{ 'selected' if not e or (e.protocol or 'ssh') == 'ssh' else '' }}>SSH + PayloadRelay</option>
+          <option value="vless" {{ 'selected' if e and e.protocol == 'vless' else '' }}>VLESS (Xray-core)</option>
+        </select>
+      </div>
       <div class="f"><label>Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="France 1" required></div>
       <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="France" required></div>
-      <div class="f"><label>Hôte / IP du VPS</label><input name="host" value="{{ e.host if e else '' }}" placeholder="41.202.219.250" required></div>
+      <div class="f"><label>Hôte / IP / Address</label><input name="host" value="{{ e.host if e else '' }}" placeholder="41.202.219.250" required></div>
       <div class="f"><label>Port</label><input name="port" type="number" value="{{ e.port if e else 22 }}" required></div>
-      <div class="f"><label>Utilisateur SSH</label><input name="user" value="{{ e.ssh_user if e else '' }}" required></div>
-      <div class="f"><label>Mot de passe SSH</label><input name="pass" value="{{ e.ssh_pass if e else '' }}" required></div>
+      <div class="f ssh-only"><label>Utilisateur SSH</label><input name="user" value="{{ e.ssh_user if e else '' }}"></div>
+      <div class="f ssh-only"><label>Mot de passe SSH</label><input name="pass" value="{{ e.ssh_pass if e else '' }}"></div>
+      <div class="f vless-only" style="display:none"><label>UUID VLESS</label><input name="uuid" value="{{ ev.get('uuid','') or (e.ssh_user if e and e.protocol == 'vless' else '') }}" placeholder="91464e3a-7343-4f07-b2e7-5ee00bf8847c"></div>
+      <div class="f vless-only" style="display:none">
+        <label>Sécurité VLESS</label>
+        <select name="vless_security">
+          <option value="tls" {{ 'selected' if not ev or ev.get('security','tls') == 'tls' else '' }}>TLS (ON)</option>
+          <option value="none" {{ 'selected' if ev and ev.get('security') == 'none' else '' }}>Aucune (none)</option>
+        </select>
+      </div>
+      <div class="f vless-only" style="display:none">
+        <label>Transport VLESS</label>
+        <select name="vless_transport">
+          <option value="tcp" {{ 'selected' if not ev or ev.get('transport','tcp') == 'tcp' else '' }}>tcp</option>
+          <option value="ws" {{ 'selected' if ev and ev.get('transport') == 'ws' else '' }}>ws (WebSocket)</option>
+          <option value="grpc" {{ 'selected' if ev and ev.get('transport') == 'grpc' else '' }}>grpc</option>
+        </select>
+      </div>
+      <div class="f vless-only" style="display:none"><label>Path WS / ServiceName gRPC (optionnel)</label><input name="vless_path" value="{{ ev.get('path','') if ev else '' }}" placeholder="/"></div>
     </div>
     <div class="f"><label>Payload HTTP / WebSocket (optionnel)</label><input name="payload" value="{{ e.payload if e else '' }}" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"></div>
     <div class="grid g2">
       <div class="f"><label>SNI / Host (optionnel)</label><input name="sni" value="{{ e.sni if e else '' }}" placeholder="cdn.exemple.com"></div>
-      <div class="f">
+      <div class="f ssh-only">
         <label>Mode de connexion</label>
         <select name="mode">
           <option value="">Automatique (SSH ; TLS sur 443 si SNI)</option>
@@ -70,7 +94,7 @@
           <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
         </td>
         <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
-        <td><span class="m">{{ 'TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto') }}</span></td>
+        <td><span class="badge {{ 'b-gold' if s.protocol == 'vless' else '' }}">{{ 'VLESS' if s.protocol == 'vless' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span></td>
         <td>
           <span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span>
           {% if s.enabled %}
@@ -129,6 +153,13 @@
 
 {% block scripts %}
 <script>
+function toggleProtoFields(){
+  var p = document.getElementById('srv-proto').value;
+  var isVless = (p === 'vless');
+  document.querySelectorAll('.ssh-only').forEach(function(el){ el.style.display = isVless ? 'none' : ''; });
+  document.querySelectorAll('.vless-only').forEach(function(el){ el.style.display = isVless ? '' : 'none'; });
+}
+toggleProtoFields();
 function parseRawServer(){
   var raw = (document.getElementById('raw-srv-in').value || '').trim();
   if(!raw){ toast('Collez une configuration d\'abord'); return; }
@@ -137,6 +168,50 @@ function parseRawServer(){
     var m = raw.match(re);
     return m ? m[1].trim() : '';
   };
+  var vlessUri = raw.match(/vless:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+  var isVless = Boolean(vlessUri || /VLESS\s+EXTRACTED|UUID\s*:/i.test(raw));
+  if(isVless){
+    document.getElementById('srv-proto').value = 'vless';
+    toggleProtoFields();
+    var name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
+    var host = pick(/(?:ADDRESS|IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
+    var port = pick(/PORT\s*:\s*(\d+)/i);
+    var uuid = pick(/UUID\s*:\s*([^\r\n]+)/i);
+    var sni = pick(/SNI\s*:\s*([^\r\n]+)/i);
+    var trans = pick(/TRANSPORT\s*:\s*([^\r\n]+)/i).toLowerCase();
+    var sec = pick(/SECURITY\s*:\s*([^\r\n]+)/i).toLowerCase();
+    var payMatch = raw.match(/PAYLOAD\s*:\s*[\r\n]+([^\r\n]+)/i) || raw.match(/PAYLOAD\s*:\s*([^\r\n]+)/i);
+    var payload = payMatch ? payMatch[1].trim() : '';
+    if(vlessUri){
+      if(!uuid) uuid = decodeURIComponent(vlessUri[1]);
+      if(!host) host = vlessUri[2];
+      if(!port) port = vlessUri[3];
+      var qAndHash = vlessUri[4] || '';
+      var hashIdx = qAndHash.indexOf('#');
+      if(hashIdx >= 0 && !name) name = decodeURIComponent(qAndHash.slice(hashIdx + 1)).replace(/_/g, ' ').trim();
+      var qStr = hashIdx >= 0 ? qAndHash.slice(0, hashIdx) : qAndHash;
+      if(qStr.startsWith('?')){
+        var sp = new URLSearchParams(qStr.slice(1));
+        if(!sni && sp.get('sni')) sni = sp.get('sni');
+        if(!trans && sp.get('type')) trans = sp.get('type').toLowerCase();
+        if(!sec && sp.get('security')) sec = sp.get('security').toLowerCase();
+        if(sp.get('path')) form.vless_path.value = sp.get('path');
+      }
+    }
+    if(name) form.name.value = name;
+    if(!form.country.value) form.country.value = 'CM';
+    if(host) form.host.value = host;
+    form.port.value = port || '443';
+    if(uuid) form.uuid.value = uuid;
+    if(sni && !/^\(vide/i.test(sni)) form.sni.value = sni;
+    if(trans && ['tcp','ws','grpc'].indexOf(trans) >= 0) form.vless_transport.value = trans;
+    if(sec && ['tls','none'].indexOf(sec) >= 0) form.vless_security.value = sec;
+    if(payload) form.payload.value = payload;
+    toast('VLESS détecté et rempli — vérifiez et enregistrez !');
+    return;
+  }
+  document.getElementById('srv-proto').value = 'ssh';
+  toggleProtoFields();
   var name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
   var host = pick(/(?:IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
   var port = pick(/PORT\s*:\s*(\d+)/i);
@@ -170,16 +245,20 @@ function testRawServer(btn){
   var form = document.getElementById('srv-form');
   var box = document.getElementById('raw-test-res');
   var old = btn.textContent; btn.textContent = '⏳ Test en cours...';
-  box.style.display = 'block'; box.style.color = 'var(--mut)'; box.textContent = 'Connexion et test du payload/SSH...';
+  box.style.display = 'block'; box.style.color = 'var(--mut)'; box.textContent = 'Connexion et test en cours...';
   fetch('/servers/test-raw', {
     method: 'POST',
     credentials: 'same-origin',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
+      protocol: form.protocol.value,
       host: form.host.value,
       port: form.port.value,
       user: form.user.value,
       pass: form.pass.value,
+      uuid: form.uuid.value,
+      vless_security: form.vless_security.value,
+      vless_transport: form.vless_transport.value,
       sni: form.sni.value,
       mode: form.mode.value,
       payload: form.payload.value
