@@ -406,7 +406,7 @@ const POLKIT_RULE_SYS = "/etc/polkit-1/rules.d/49-devs-vpn-tun.rules";
 
 function isTunHelperInstalled() {
   try {
-    if (!fs.existsSync(TUN_BIN_SYS) || !fs.existsSync(HEV_BIN_SYS) || !fs.existsSync(POLKIT_POLICY_SYS) || !fs.existsSync(POLKIT_RULE_SYS)) {
+    if (!fs.existsSync(TUN_BIN_SYS) || !fs.existsSync(HEV_BIN_SYS) || !fs.existsSync(POLKIT_POLICY_SYS)) {
       return false;
     }
     const content = fs.readFileSync(TUN_BIN_SYS, "utf8");
