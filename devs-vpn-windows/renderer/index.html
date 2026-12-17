@@ -296,6 +296,11 @@
               Auto-reconnexion
             </label>
             <button type="button" class="btn sec" style="padding:5px 10px;font-size:12px" onclick="pingSelected()">⚡ Ping serveur</button>
+            <div style="display:inline-flex;gap:4px;align-items:center">
+              <button type="button" id="eng-auto" class="btn sec" style="padding:4px 9px;font-size:11.5px;border-color:var(--ac);color:var(--ac)" onclick="setEngine('auto')">Auto</button>
+              <button type="button" id="eng-ssh" class="btn sec" style="padding:4px 9px;font-size:11.5px" onclick="setEngine('ssh')">SSH</button>
+              <button type="button" id="eng-vless" class="btn sec" style="padding:4px 9px;font-size:11.5px" onclick="setEngine('vless')">Xray-core</button>
+            </div>
             <span id="vpn-ip-lbl" class="mono" style="font-size:12px;color:var(--ac)"></span>
           </div>
         </div>
@@ -791,7 +796,19 @@
       return false;
     }
     let connectingUi = false;
-    async function toggleConnect(){
+    async function setEngine(m){
+  ['auto','ssh','vless'].forEach((k) => {
+    const b = document.getElementById('eng-' + k);
+    if(b){
+      b.style.borderColor = (k === m) ? 'var(--ac)' : '';
+      b.style.color = (k === m) ? 'var(--ac)' : '';
+    }
+  });
+  try{ localStorage.setItem('devs_engine', m); }catch{}
+  if(window.devsVpn && window.devsVpn.setEngineMode) window.devsVpn.setEngineMode(m);
+}
+try{ const _se = localStorage.getItem('devs_engine'); if(_se) setEngine(_se); }catch{}
+function toggleConnect(){
       if(connectingUi) return;
       if(state.connected){
         await window.devsVpn.disconnect();

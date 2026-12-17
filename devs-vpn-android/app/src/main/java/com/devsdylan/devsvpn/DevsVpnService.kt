@@ -35,6 +35,7 @@ class DevsVpnService : VpnService() {
         @Volatile var txBytes: Long = 0L
         @Volatile var downBps: Long = 0L
         @Volatile var upBps: Long = 0L
+        @Volatile var engineMode: String = "auto"
 
         var onLog: ((String, String) -> Unit)? = null
         var onStateChange: ((Boolean, Long?, String) -> Unit)? = null
@@ -346,17 +347,24 @@ class DevsVpnService : VpnService() {
                 }
             }
             scanActiveNetwork()
+            val eng = engineMode
+            val engEps = if (eng == "ssh" || eng == "vless") {
+                val f = endpoints.filter { (_, ep) -> ep.optString("protocol", "ssh").lowercase() == eng }
+                if (f.isEmpty()) throw IllegalStateException(if (eng == "vless") "Aucun serveur Xray-core (VLESS) disponible" else "Aucun serveur SSH disponible")
+                log("⚙️ Moteur : ${if (eng == "vless") "Xray-core" else "SSH"} (${f.size} serveur(s))", "info")
+                f
+            } else endpoints
             val detectedCarrier = detectCarrier()
             val poolEps = if (detectedCarrier != "all") {
-                val matched = endpoints.filter { (_, ep) ->
+                val matched = engEps.filter { (_, ep) ->
                     val c = ep.optString("carrier", "all").lowercase()
                     c == detectedCarrier || c == "all" || c.isEmpty()
                 }
                 if (matched.isNotEmpty()) {
                     log("📡 Opérateur détecté : ${detectedCarrier.uppercase()} (${matched.size} serveur(s))", "info")
                     matched
-                } else endpoints
-            } else endpoints
+                } else engEps
+            } else engEps
 
             val rankedArr = entryObj?.optJSONArray("rankedEps")
             val activeEps = mutableListOf<Pair<Boolean, JSONObject>>()

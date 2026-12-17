@@ -227,6 +227,11 @@
         <button id="home-ping-btn" class="pill" style="color:var(--ac)" onclick="pingSel()">⚡ Ping</button>
         <button id="home-sync-btn" class="pill" style="color:var(--txt)" onclick="manualSync()">↻ Sync</button>
       </div>
+      <div class="pill-row" style="margin-top:8px">
+        <button id="eng-auto" class="pill" style="border-color:var(--ac);color:var(--ac)" onclick="setEngine('auto')">Auto</button>
+        <button id="eng-ssh" class="pill" onclick="setEngine('ssh')">SSH</button>
+        <button id="eng-vless" class="pill" onclick="setEngine('vless')">Xray-core</button>
+      </div>
     </div>
 
     <div class="card">
@@ -643,7 +648,19 @@
       AndroidVpn.pingServer(cid);
     }
     function delCfg(cid){const r=JSON.parse(AndroidVpn.deleteConfig(cid));state.configs=r.configs||[];state.activeCid=r.activeCid;renderConfigs();}
-    function toggleConnect(){
+    function setEngine(m){
+  ['auto','ssh','vless'].forEach(function(k){
+    var b=document.getElementById('eng-'+k);
+    if(b){
+      b.style.borderColor=(k===m)?'var(--ac)':'';
+      b.style.color=(k===m)?'var(--ac)':'';
+    }
+  });
+  try{ localStorage.setItem('devs_engine', m); }catch(e){}
+  if(window.AndroidBridge && window.AndroidBridge.setEngineMode) window.AndroidBridge.setEngineMode(m);
+}
+try{ var _se=localStorage.getItem('devs_engine'); if(_se) setEngine(_se); }catch(e){}
+function toggleConnect(){
       if(state.connected) AndroidVpn.disconnect();
       else {
         if(!state.activeCid&&state.configs.length) state.activeCid=state.configs[0].cid;

@@ -486,6 +486,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setEngineMode(mode: String) {
+            DevsVpnService.engineMode = when (mode.lowercase()) {
+                "ssh" -> "ssh"
+                "vless" -> "vless"
+                else -> "auto"
+            }
+        }
+
+        @JavascriptInterface
         fun deleteConfig(cid: Long): String {
             val st = ConfigStore.load(this@MainActivity)
             val arr = st.optJSONArray("configs") ?: JSONArray()

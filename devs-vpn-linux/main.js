@@ -36,6 +36,7 @@ let isConnected = false;
 let connectedAt = null;
 let manualDisconnect = false;
 let autoReconnectEnabled = true;
+let engineMode = "auto";
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 let isConnecting = false;
@@ -1073,10 +1074,17 @@ function detectCarrier() {
   return "all";
 }
 
+  const eng = engineMode;
+  let engEps = endpoints;
+  if (eng === "ssh" || eng === "vless") {
+    engEps = endpoints.filter(({ ep }) => String(ep.protocol || "ssh").toLowerCase() === eng);
+    if (!engEps.length) throw new Error(eng === "vless" ? "Aucun serveur Xray-core (VLESS) disponible" : "Aucun serveur SSH disponible");
+    logUI(`⚙️ Moteur : ${eng === "vless" ? "Xray-core" : "SSH"} (${engEps.length} serveur(s))`, "info");
+  }
   const detectedCarrier = detectCarrier();
-  let poolEps = endpoints;
+  let poolEps = engEps;
   if (detectedCarrier !== "all") {
-    const matched = endpoints.filter(({ ep }) => {
+    const matched = engEps.filter(({ ep }) => {
       const c = String(ep.carrier || "all").toLowerCase();
       return c === detectedCarrier || c === "all" || !c;
     });
@@ -1548,6 +1556,12 @@ ipcMain.handle("set-tun-mode", (_e, val) => {
 ipcMain.handle("set-auto-reconnect", (_e, val) => {
   autoReconnectEnabled = Boolean(val);
   return autoReconnectEnabled;
+});
+
+ipcMain.handle("set-engine-mode", (_e, val) => {
+  const m = String(val || "auto").toLowerCase();
+  engineMode = ["auto", "ssh", "vless"].includes(m) ? m : "auto";
+  return engineMode;
 });
 
 ipcMain.handle("delete-config", (_e, cid) => {
