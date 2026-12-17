@@ -200,8 +200,10 @@ function upsertConfig(blob, extra = {}) {
     blob,
   };
   const idx = store.configs.findIndex((c) => c.cid === cfg.cid);
-  if (idx >= 0) store.configs[idx] = { ...store.configs[idx], ...entry };
-  else store.configs.unshift(entry);
+  if (idx >= 0) {
+    const keepRank = store.configs[idx].rev === entry.rev ? store.configs[idx].rankedEps : undefined;
+    store.configs[idx] = { ...store.configs[idx], ...entry, rankedEps: keepRank };
+  } else store.configs.unshift(entry);
   if (!store.activeCid) store.activeCid = cfg.cid;
   saveStore(store);
   return entry;
@@ -678,7 +680,7 @@ function formatPayload(tpl, host, port, sni) {
     .replace(/\[ua\]/gi, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
 }
 
-function startRelay(cfg) {
+function startRelay(cfg, setGlobal = true) {
   return new Promise((resolve, reject) => {
     const portNum = Number(cfg.port);
     if (!cfg.host || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
@@ -791,8 +793,13 @@ function startRelay(cfg) {
     });
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
-      relayServer = server;
-      resolve(server.address().port);
+      const port = server.address().port;
+      if (setGlobal) {
+        relayServer = server;
+        resolve(port);
+      } else {
+        resolve({ port, close: () => { try { server.close(); } catch {} } });
+      }
     });
   });
 }
@@ -854,6 +861,81 @@ function scanActiveNetwork() {
   }
 }
 
+function epKey(ep) {
+  return `${ep.host || ""}:${Number(ep.port) || 22}:${ep.user || ""}`;
+}
+
+async function probeOneEndpoint(ep, probePort) {
+  const t0 = Date.now();
+  let tmpRelay = null;
+  let tmpSsh = null;
+  let askpassPath = null;
+  try {
+    let targetHost = ep.host;
+    let targetPort = Number(ep.port) || 22;
+    if (ep.payload || ep.sni || ep.mode === "tcp") {
+      tmpRelay = await startRelay(ep, false);
+      targetPort = tmpRelay.port;
+      targetHost = "127.0.0.1";
+    }
+    askpassPath = path.join(os.tmpdir(), `dvp-probe-${process.pid}-${probePort}.sh`);
+    fs.writeFileSync(askpassPath, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(ep.pass || "")}\n`, { mode: 0o700 });
+    const args = [
+      "-o", "StrictHostKeyChecking=no",
+      "-o", "UserKnownHostsFile=/dev/null",
+      "-o", "ExitOnForwardFailure=yes",
+      "-o", "LogLevel=ERROR",
+      "-o", "Compression=no",
+      "-o", "ConnectTimeout=8",
+      "-N", "-D", `127.0.0.1:${probePort}`,
+      "-p", String(targetPort),
+      `${ep.user}@${targetHost}`,
+    ];
+    await new Promise((resolve, reject) => {
+      let done = false;
+      const deadline = Date.now() + 10000;
+      tmpSsh = spawn("/usr/bin/ssh", args, {
+        env: { ...process.env, DISPLAY: "dummy:0", SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      tmpSsh.on("exit", () => { if (!done) { done = true; reject(new Error("exit")); } });
+      tmpSsh.on("error", (e) => { if (!done) { done = true; reject(e); } });
+      const check = () => {
+        if (done || manualDisconnect) { if (!done) { done = true; reject(new Error("abort")); } return; }
+        const s = net.connect({ host: "127.0.0.1", port: probePort }, () => {
+          s.destroy();
+          if (!done) { done = true; resolve(); }
+        });
+        s.on("error", () => {
+          s.destroy();
+          if (Date.now() > deadline) {
+            if (!done) { done = true; reject(new Error("timeout")); }
+          } else {
+            setTimeout(check, 200);
+          }
+        });
+      };
+      setTimeout(check, 250);
+    });
+    return { ep, ms: Date.now() - t0 };
+  } catch {
+    return null;
+  } finally {
+    if (tmpSsh) { try { tmpSsh.kill("SIGTERM"); } catch {} }
+    if (tmpRelay) { try { tmpRelay.close(); } catch {} }
+    if (askpassPath) { try { fs.unlinkSync(askpassPath); } catch {} }
+  }
+}
+
+async function rankAllEndpoints(endpoints) {
+  if (!endpoints.length || manualDisconnect) return [];
+  logUI(`🔍 Test de tous les serveurs (${endpoints.length})...`, "info");
+  const res = await Promise.all(endpoints.map(({ ep }, i) => probeOneEndpoint(ep, 10820 + i)));
+  const passed = res.filter(Boolean).sort((a, b) => a.ms - b.ms).map((x) => x.ep);
+  logUI(`📊 Classement : ${passed.length}/${endpoints.length} serveur(s) actif(s)`, passed.length ? "ok" : "warn");
+  return passed;
+}
+
 async function connectConfigInner(cid) {
   cleanupTunnel(false);
   scanActiveNetwork();
@@ -883,24 +965,37 @@ async function connectConfigInner(cid) {
       endpoints.push({ isBackup: true, ep: cfg.backup });
     }
   }
-  if (entry.preferredEp && endpoints.length > 1) {
-    const pIdx = endpoints.findIndex(({ ep }) => `${ep.host}:${ep.port}:${ep.user}` === entry.preferredEp);
-    if (pIdx > 0) {
-      const [chosen] = endpoints.splice(pIdx, 1);
-      endpoints.unshift({ isBackup: false, ep: chosen.ep });
+  let activeEps = [];
+  if (Array.isArray(entry.rankedEps) && entry.rankedEps.length) {
+    const byKey = new Map(endpoints.map(({ ep }) => [epKey(ep), ep]));
+    for (const k of entry.rankedEps) {
+      const found = byKey.get(k);
+      if (found) activeEps.push({ isBackup: activeEps.length > 0, ep: found });
     }
   }
-  if (preferBackup && endpoints.length > 1) {
-    const first = endpoints[0];
-    endpoints[0] = endpoints[1];
-    endpoints[1] = first;
+  if (!activeEps.length && endpoints.length > 1) {
+    const ranked = await rankAllEndpoints(endpoints);
+    if (manualDisconnect) throw new Error("Connexion annulée");
+    if (ranked.length) {
+      entry.rankedEps = ranked.map(epKey);
+      saveStore(store);
+      activeEps = ranked.map((ep, i) => ({ isBackup: i > 0, ep }));
+    }
+  }
+  if (!activeEps.length) activeEps = endpoints.slice();
+  if (preferBackup && activeEps.length > 1) {
+    const first = activeEps[0];
+    activeEps[0] = activeEps[1];
+    activeEps[1] = first;
   }
 
   let connectedEp = false;
-  let connectedEpKey = "";
   let lastEpErr = null;
-  for (let idx = 0; idx < endpoints.length; idx++) {
-    const { isBackup, ep } = endpoints[idx];
+  let attemptList = activeEps;
+  let didReRank = !Array.isArray(entry.rankedEps) || !entry.rankedEps.length;
+  while (true) {
+    for (let idx = 0; idx < attemptList.length; idx++) {
+      const { isBackup, ep } = attemptList[idx];
     if (idx > 0) {
       logUI("🔄 Basculement sur le serveur de secours...", "warn");
     }
@@ -995,13 +1090,26 @@ async function connectConfigInner(cid) {
       }
       activeIsBackup = isBackup;
       connectedEp = true;
-      connectedEpKey = `${ep.host}:${ep.port}:${ep.user}`;
       break;
     } catch (epErr) {
       lastEpErr = epErr;
       cleanupTunnel(false);
-      if (manualDisconnect || idx === endpoints.length - 1) throw epErr;
+      if (manualDisconnect) throw epErr;
     }
+  }
+  if (!connectedEp && !didReRank && endpoints.length > 1 && !manualDisconnect) {
+    didReRank = true;
+    logUI("🔄 Serveurs du classement indisponibles — nouveau test complet...", "warn");
+    const freshRanked = await rankAllEndpoints(endpoints);
+    if (manualDisconnect) throw new Error("Connexion annulée");
+    if (freshRanked.length) {
+      entry.rankedEps = freshRanked.map(epKey);
+      saveStore(store);
+      attemptList = freshRanked.map((ep, i) => ({ isBackup: i > 0, ep }));
+      continue;
+    }
+  }
+  break;
   }
   if (manualDisconnect) {
     cleanupTunnel(false);
@@ -1015,7 +1123,6 @@ async function connectConfigInner(cid) {
   activeBaseUsed = Number(entry.used || 0);
   reconnectAttempts = 0;
   store.activeCid = cid;
-  if (connectedEpKey) entry.preferredEp = connectedEpKey;
   saveStore(store);
 
   let modeLabel = "Proxy GNOME";

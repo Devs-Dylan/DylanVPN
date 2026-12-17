@@ -128,6 +128,55 @@ class DevsVpnService : VpnService() {
         if (cb != null) cb.invoke(msg, lvl) else android.util.Log.d("DevsVpn", "[$lvl] $msg")
     }
 
+    private fun epKey(ep: JSONObject): String =
+        "${ep.optString("host", "")}:${ep.optInt("port", 22)}:${ep.optString("user", "")}"
+
+    private fun rankAllEndpoints(endpoints: List<Pair<Boolean, JSONObject>>, myGen: Long): List<JSONObject> {
+        if (endpoints.isEmpty() || isCancelled(myGen)) return emptyList()
+        log("🔍 Test de tous les serveurs (${endpoints.size})...", "info")
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(8, endpoints.size))
+        val passed = java.util.Collections.synchronizedList(mutableListOf<Pair<Long, JSONObject>>())
+        val futures = endpoints.mapIndexed { idx, (_, ep) ->
+            pool.submit {
+                if (isCancelled(myGen)) return@submit
+                val epHost = ep.optString("host", "")
+                val epPort = ep.optInt("port", 22)
+                val epUser = ep.optString("user", "")
+                val epPass = ep.optString("pass", "")
+                val epPayload = ep.optString("payload", "")
+                val epSni = ep.optString("sni", "")
+                val epMode = ep.optString("mode", "tcp")
+                var tmpRelay: PayloadRelay? = null
+                try {
+                    var targetHost = epHost
+                    var targetPort = epPort
+                    if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
+                        val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { m, _ ->
+                            android.util.Log.w("DevsVpn", "ProbeRelay[$idx]: $m")
+                        }
+                        targetPort = r.start()
+                        targetHost = "127.0.0.1"
+                        tmpRelay = r
+                    }
+                    val ms = SshSocksServer.probe(this, targetHost, targetPort, epUser, epPass, 10000)
+                    passed.add(Pair(ms, ep))
+                } catch (e: Exception) {
+                    android.util.Log.w("DevsVpn", "Probe[$idx] fail: ${e.javaClass.simpleName}: ${e.message}")
+                } finally {
+                    try { tmpRelay?.stop() } catch (_: Exception) {}
+                }
+            }
+        }
+        for (f in futures) {
+            if (isCancelled(myGen)) break
+            try { f.get() } catch (_: Exception) {}
+        }
+        pool.shutdownNow()
+        val sorted = passed.sortedBy { it.first }.map { it.second }
+        log("📊 Classement : ${sorted.size}/${endpoints.size} serveur(s) actif(s)", if (sorted.isNotEmpty()) "ok" else "warn")
+        return sorted
+    }
+
     private fun connect(cid: Long, myGen: Long) {
         if (isCancelled(myGen)) return
         disconnect(notify = false)
@@ -183,76 +232,111 @@ class DevsVpnService : VpnService() {
                     endpoints.add(Pair(true, backupObj))
                 }
             }
-            val prefEp = entryObj?.optString("preferredEp", "") ?: ""
-            if (prefEp.isNotEmpty() && endpoints.size > 1) {
-                val pIdx = endpoints.indexOfFirst { (_, ep) ->
-                    "${ep.optString("host")}:${ep.optInt("port", 22)}:${ep.optString("user")}" == prefEp
-                }
-                if (pIdx > 0) {
-                    val chosen = endpoints.removeAt(pIdx)
-                    endpoints.add(0, Pair(false, chosen.second))
+            scanActiveNetwork()
+
+            val rankedArr = entryObj?.optJSONArray("rankedEps")
+            val activeEps = mutableListOf<Pair<Boolean, JSONObject>>()
+            if (rankedArr != null && rankedArr.length() > 0) {
+                val byKey = endpoints.associateBy { epKey(it.second) }
+                for (i in 0 until rankedArr.length()) {
+                    val k = rankedArr.optString(i, "")
+                    val foundEp = byKey[k]
+                    if (foundEp != null) activeEps.add(Pair(activeEps.isNotEmpty(), foundEp.second))
                 }
             }
-            if (preferBackup && endpoints.size > 1) {
-                val first = endpoints[0]
-                endpoints[0] = endpoints[1]
-                endpoints[1] = first
+            if (activeEps.isEmpty() && endpoints.size > 1) {
+                val ranked = rankAllEndpoints(endpoints, myGen)
+                if (isCancelled(myGen)) return
+                if (ranked.isNotEmpty()) {
+                    val newArr = org.json.JSONArray()
+                    for (rEp in ranked) {
+                        newArr.put(epKey(rEp))
+                        activeEps.add(Pair(activeEps.isNotEmpty(), rEp))
+                    }
+                    entryObj?.put("rankedEps", newArr)
+                    ConfigStore.save(this, store)
+                }
+            }
+            if (activeEps.isEmpty()) {
+                activeEps.addAll(endpoints)
+            }
+            if (preferBackup && activeEps.size > 1) {
+                val first = activeEps[0]
+                activeEps[0] = activeEps[1]
+                activeEps[1] = first
             }
 
-            scanActiveNetwork()
             log("Connexion en cours...", "info")
 
             var connectedSsh: SshSocksServer? = null
-            var connectedEpKey = ""
             var lastEpErr: Exception? = null
-            for (idx in endpoints.indices) {
-                if (isCancelled(myGen)) return
-                val (isBk, ep) = endpoints[idx]
-                val epHost = ep.optString("host", "")
-                val epPort = ep.optInt("port", 22)
-                val epUser = ep.optString("user", "")
-                val epPass = ep.optString("pass", "")
-                val epPayload = ep.optString("payload", "")
-                val epSni = ep.optString("sni", "")
-                val epMode = ep.optString("mode", "tcp")
-                if (idx > 0) {
-                    log("🔄 Basculement sur le serveur de secours...", "warn")
-                }
-                try {
-                    try { sshSocks?.stop() } catch (_: Exception) {}
-                    sshSocks = null
-                    try { relay?.stop() } catch (_: Exception) {}
-                    relay = null
+            var attemptList: List<Pair<Boolean, JSONObject>> = activeEps
+            var didReRank = (rankedArr == null || rankedArr.length() == 0)
 
-                    var targetHost = epHost
-                    var targetPort = epPort
-                    if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
-                        val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { m, _ ->
-                            android.util.Log.w("DevsVpn", "Relay[$idx]: $m")
+            while (true) {
+                for (idx in attemptList.indices) {
+                    if (isCancelled(myGen)) return
+                    val (isBk, ep) = attemptList[idx]
+                    val epHost = ep.optString("host", "")
+                    val epPort = ep.optInt("port", 22)
+                    val epUser = ep.optString("user", "")
+                    val epPass = ep.optString("pass", "")
+                    val epPayload = ep.optString("payload", "")
+                    val epSni = ep.optString("sni", "")
+                    val epMode = ep.optString("mode", "tcp")
+                    if (idx > 0) {
+                        log("🔄 Basculement sur le serveur de secours...", "warn")
+                    }
+                    try {
+                        try { sshSocks?.stop() } catch (_: Exception) {}
+                        sshSocks = null
+                        try { relay?.stop() } catch (_: Exception) {}
+                        relay = null
+
+                        var targetHost = epHost
+                        var targetPort = epPort
+                        if (epPayload.isNotEmpty() || epSni.isNotEmpty() || epMode == "tcp") {
+                            val r = PayloadRelay(this, epHost, epPort, epSni, epMode, epPayload) { m, _ ->
+                                android.util.Log.w("DevsVpn", "Relay[$idx]: $m")
+                            }
+                            targetPort = r.start()
+                            targetHost = "127.0.0.1"
+                            relay = r
                         }
-                        targetPort = r.start()
-                        targetHost = "127.0.0.1"
-                        relay = r
-                    }
 
-                    val ssh = SshSocksServer(this, targetHost, targetPort, epUser, epPass, SOCKS_PORT)
-                    ssh.start()
-                    sshSocks = ssh
-                    connectedSsh = ssh
-                    connectedEpKey = "$epHost:$epPort:$epUser"
-                    activeIsBackup = isBk
-                    break
-                } catch (epEx: Exception) {
-                    lastEpErr = epEx
-                    android.util.Log.w("DevsVpn", "EP[$idx] err: ${epEx.javaClass.simpleName}: ${epEx.message}")
-                    try { sshSocks?.stop() } catch (_: Exception) {}
-                    sshSocks = null
-                    try { relay?.stop() } catch (_: Exception) {}
-                    relay = null
-                    if (idx == endpoints.lastIndex) {
-                        throw epEx
+                        val ssh = SshSocksServer(this, targetHost, targetPort, epUser, epPass, SOCKS_PORT)
+                        ssh.start()
+                        sshSocks = ssh
+                        connectedSsh = ssh
+                        activeIsBackup = isBk
+                        break
+                    } catch (epEx: Exception) {
+                        lastEpErr = epEx
+                        android.util.Log.w("DevsVpn", "EP[$idx] err: ${epEx.javaClass.simpleName}: ${epEx.message}")
+                        try { sshSocks?.stop() } catch (_: Exception) {}
+                        sshSocks = null
+                        try { relay?.stop() } catch (_: Exception) {}
+                        relay = null
                     }
                 }
+                if (connectedSsh != null || didReRank || endpoints.size <= 1) {
+                    break
+                }
+                // All ranked servers failed: clear ranking and re-test all servers from panel
+                didReRank = true
+                log("🔄 Serveurs du classement indisponibles — nouveau test complet...", "warn")
+                val freshRanked = rankAllEndpoints(endpoints, myGen)
+                if (isCancelled(myGen)) return
+                if (freshRanked.isEmpty()) break
+                val newArr = org.json.JSONArray()
+                val nextList = mutableListOf<Pair<Boolean, JSONObject>>()
+                for (rEp in freshRanked) {
+                    newArr.put(epKey(rEp))
+                    nextList.add(Pair(nextList.isNotEmpty(), rEp))
+                }
+                entryObj?.put("rankedEps", newArr)
+                ConfigStore.save(this, store)
+                attemptList = nextList
             }
             if (connectedSsh == null) {
                 throw (lastEpErr ?: IllegalStateException("Impossible de joindre les serveurs"))
@@ -316,9 +400,6 @@ class DevsVpnService : VpnService() {
                 }
             } catch (_: Exception) {}
             store.put("activeCid", cid)
-            if (connectedEpKey.isNotEmpty() && entryObj != null) {
-                entryObj.put("preferredEp", connectedEpKey)
-            }
             ConfigStore.save(this, store)
 
             val nm = getSystemService(NotificationManager::class.java)

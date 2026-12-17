@@ -31,6 +31,39 @@ class SshSocksServer(
     val txCounter = AtomicLong(0L)
     @Volatile private var running = false
 
+    companion object {
+        fun probe(vpn: VpnService, host: String, port: Int, user: String, pass: String, timeoutMs: Int = 10000): Long {
+            val t0 = System.currentTimeMillis()
+            val jsch = JSch()
+            val s = jsch.getSession(user, host, port)
+            s.setPassword(pass)
+            val cfg = Properties()
+            cfg["StrictHostKeyChecking"] = "no"
+            cfg["Compression"] = "none"
+            cfg["cipher.s2c"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
+            cfg["cipher.c2s"] = "aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr,aes256-gcm@openssh.com,aes256-ctr"
+            s.setConfig(cfg)
+            s.setSocketFactory(object : SocketFactory {
+                override fun createSocket(h: String, p: Int): Socket {
+                    val sock = Socket()
+                    if (h != "127.0.0.1" && h != "localhost") vpn.protect(sock)
+                    sock.tcpNoDelay = true
+                    sock.connect(InetSocketAddress(h, p), timeoutMs)
+                    sock.soTimeout = timeoutMs
+                    return sock
+                }
+                override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
+                override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
+            })
+            try {
+                s.connect(timeoutMs)
+                return System.currentTimeMillis() - t0
+            } finally {
+                try { s.disconnect() } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun start() {
         val jsch = JSch()
         val s = jsch.getSession(user, host, port)

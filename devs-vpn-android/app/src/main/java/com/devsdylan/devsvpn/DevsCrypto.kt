@@ -185,6 +185,9 @@ object ConfigStore {
             if (!entry.has("used") || entry.optLong("used") == 0L) {
                 entry.put("used", prev.optLong("used", 0L))
             }
+            if (prev.optInt("rev", 1) == entry.optInt("rev", 1) && prev.has("rankedEps")) {
+                entry.put("rankedEps", prev.optJSONArray("rankedEps"))
+            }
             arr.put(found, entry)
         } else {
             val newArr = JSONArray().apply { put(entry) }
