@@ -99,6 +99,12 @@ CREATE TABLE IF NOT EXISTS resellers (
   max_codes INTEGER NOT NULL DEFAULT 100, enabled INTEGER NOT NULL DEFAULT 1,
   note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS admins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
+  last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS configs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL DEFAULT '',
   server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
@@ -358,11 +364,53 @@ def verify_csrf():
     return bool(expected and sent and secrets.compare_digest(expected, sent))
 
 
+_ADMINS_TBL_OK = False
+
+
+def _ensure_admins_table():
+    global _ADMINS_TBL_OK
+    if _ADMINS_TBL_OK:
+        return
+    if DATABASE_URL.startswith("sqlite:///"):
+        db().execute(
+            "CREATE TABLE IF NOT EXISTS admins ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, "
+            "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
+            "enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', "
+            "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
+        )
+    else:
+        db().execute(
+            "CREATE TABLE IF NOT EXISTS admins ("
+            "id SERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
+            "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
+            "enabled BOOLEAN NOT NULL DEFAULT TRUE, note TEXT NOT NULL DEFAULT '', "
+            "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
+        )
+    db().commit()
+    _ADMINS_TBL_OK = True
+
+
+def is_superadmin():
+    return bool(session.get("a")) and session.get("a_role", "super") == "super"
+
+
 def admin(f):
     @wraps(f)
     def w(*a, **k):
         if not session.get("a"):
             return redirect(url_for("login"))
+        return f(*a, **k)
+    return w
+
+
+def superadmin(f):
+    @wraps(f)
+    def w(*a, **k):
+        if not session.get("a"):
+            return redirect(url_for("login"))
+        if not is_superadmin():
+            return redirect(url_for("home"))
         return f(*a, **k)
     return w
 
@@ -767,8 +815,10 @@ app.jinja_env.globals.update(
     cstatus=cstatus,
     pending_orders_count=pending_orders_count,
     site_cfg=get_site_config,
+    is_superadmin=is_superadmin,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
+    ADMIN_USER=ADMIN_USER,
 )
 
 
@@ -1289,14 +1339,32 @@ def login():
             err = "Session expirée, rechargez la page."
         elif limited("l:" + ip(), 5):
             err = "Trop d'essais, patientez une minute."
-        elif (
-            secrets.compare_digest(request.form.get("u", "").strip(), ADMIN_USER)
-            and secrets.compare_digest(request.form.get("p", ""), ADMIN_PASSWORD)
-        ):
-            session.permanent = bool(request.form.get("remember"))
-            session["a"] = True
-            return redirect(url_for("home"))
         else:
+            u_in = request.form.get("u", "").strip()
+            p_in = request.form.get("p", "")
+            if secrets.compare_digest(u_in, ADMIN_USER) and secrets.compare_digest(p_in, ADMIN_PASSWORD):
+                session.permanent = bool(request.form.get("remember"))
+                session["a"] = True
+                session["a_role"] = "super"
+                session["a_id"] = 0
+                session["a_user"] = ADMIN_USER
+                session["a_name"] = ADMIN_USER
+                session.pop("impersonated_by", None)
+                return redirect(url_for("home"))
+            _ensure_admins_table()
+            adm = query_one("SELECT * FROM admins WHERE username=%s AND enabled=TRUE", (u_in.lower(),))
+            if adm and _verify_pw(p_in, adm["password_hash"]):
+                session.permanent = bool(request.form.get("remember"))
+                session["a"] = True
+                session["a_role"] = "admin"
+                session["a_id"] = adm["id"]
+                session["a_user"] = adm["username"]
+                session["a_name"] = adm["display_name"] or adm["username"]
+                session.pop("impersonated_by", None)
+                db().execute("UPDATE admins SET last_login=%s WHERE id=%s", (now(), adm["id"]))
+                audit("Connexion admin", adm["username"], "portail")
+                db().commit()
+                return redirect(url_for("home"))
             err = "Identifiant ou mot de passe incorrect"
     return render_template("login.html", err=err)
 
@@ -3186,6 +3254,103 @@ def reseller_portal():
         err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link,
         new_client=new_client, new_gb=new_gb, new_days=new_days, base=base_url(),
     )
+
+
+# ---------------------------------------------------------------------------
+# Gestion Multi-Admins (Super Admin uniquement)
+# ---------------------------------------------------------------------------
+@app.route("/admins", methods=["GET", "POST"])
+@superadmin
+def admins_mgmt():
+    _ensure_admins_table()
+    err = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("del"):
+            aid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM admins WHERE id=%s", (aid,))
+            audit("Admin supprimé", f"ID {aid}")
+            db().commit()
+            return redirect(url_for("admins_mgmt"))
+        if f.get("tog"):
+            aid = parse_int(f["tog"], 0)
+            db().execute("UPDATE admins SET enabled=NOT enabled WHERE id=%s", (aid,))
+            audit("Admin statut modifié", f"ID {aid}")
+            db().commit()
+            return redirect(url_for("admins_mgmt"))
+        if f.get("aid"):
+            aid = parse_int(f["aid"], 0)
+            dname = (f.get("display_name") or "").strip()[:60]
+            note = (f.get("note") or "").strip()[:160]
+            pw = (f.get("password") or "").strip()
+            if pw:
+                db().execute(
+                    "UPDATE admins SET display_name=%s, note=%s, password_hash=%s WHERE id=%s",
+                    (dname, note, _hash_pw(pw), aid),
+                )
+            else:
+                db().execute(
+                    "UPDATE admins SET display_name=%s, note=%s WHERE id=%s",
+                    (dname, note, aid),
+                )
+            audit("Admin modifié", f"ID {aid}", dname)
+            db().commit()
+            return redirect(url_for("admins_mgmt"))
+        uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
+        pw = (f.get("password") or "").strip()
+        dname = (f.get("display_name") or uname).strip()[:60]
+        note = (f.get("note") or "").strip()[:160]
+        if len(uname) < 3 or len(pw) < 4:
+            err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
+        elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
+            err = "Cet identifiant administrateur existe déjà."
+        else:
+            db().execute(
+                "INSERT INTO admins(username,password_hash,display_name,enabled,note,last_login,created) VALUES(%s,%s,%s,TRUE,%s,'',%s)",
+                (uname, _hash_pw(pw), dname, note, now()),
+            )
+            audit("Admin créé", uname, dname)
+            db().commit()
+            return redirect(url_for("admins_mgmt"))
+    rows = query_all("SELECT * FROM admins ORDER BY id DESC")
+    edit_id = parse_int(request.args.get("edit"), 0)
+    edit_adm = query_one("SELECT * FROM admins WHERE id=%s", (edit_id,)) if edit_id else None
+    return render_template("admins.html", rows=rows, err=err, e=edit_adm, login_url=base_url() + "login")
+
+
+@app.post("/admins/view/<int:aid>")
+@superadmin
+def admins_view(aid):
+    if not verify_csrf():
+        return "CSRF invalide", 403
+    _ensure_admins_table()
+    r = query_one("SELECT * FROM admins WHERE id=%s", (aid,))
+    if not r:
+        return redirect(url_for("admins_mgmt"))
+    session["impersonated_by"] = ADMIN_USER
+    session["a_role"] = "admin"
+    session["a_id"] = r["id"]
+    session["a_user"] = r["username"]
+    session["a_name"] = r["display_name"] or r["username"]
+    audit("Inspection admin", r["username"], f"par {ADMIN_USER}")
+    db().commit()
+    return redirect(url_for("home"))
+
+
+@app.post("/admins/exit-view")
+@admin
+def admins_exit_view():
+    if not verify_csrf():
+        return "CSRF invalide", 403
+    if session.get("impersonated_by"):
+        session["a_role"] = "super"
+        session["a_id"] = 0
+        session["a_user"] = ADMIN_USER
+        session["a_name"] = ADMIN_USER
+        session.pop("impersonated_by", None)
+    return redirect(url_for("admins_mgmt"))
 
 
 # ---------------------------------------------------------------------------

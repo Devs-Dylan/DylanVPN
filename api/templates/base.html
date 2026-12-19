@@ -423,6 +423,9 @@
       <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
       <a href="{{ url_for('groups') }}" class="{{ 'on' if request.endpoint == 'groups' }}"><span>👥</span><span>Groupes</span></a>
       <a href="{{ url_for('resellers') }}" class="{{ 'on' if request.endpoint == 'resellers' }}"><span>🤝</span><span>Revendeurs</span></a>
+      {% if is_superadmin() %}
+      <a href="{{ url_for('admins_mgmt') }}" class="{{ 'on' if request.endpoint == 'admins_mgmt' }}"><span>🛡️</span><span>Admins</span></a>
+      {% endif %}
       <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs SSH</span></a>
       <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>
       <a href="{{ url_for('backup') }}" class="{{ 'on' if request.endpoint == 'backup' }}"><span>💾</span><span>Backup & Annonces</span></a>
@@ -431,15 +434,24 @@
       <a href="{{ url_for('reseller_login') }}" target="_blank"><span>🏪</span><span>Portail Revendeur</span></a>
     </nav>
     <div class="user">
-      <div class="av">D</div>
+      <div class="av">{{ (session.get('a_name') or ADMIN_USER)[:1]|upper }}</div>
       <div>
-        <b style="font-size:13.5px;display:block">Devs-Dylan</b>
-        <span class="pill">Admin · v{{ SITE_VERSION }}</span>
+        <b style="font-size:13.5px;display:block">{{ session.get('a_name') or ADMIN_USER }}</b>
+        <span class="pill">{{ 'Super Admin' if is_superadmin() else 'Admin' }} · v{{ SITE_VERSION }}</span>
       </div>
       <a href="{{ url_for('logout') }}" title="Déconnexion">Quitter</a>
     </div>
   </aside>
   <div class="mw">
+    {% if session.get('impersonated_by') %}
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 18px;background:linear-gradient(90deg,rgba(245,158,11,.18),rgba(239,68,68,.16));border-bottom:1px solid rgba(245,158,11,.45);font-size:13px">
+      <span>👁 Vous consultez l'espace de <b>{{ session.get('a_name') }}</b> (<span class="mono">@{{ session.get('a_user') }}</span>) en mode Super Admin.</span>
+      <form method="post" action="{{ url_for('admins_exit_view') }}" style="margin:0">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="ib" style="background:rgba(245,158,11,.22);border-color:rgba(245,158,11,.5);color:#fef3c7">← Revenir Super Admin</button>
+      </form>
+    </div>
+    {% endif %}
     <header class="top">
       <button class="ib" onclick="menu(1)">☰</button>
       <div class="tb"><div class="logo">&lt;/&gt;</div>{{ BRAND_NAME }}</div>
