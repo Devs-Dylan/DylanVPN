@@ -47,6 +47,8 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=os.environ.get("VERCEL") == "1",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=90),
+    SESSION_REFRESH_EACH_REQUEST=True,
 )
 
 SITE_VERSION = "1.3.0"
@@ -1279,6 +1281,8 @@ def api_stats():
 # ---------------------------------------------------------------------------
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    if request.method == "GET" and session.get("a"):
+        return redirect(url_for("home"))
     err = ""
     if request.method == "POST":
         if not verify_csrf():
@@ -1289,6 +1293,7 @@ def login():
             secrets.compare_digest(request.form.get("u", "").strip(), ADMIN_USER)
             and secrets.compare_digest(request.form.get("p", ""), ADMIN_PASSWORD)
         ):
+            session.permanent = bool(request.form.get("remember"))
             session["a"] = True
             return redirect(url_for("home"))
         else:
@@ -2985,6 +2990,8 @@ def resellers():
 
 @app.route("/reseller/login", methods=["GET", "POST"])
 def reseller_login():
+    if request.method == "GET" and session.get("reseller_id"):
+        return redirect(url_for("reseller_portal"))
     err = ""
     if request.method == "POST":
         if not verify_csrf():
@@ -2996,6 +3003,7 @@ def reseller_login():
             pw = request.form.get("p") or ""
             r = query_one("SELECT * FROM resellers WHERE username=%s AND enabled=TRUE", (u,))
             if r and _verify_pw(pw, r["password_hash"]):
+                session.permanent = bool(request.form.get("remember"))
                 session["reseller_id"] = r["id"]
                 return redirect(url_for("reseller_portal"))
             err = "Identifiants revendeur invalides ou compte désactivé."
