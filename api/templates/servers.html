@@ -15,8 +15,8 @@
   <h2>{{ 'Modifier le serveur' if e else 'Nouveau serveur VPN' }}</h2>
   {% if not e %}
   <div class="f" style="background:rgba(0,229,255,.05);border:1px dashed rgba(0,229,255,.3);border-radius:12px;padding:12px;margin-bottom:14px">
-    <label style="color:var(--ac)">📋 Coller une config brute (SSH Extracted Info / VLESS Extracted Info / vless:// / host:port@user:pass)</label>
-    <textarea id="raw-srv-in" rows="4" placeholder="Collez ici le bloc complet (SSH ou VLESS), un lien vless://..., ou host:port@user:pass" style="width:100%;margin-top:6px"></textarea>
+    <label style="color:var(--ac)">📋 Coller une config brute (vmess://, vless://, trojan://, ss://, hy2://, socks://, WireGuard, SSH/VLESS Info)</label>
+    <textarea id="raw-srv-in" rows="4" placeholder="Collez ici un lien vmess://..., vless://..., trojan://..., ss://..., hy2://..., socks://..., un bloc WireGuard, ou un bloc SSH/VLESS" style="width:100%;margin-top:6px"></textarea>
     <div style="display:flex;justify-content:flex-end;margin-top:8px">
       <button type="button" class="btn sec" onclick="parseRawServer()">⚡ Remplir automatiquement</button>
     </div>
@@ -25,12 +25,20 @@
   <form method="post" id="srv-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     {% if e %}<input type="hidden" name="sid" value="{{ e.id }}">{% endif %}
+    {% set cur_proto = (e.protocol or 'ssh') if e else 'ssh' %}
     <div class="grid g2">
       <div class="f">
         <label>Protocole</label>
         <select name="protocol" id="srv-proto" onchange="toggleProtoFields()">
-          <option value="ssh" {{ 'selected' if not e or (e.protocol or 'ssh') == 'ssh' else '' }}>SSH + PayloadRelay</option>
-          <option value="vless" {{ 'selected' if e and e.protocol == 'vless' else '' }}>VLESS (Xray-core)</option>
+          <option value="ssh" {{ 'selected' if cur_proto == 'ssh' else '' }}>SSH + PayloadRelay</option>
+          <option value="vmess" {{ 'selected' if cur_proto == 'vmess' else '' }}>VMess (Xray-core)</option>
+          <option value="vless" {{ 'selected' if cur_proto == 'vless' else '' }}>VLESS (Xray-core)</option>
+          <option value="trojan" {{ 'selected' if cur_proto == 'trojan' else '' }}>Trojan (Xray-core)</option>
+          <option value="shadowsocks" {{ 'selected' if cur_proto == 'shadowsocks' else '' }}>Shadowsocks (SS)</option>
+          <option value="hysteria2" {{ 'selected' if cur_proto in ('hysteria2', 'hysteria') else '' }}>Hysteria2</option>
+          <option value="wireguard" {{ 'selected' if cur_proto == 'wireguard' else '' }}>WireGuard</option>
+          <option value="socks" {{ 'selected' if cur_proto == 'socks' else '' }}>SOCKS5</option>
+          <option value="http" {{ 'selected' if cur_proto == 'http' else '' }}>HTTP Proxy</option>
         </select>
       </div>
       <div class="f">
@@ -42,39 +50,134 @@
           <option value="camtel" {{ 'selected' if e and e.carrier == 'camtel' else '' }}>🔵 Camtel uniquement / priorité</option>
         </select>
       </div>
-      <div class="f"><label>Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="France 1" required></div>
-      <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="France" required></div>
-      <div class="f"><label>Hôte / IP / Address</label><input name="host" value="{{ e.host if e else '' }}" placeholder="41.202.219.250" required></div>
+      <div class="f"><label>Remarks / Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="serveur MTN Hacker pro" required></div>
+      <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="DE / CM" required></div>
+      <div class="f"><label>Address / Hôte / IP</label><input name="host" value="{{ e.host if e else '' }}" placeholder="de-2.stunnel.cc" required></div>
       <div class="f"><label>Port</label><input name="port" type="number" value="{{ e.port if e else 22 }}" required></div>
-      <div class="f ssh-only"><label>Utilisateur SSH</label><input name="user" value="{{ e.ssh_user if e else '' }}"></div>
-      <div class="f ssh-only"><label>Mot de passe SSH</label><input name="pass" value="{{ e.ssh_pass if e else '' }}"></div>
-      <div class="f vless-only" style="display:none"><label>UUID VLESS</label><input name="uuid" value="{{ ev.get('uuid','') or (e.ssh_user if e and e.protocol == 'vless' else '') }}" placeholder="91464e3a-7343-4f07-b2e7-5ee00bf8847c"></div>
-      <div class="f vless-only" style="display:none">
-        <label>Sécurité VLESS</label>
-        <select name="vless_security">
-          <option value="tls" {{ 'selected' if not ev or ev.get('security','tls') == 'tls' else '' }}>TLS (ON)</option>
-          <option value="none" {{ 'selected' if ev and ev.get('security') == 'none' else '' }}>Aucune (none)</option>
+
+      <div class="f ssh-auth-only"><label>Utilisateur</label><input name="user" value="{{ e.ssh_user if e else '' }}"></div>
+      <div class="f ssh-auth-only"><label>Mot de passe</label><input name="pass" value="{{ e.ssh_pass if e else '' }}"></div>
+
+      <div class="f uuid-only" style="display:none"><label>UUID (VLESS / VMess)</label><input name="uuid" value="{{ ev.get('uuid','') or (e.ssh_user if e and cur_proto in ('vless','vmess') else '') }}" placeholder="31303120-3439-4035-b020-353020343920"></div>
+      <div class="f uuid-only" style="display:none">
+        <label>Encryption</label>
+        {% set cur_enc = ev.get('encryption', 'auto' if cur_proto == 'vmess' else 'none') if ev else 'none' %}
+        <select name="vless_enc">
+          <option value="none" {{ 'selected' if cur_enc == 'none' else '' }}>none</option>
+          <option value="auto" {{ 'selected' if cur_enc == 'auto' else '' }}>auto</option>
+          <option value="aes-128-gcm" {{ 'selected' if cur_enc == 'aes-128-gcm' else '' }}>aes-128-gcm</option>
+          <option value="chacha20-poly1305" {{ 'selected' if cur_enc == 'chacha20-poly1305' else '' }}>chacha20-poly1305</option>
+          <option value="zero" {{ 'selected' if cur_enc == 'zero' else '' }}>zero</option>
         </select>
       </div>
-      <div class="f vless-only" style="display:none">
-        <label>Transport VLESS</label>
+      <div class="f vmess-only" style="display:none"><label>AlterId (VMess)</label><input name="vmess_alter_id" type="number" value="{{ ev.get('alterId', 0) if ev else 0 }}" min="0"></div>
+      <div class="f vless-flow-only" style="display:none"><label>Flow VLESS (optionnel)</label><input name="vless_flow" value="{{ ev.get('flow','') if ev else '' }}" placeholder="xtls-rprx-vision"></div>
+
+      <div class="f v2pass-only" style="display:none"><label>Mot de passe / Clé (Trojan / SS / Hy2)</label><input name="v2_pass" value="{{ ev.get('password','') or (e.ssh_pass if e and cur_proto in ('trojan','shadowsocks','hysteria2','hysteria') else '') }}" placeholder="mot-de-passe"></div>
+      <div class="f ss-only" style="display:none">
+        <label>Méthode Shadowsocks</label>
+        {% set cur_method = ev.get('method','aes-256-gcm') if ev else 'aes-256-gcm' %}
+        <select name="ss_method">
+          <option value="aes-256-gcm" {{ 'selected' if cur_method == 'aes-256-gcm' else '' }}>aes-256-gcm</option>
+          <option value="aes-128-gcm" {{ 'selected' if cur_method == 'aes-128-gcm' else '' }}>aes-128-gcm</option>
+          <option value="chacha20-ietf-poly1305" {{ 'selected' if cur_method == 'chacha20-ietf-poly1305' else '' }}>chacha20-ietf-poly1305</option>
+          <option value="2022-blake3-aes-128-gcm" {{ 'selected' if cur_method == '2022-blake3-aes-128-gcm' else '' }}>2022-blake3-aes-128-gcm</option>
+          <option value="2022-blake3-aes-256-gcm" {{ 'selected' if cur_method == '2022-blake3-aes-256-gcm' else '' }}>2022-blake3-aes-256-gcm</option>
+        </select>
+      </div>
+
+      <div class="f wg-only" style="display:none"><label>Clé privée WireGuard (PrivateKey)</label><input name="wg_priv" value="{{ ev.get('wgPriv','') if ev else '' }}"></div>
+      <div class="f wg-only" style="display:none"><label>Clé publique Peer (PublicKey)</label><input name="wg_pub" value="{{ ev.get('wgPub','') if ev else '' }}"></div>
+      <div class="f wg-only" style="display:none"><label>Adresse locale WireGuard</label><input name="wg_addr" value="{{ ev.get('wgAddr','10.0.0.2/32') if ev else '10.0.0.2/32' }}" placeholder="10.0.0.2/32"></div>
+
+      <div class="f stream-only" style="display:none">
+        <label>Transport</label>
+        {% set cur_trans = ev.get('transport','tcp') if ev else 'tcp' %}
         <select name="vless_transport">
-          <option value="tcp" {{ 'selected' if not ev or ev.get('transport','tcp') == 'tcp' else '' }}>tcp</option>
-          <option value="ws" {{ 'selected' if ev and ev.get('transport') == 'ws' else '' }}>ws (WebSocket)</option>
-          <option value="grpc" {{ 'selected' if ev and ev.get('transport') == 'grpc' else '' }}>grpc</option>
+          <option value="tcp" {{ 'selected' if cur_trans == 'tcp' else '' }}>tcp</option>
+          <option value="ws" {{ 'selected' if cur_trans == 'ws' else '' }}>ws (WebSocket)</option>
+          <option value="grpc" {{ 'selected' if cur_trans == 'grpc' else '' }}>grpc</option>
+          <option value="httpupgrade" {{ 'selected' if cur_trans == 'httpupgrade' else '' }}>httpupgrade</option>
+          <option value="xhttp" {{ 'selected' if cur_trans == 'xhttp' else '' }}>xhttp</option>
+          <option value="kcp" {{ 'selected' if cur_trans == 'kcp' else '' }}>kcp</option>
         </select>
       </div>
-      <div class="f vless-only" style="display:none"><label>Path WS / ServiceName gRPC (optionnel)</label><input name="vless_path" value="{{ ev.get('path','') if ev else '' }}" placeholder="/"></div>
+      <div class="f stream-only" style="display:none"><label>Host (e.g. google.com)</label><input name="vless_host" value="{{ ev.get('host_hdr','') if ev else '' }}" placeholder="de-2.stunnel.cc"></div>
+      <div class="f stream-only" style="display:none"><label>Path / ServiceName gRPC</label><input name="vless_path" value="{{ ev.get('path','') if ev else '' }}" placeholder="/ws"></div>
+      <div class="f stream-only" style="display:none">
+        <label>Security</label>
+        {% set cur_sec = ev.get('security','tls') if ev else 'tls' %}
+        <select name="vless_security" id="srv-sec" onchange="toggleProtoFields()">
+          <option value="tls" {{ 'selected' if cur_sec == 'tls' else '' }}>tls</option>
+          <option value="reality" {{ 'selected' if cur_sec == 'reality' else '' }}>reality</option>
+          <option value="none" {{ 'selected' if cur_sec == 'none' else '' }}>none</option>
+        </select>
+      </div>
     </div>
-    <div class="f"><label>Payload HTTP / WebSocket (optionnel)</label><input name="payload" value="{{ e.payload if e else '' }}" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"></div>
+
+    <div class="f ssh-only"><label>Payload HTTP / WebSocket (optionnel)</label><input name="payload" value="{{ e.payload if e else '' }}" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"></div>
+
     <div class="grid g2">
-      <div class="f"><label>SNI / Host (optionnel)</label><input name="sni" value="{{ e.sni if e else '' }}" placeholder="cdn.exemple.com"></div>
+      <div class="f"><label>SNI (optionnel)</label><input name="sni" value="{{ e.sni if e else '' }}" placeholder="mtnplay.com"></div>
       <div class="f ssh-only">
         <label>Mode de connexion</label>
         <select name="mode">
           <option value="">Automatique (SSH ; TLS sur 443 si SNI)</option>
           <option value="tcp" {{ 'selected' if e and e.mode == 'tcp' else '' }}>TCP Payload direct (sans TLS)</option>
         </select>
+      </div>
+      <div class="f stream-only" style="display:none">
+        <label>Fingerprint</label>
+        {% set cur_fp = ev.get('fp','') if ev else '' %}
+        <select name="vless_fp">
+          <option value="" {{ 'selected' if not cur_fp else '' }}>(défaut)</option>
+          <option value="chrome" {{ 'selected' if cur_fp == 'chrome' else '' }}>chrome</option>
+          <option value="firefox" {{ 'selected' if cur_fp == 'firefox' else '' }}>firefox</option>
+          <option value="safari" {{ 'selected' if cur_fp == 'safari' else '' }}>safari</option>
+          <option value="ios" {{ 'selected' if cur_fp == 'ios' else '' }}>ios</option>
+          <option value="android" {{ 'selected' if cur_fp == 'android' else '' }}>android</option>
+          <option value="edge" {{ 'selected' if cur_fp == 'edge' else '' }}>edge</option>
+          <option value="random" {{ 'selected' if cur_fp == 'random' else '' }}>random</option>
+          <option value="randomized" {{ 'selected' if cur_fp == 'randomized' else '' }}>randomized</option>
+        </select>
+      </div>
+      <div class="f stream-only" style="display:none">
+        <label>ALPN</label>
+        {% set cur_alpn = ev.get('alpn','') if ev else '' %}
+        <select name="vless_alpn">
+          <option value="" {{ 'selected' if not cur_alpn else '' }}>(défaut)</option>
+          <option value="h2,http/1.1" {{ 'selected' if cur_alpn == 'h2,http/1.1' else '' }}>h2,http/1.1</option>
+          <option value="h2" {{ 'selected' if cur_alpn == 'h2' else '' }}>h2</option>
+          <option value="http/1.1" {{ 'selected' if cur_alpn == 'http/1.1' else '' }}>http/1.1</option>
+          <option value="h3" {{ 'selected' if cur_alpn == 'h3' else '' }}>h3</option>
+        </select>
+      </div>
+      <div class="f stream-only" style="display:none"><label>Pinned Cert SHA-256 (optionnel)</label><input name="pinned_sha256" value="{{ ev.get('pinnedSha256','') if ev else '' }}" placeholder=""></div>
+      <div class="f stream-only" style="display:none"><label>Verify Cert By Name (optionnel)</label><input name="verify_cert_name" value="{{ ev.get('verifyCertName','') if ev else '' }}" placeholder=""></div>
+    </div>
+
+    <div class="grid g2 reality-only" style="display:none">
+      <div class="f"><label>PublicKey (Reality pbk)</label><input name="vless_pbk" value="{{ ev.get('pbk','') if ev else '' }}"></div>
+      <div class="f"><label>ShortId (Reality sid)</label><input name="vless_sid" value="{{ ev.get('sid','') if ev else '' }}"></div>
+      <div class="f"><label>SpiderX (Reality spx)</label><input name="vless_spx" value="{{ ev.get('spx','/') if ev else '/' }}" placeholder="/"></div>
+    </div>
+
+    <div class="f stream-only" style="display:none">
+      <label>FinalMask (JSON, optionnel)</label>
+      <textarea name="finalmask" rows="2" placeholder='{"type": "..."}'>{{ ev.get('finalmask','') if ev else '' }}</textarea>
+    </div>
+
+    <div class="grid g2 xray-only" style="display:none">
+      <div class="f"><label>DNS personnalisé (optionnel)</label><input name="vless_dns" value="{{ ev.get('dns','') if ev else '' }}" placeholder="1.1.1.1, 8.8.8.8"></div>
+      <div class="f" style="display:flex;align-items:center;gap:16px;padding-top:18px;flex-wrap:wrap">
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" name="allow_insecure" value="1" {{ 'checked' if (ev and ev.get('allowInsecure')) else '' }} style="width:auto;margin:0">
+          🔓 Allow Insecure (TLS)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" name="anti_dpi" value="1" {{ 'checked' if (ev and ev.get('antiDpi')) else '' }} style="width:auto;margin:0">
+          🛡️ Anti-DPI Fragment
+        </label>
       </div>
     </div>
     <div class="f">
@@ -104,7 +207,8 @@
         </td>
         <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
         <td>
-          <span class="badge {{ 'b-gold' if s.protocol == 'vless' else '' }}">{{ 'VLESS' if s.protocol == 'vless' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
+          {% set sp = (s.protocol or 'ssh')|lower %}
+          <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
           <br>
           {% if s.carrier == 'orange' %}<span class="badge b-warn" style="margin-top:4px">🟠 Orange</span>
           {% elif s.carrier == 'mtn' %}<span class="badge b-gold" style="margin-top:4px">🟡 MTN</span>
@@ -170,10 +274,26 @@
 {% block scripts %}
 <script>
 function toggleProtoFields(){
-  var p = document.getElementById('srv-proto').value;
-  var isVless = (p === 'vless');
-  document.querySelectorAll('.ssh-only').forEach(function(el){ el.style.display = isVless ? 'none' : ''; });
-  document.querySelectorAll('.vless-only').forEach(function(el){ el.style.display = isVless ? '' : 'none'; });
+  var p = (document.getElementById('srv-proto').value || 'ssh').toLowerCase();
+  var secEl = document.getElementById('srv-sec');
+  var sec = secEl ? secEl.value : 'tls';
+  var isSsh = (p === 'ssh');
+  var isProxyAuth = (p === 'socks' || p === 'http');
+  var isUuid = (p === 'vless' || p === 'vmess');
+  var isV2Pass = (p === 'trojan' || p === 'shadowsocks' || p === 'hysteria2' || p === 'hysteria');
+  var isStream = (p === 'vless' || p === 'vmess' || p === 'trojan');
+  var show = function(sel, cond){ document.querySelectorAll(sel).forEach(function(el){ el.style.display = cond ? '' : 'none'; }); };
+  show('.ssh-only', isSsh);
+  show('.ssh-auth-only', isSsh || isProxyAuth);
+  show('.xray-only', !isSsh);
+  show('.uuid-only', isUuid);
+  show('.vmess-only', p === 'vmess');
+  show('.vless-flow-only', p === 'vless');
+  show('.v2pass-only', isV2Pass);
+  show('.ss-only', p === 'shadowsocks');
+  show('.wg-only', p === 'wireguard');
+  show('.stream-only', isStream);
+  show('.reality-only', isStream && sec === 'reality');
 }
 toggleProtoFields();
 function parseRawServer(){
@@ -184,24 +304,161 @@ function parseRawServer(){
     var m = raw.match(re);
     return m ? m[1].trim() : '';
   };
+  var setProto = function(p){
+    document.getElementById('srv-proto').value = p;
+    toggleProtoFields();
+  };
   if(/orange|maxit/i.test(raw)) form.carrier.value = 'orange';
   else if(/\bmtn\b|momo/i.test(raw)) form.carrier.value = 'mtn';
   else if(/camtel/i.test(raw)) form.carrier.value = 'camtel';
   else form.carrier.value = 'all';
+
+  if(/\[Interface\]/i.test(raw) && /PrivateKey\s*=/i.test(raw)){
+    setProto('wireguard');
+    var priv = pick(/PrivateKey\s*=\s*([^\r\n]+)/i);
+    var pub = pick(/PublicKey\s*=\s*([^\r\n]+)/i);
+    var addr = pick(/Address\s*=\s*([^\r\n]+)/i);
+    var ep = pick(/Endpoint\s*=\s*([^\r\n]+)/i);
+    var dns = pick(/DNS\s*=\s*([^\r\n]+)/i);
+    if(priv) form.wg_priv.value = priv;
+    if(pub) form.wg_pub.value = pub;
+    if(addr) form.wg_addr.value = addr;
+    if(dns) form.vless_dns.value = dns;
+    var epm = ep.match(/^([^:]+):(\d+)/);
+    if(epm){ form.host.value = epm[1]; form.port.value = epm[2]; }
+    if(!form.country.value) form.country.value = 'CM';
+    toast('WireGuard détecté et rempli — vérifiez et enregistrez !');
+    return;
+  }
+
+  var hyUri = raw.match(/(?:hy2|hysteria2):\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+  if(hyUri){
+    setProto('hysteria2');
+    form.v2_pass.value = decodeURIComponent(hyUri[1]);
+    form.host.value = hyUri[2];
+    form.port.value = hyUri[3];
+    if(!form.country.value) form.country.value = 'CM';
+    var qh = hyUri[4] || '';
+    var hi = qh.indexOf('#');
+    if(hi >= 0) form.name.value = decodeURIComponent(qh.slice(hi + 1)).replace(/_/g, ' ').trim();
+    var qs = hi >= 0 ? qh.slice(0, hi) : qh;
+    if(qs.startsWith('?')){
+      var sp = new URLSearchParams(qs.slice(1));
+      if(sp.get('sni')) form.sni.value = sp.get('sni');
+      if(sp.get('insecure') === '1' || sp.get('allowInsecure') === '1') form.allow_insecure.checked = true;
+    }
+    toast('Hysteria2 détecté et rempli — vérifiez et enregistrez !');
+    return;
+  }
+
+  var socksUri = raw.match(/(socks5?|https?):\/\/(?:([^:@\s]+):([^@\s]+)@)?([^:\s\/?#]+):(\d+)/i);
+  if(socksUri){
+    setProto(socksUri[1].toLowerCase().startsWith('http') ? 'http' : 'socks');
+    if(socksUri[2]) form.user.value = decodeURIComponent(socksUri[2]);
+    if(socksUri[3]) form.pass.value = decodeURIComponent(socksUri[3]);
+    form.host.value = socksUri[4];
+    form.port.value = socksUri[5];
+    if(!form.country.value) form.country.value = 'CM';
+    toast(form.protocol.value.toUpperCase() + ' détecté et rempli — vérifiez et enregistrez !');
+    return;
+  }
+
+  var vmessUri = raw.match(/vmess:\/\/([A-Za-z0-9+/=_-]+)/i);
+  if(vmessUri){
+    try {
+      var b64 = vmessUri[1].replace(/-/g, '+').replace(/_/g, '/');
+      while(b64.length % 4) b64 += '=';
+      var j = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      setProto('vmess');
+      if(j.ps) form.name.value = j.ps;
+      if(!form.country.value) form.country.value = 'CM';
+      if(j.add) form.host.value = j.add;
+      form.port.value = j.port || '443';
+      if(j.id) form.uuid.value = j.id;
+      if(j.aid !== undefined) form.vmess_alter_id.value = j.aid;
+      if(j.scy) form.vless_enc.value = j.scy;
+      if(j.host) form.vless_host.value = j.host;
+      if(j.sni) form.sni.value = j.sni; else if(j.host) form.sni.value = j.host;
+      if(j.net) form.vless_transport.value = String(j.net).toLowerCase();
+      form.vless_security.value = (j.tls === 'tls') ? 'tls' : 'none';
+      if(j.path) form.vless_path.value = j.path;
+      if(j.fp) form.vless_fp.value = j.fp;
+      if(j.alpn) form.vless_alpn.value = j.alpn;
+      if(j.allowInsecure === true || j.allowInsecure === 1 || j.allowInsecure === '1') form.allow_insecure.checked = true;
+      toggleProtoFields();
+      toast('VMess détecté et rempli — vérifiez et enregistrez !');
+      return;
+    } catch(err) {}
+  }
+
+  var trojanUri = raw.match(/trojan:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+  if(trojanUri){
+    setProto('trojan');
+    form.v2_pass.value = decodeURIComponent(trojanUri[1]);
+    form.host.value = trojanUri[2];
+    form.port.value = trojanUri[3];
+    if(!form.country.value) form.country.value = 'CM';
+    var qh = trojanUri[4] || '';
+    var hi = qh.indexOf('#');
+    if(hi >= 0) form.name.value = decodeURIComponent(qh.slice(hi + 1)).replace(/_/g, ' ').trim();
+    var qs = hi >= 0 ? qh.slice(0, hi) : qh;
+    if(qs.startsWith('?')){
+      var sp = new URLSearchParams(qs.slice(1));
+      if(sp.get('sni')) form.sni.value = sp.get('sni');
+      if(sp.get('host')) form.vless_host.value = sp.get('host');
+      if(sp.get('type')) form.vless_transport.value = sp.get('type').toLowerCase();
+      if(sp.get('security')) form.vless_security.value = sp.get('security').toLowerCase();
+      if(sp.get('path')) form.vless_path.value = sp.get('path');
+      if(sp.get('fp')) form.vless_fp.value = sp.get('fp');
+      if(sp.get('alpn')) form.vless_alpn.value = sp.get('alpn');
+      if(sp.get('allowInsecure') === '1' || sp.get('insecure') === '1') form.allow_insecure.checked = true;
+    }
+    toggleProtoFields();
+    toast('Trojan détecté et rempli — vérifiez et enregistrez !');
+    return;
+  }
+
+  var ssUri = raw.match(/ss:\/\/([^\s#]+)(?:#([^\s]*))?/i);
+  if(ssUri){
+    try {
+      setProto('shadowsocks');
+      var body = ssUri[1];
+      if(ssUri[2]) form.name.value = decodeURIComponent(ssUri[2]).replace(/_/g, ' ').trim();
+      if(!form.country.value) form.country.value = 'CM';
+      var userInfo = '', hostPort = '';
+      if(body.indexOf('@') >= 0){
+        var parts = body.split('@');
+        userInfo = atob(decodeURIComponent(parts[0]));
+        hostPort = parts[1].split('?')[0];
+      } else {
+        var dec = atob(body);
+        var atIdx = dec.lastIndexOf('@');
+        userInfo = dec.slice(0, atIdx);
+        hostPort = dec.slice(atIdx + 1);
+      }
+      var cIdx = userInfo.indexOf(':');
+      if(cIdx >= 0){
+        form.ss_method.value = userInfo.slice(0, cIdx);
+        form.v2_pass.value = userInfo.slice(cIdx + 1);
+      }
+      var hp = hostPort.match(/^([^:]+):(\d+)/);
+      if(hp){ form.host.value = hp[1]; form.port.value = hp[2]; }
+      toast('Shadowsocks détecté et rempli — vérifiez et enregistrez !');
+      return;
+    } catch(err) {}
+  }
+
   var vlessUri = raw.match(/vless:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
   var isVless = Boolean(vlessUri || /VLESS\s+EXTRACTED|UUID\s*:/i.test(raw));
   if(isVless){
-    document.getElementById('srv-proto').value = 'vless';
-    toggleProtoFields();
-    var name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
+    setProto('vless');
+    var name = pick(/(?:NAME|NOM|REMARKS)\s*:\s*([^\r\n]+)/i);
     var host = pick(/(?:ADDRESS|IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
     var port = pick(/PORT\s*:\s*(\d+)/i);
     var uuid = pick(/UUID\s*:\s*([^\r\n]+)/i);
     var sni = pick(/SNI\s*:\s*([^\r\n]+)/i);
     var trans = pick(/TRANSPORT\s*:\s*([^\r\n]+)/i).toLowerCase();
     var sec = pick(/SECURITY\s*:\s*([^\r\n]+)/i).toLowerCase();
-    var payMatch = raw.match(/PAYLOAD\s*:\s*[\r\n]+([^\r\n]+)/i) || raw.match(/PAYLOAD\s*:\s*([^\r\n]+)/i);
-    var payload = payMatch ? payMatch[1].trim() : '';
     if(vlessUri){
       if(!uuid) uuid = decodeURIComponent(vlessUri[1]);
       if(!host) host = vlessUri[2];
@@ -216,6 +473,16 @@ function parseRawServer(){
         if(!trans && sp.get('type')) trans = sp.get('type').toLowerCase();
         if(!sec && sp.get('security')) sec = sp.get('security').toLowerCase();
         if(sp.get('path')) form.vless_path.value = sp.get('path');
+        if(sp.get('host')) form.vless_host.value = sp.get('host');
+        if(sp.get('encryption')) form.vless_enc.value = sp.get('encryption');
+        if(sp.get('flow')) form.vless_flow.value = sp.get('flow');
+        if(sp.get('fp')) form.vless_fp.value = sp.get('fp');
+        if(sp.get('alpn')) form.vless_alpn.value = sp.get('alpn');
+        if(sp.get('pbk')) form.vless_pbk.value = sp.get('pbk');
+        if(sp.get('sid')) form.vless_sid.value = sp.get('sid');
+        if(sp.get('spx')) form.vless_spx.value = sp.get('spx');
+        if(sp.get('fm')) form.finalmask.value = sp.get('fm');
+        if(sp.get('allowInsecure') === '1' || sp.get('insecure') === '1') form.allow_insecure.checked = true;
       }
     }
     if(name) form.name.value = name;
@@ -224,14 +491,13 @@ function parseRawServer(){
     form.port.value = port || '443';
     if(uuid) form.uuid.value = uuid;
     if(sni && !/^\(vide/i.test(sni)) form.sni.value = sni;
-    if(trans && ['tcp','ws','grpc'].indexOf(trans) >= 0) form.vless_transport.value = trans;
-    if(sec && ['tls','none'].indexOf(sec) >= 0) form.vless_security.value = sec;
-    if(payload) form.payload.value = payload;
+    if(trans) form.vless_transport.value = trans;
+    if(sec) form.vless_security.value = sec;
+    toggleProtoFields();
     toast('VLESS détecté et rempli — vérifiez et enregistrez !');
     return;
   }
-  document.getElementById('srv-proto').value = 'ssh';
-  toggleProtoFields();
+  setProto('ssh');
   var name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
   var host = pick(/(?:IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
   var port = pick(/PORT\s*:\s*(\d+)/i);

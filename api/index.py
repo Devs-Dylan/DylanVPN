@@ -520,8 +520,63 @@ def resolve_backup_server(r, primary_s, srv_map=None):
     return best[0] if best else None
 
 
+XRAY_PROTOCOLS = ("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "wireguard", "hysteria2", "hysteria")
+_DEFAULT_PROTO_PORTS = {"ssh": 22, "shadowsocks": 8388, "wireguard": 51820, "socks": 1080, "http": 8080}
+
+
+def _parse_server_form(f):
+    proto_raw = (f.get("protocol") or "ssh").strip().lower()
+    proto = proto_raw if proto_raw in XRAY_PROTOCOLS else "ssh"
+    is_xray = proto in XRAY_PROTOCOLS
+    car_raw = (f.get("carrier") or "all").strip().lower()
+    car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
+    default_port = _DEFAULT_PROTO_PORTS.get(proto, 443)
+    port = parse_int(f.get("port"), default_port, 1, 65535)
+    if proto in ("vless", "vmess"):
+        u_val = (f.get("uuid") or f.get("user") or "").strip()
+        p_val = ""
+    elif proto == "wireguard":
+        u_val = (f.get("wg_pub") or f.get("user") or "").strip()
+        p_val = (f.get("wg_priv") or f.get("pass") or "").strip()
+    elif proto in ("trojan", "shadowsocks", "hysteria2", "hysteria"):
+        u_val = (f.get("user") or "").strip()
+        p_val = (f.get("v2_pass") or f.get("pass") or "").strip()
+    else:
+        u_val = (f.get("user") or "").strip()
+        p_val = f.get("pass") or ""
+    vcfg = ""
+    if is_xray:
+        vcfg = json.dumps({
+            "uuid": u_val if proto in ("vless", "vmess") else (f.get("uuid") or "").strip(),
+            "alterId": parse_int(f.get("vmess_alter_id"), 0, 0, 65535),
+            "security": (f.get("vless_security") or "tls").strip().lower(),
+            "transport": (f.get("vless_transport") or "tcp").strip().lower(),
+            "path": (f.get("vless_path") or "").strip(),
+            "host_hdr": (f.get("vless_host") or "").strip(),
+            "encryption": (f.get("vless_enc") or ("auto" if proto == "vmess" else "none")).strip(),
+            "flow": (f.get("vless_flow") or "").strip(),
+            "fp": (f.get("vless_fp") or "").strip(),
+            "alpn": (f.get("vless_alpn") or "").strip(),
+            "allowInsecure": bool(f.get("allow_insecure")),
+            "pinnedSha256": (f.get("pinned_sha256") or "").strip(),
+            "verifyCertName": (f.get("verify_cert_name") or "").strip(),
+            "finalmask": (f.get("finalmask") or "").strip(),
+            "pbk": (f.get("vless_pbk") or "").strip(),
+            "sid": (f.get("vless_sid") or "").strip(),
+            "spx": (f.get("vless_spx") or "/").strip(),
+            "method": (f.get("ss_method") or "aes-256-gcm").strip(),
+            "password": p_val,
+            "wgPriv": p_val if proto == "wireguard" else (f.get("wg_priv") or "").strip(),
+            "wgPub": u_val if proto == "wireguard" else (f.get("wg_pub") or "").strip(),
+            "wgAddr": (f.get("wg_addr") or "10.0.0.2/32").strip(),
+            "antiDpi": bool(f.get("anti_dpi")),
+            "dns": (f.get("vless_dns") or "").strip(),
+        })
+    return proto, car, u_val, p_val, port, vcfg
+
+
 def _srv_ep(s):
-    proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
+    proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
     carrier = (s["carrier"] if "carrier" in s.keys() else None) or "all"
     ep = {
         "protocol": proto,
@@ -534,7 +589,7 @@ def _srv_ep(s):
         "sni": s["sni"] or "",
         "mode": s["mode"] or "",
     }
-    if proto == "vless":
+    if proto in XRAY_PROTOCOLS:
         try:
             ep["vless"] = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
         except Exception:
@@ -1283,45 +1338,20 @@ def servers():
         elif f.get("sid"):
             sid = parse_int(f["sid"], 0)
             allow_fo = bool(f.get("allow_failover"))
-            proto = "vless" if f.get("protocol") == "vless" else "ssh"
-            car_raw = (f.get("carrier") or "all").strip().lower()
-            car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
-            u_val = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
-            p_val = "" if proto == "vless" else (f.get("pass") or "")
-            vcfg = json.dumps({
-                "uuid": u_val,
-                "security": (f.get("vless_security") or "tls").strip(),
-                "transport": (f.get("vless_transport") or "tcp").strip(),
-                "path": (f.get("vless_path") or "").strip(),
-                "host_hdr": (f.get("vless_host") or "").strip(),
-                "encryption": (f.get("vless_enc") or "none").strip(),
-            }) if proto == "vless" else ""
+            proto, car, u_val, p_val, p_clean, vcfg = _parse_server_form(f)
             db().execute(
                 "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
                 (
                     f["name"].strip(), f["country"].strip(), f["host"].strip(),
-                    parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535), u_val, p_val,
+                    p_clean, u_val, p_val,
                     f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, sid,
                 ),
             )
             audit("Serveur modifié", f["name"].strip(), f["host"].strip())
         else:
             allow_fo = bool(f.get("allow_failover"))
-            proto = "vless" if f.get("protocol") == "vless" else "ssh"
-            car_raw = (f.get("carrier") or "all").strip().lower()
-            car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
+            proto, car, u_clean, p_val, p_clean, vcfg = _parse_server_form(f)
             h_clean = f["host"].strip()
-            p_clean = parse_int(f.get("port"), 443 if proto == "vless" else 22, 1, 65535)
-            u_clean = (f.get("uuid") or f.get("user") or "").strip() if proto == "vless" else (f.get("user") or "").strip()
-            p_val = "" if proto == "vless" else (f.get("pass") or "")
-            vcfg = json.dumps({
-                "uuid": u_clean,
-                "security": (f.get("vless_security") or "tls").strip(),
-                "transport": (f.get("vless_transport") or "tcp").strip(),
-                "path": (f.get("vless_path") or "").strip(),
-                "host_hdr": (f.get("vless_host") or "").strip(),
-                "encryption": (f.get("vless_enc") or "none").strip(),
-            }) if proto == "vless" else ""
             existing = query_one(
                 "SELECT id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s AND COALESCE(protocol,'ssh')=%s ORDER BY id ASC LIMIT 1",
                 (h_clean, p_clean, u_clean, proto),
@@ -1682,23 +1712,30 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", ssh_user="", ssh_pa
     return last_err
 
 
-def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", timeout=6.0):
+def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", proto="vless", timeout=6.0):
     host = (host or "").strip()
-    port = parse_int(port, 443, 1, 65535)
+    proto_l = (proto or "vless").strip().lower()
+    port = parse_int(port, _DEFAULT_PROTO_PORTS.get(proto_l, 443), 1, 65535)
     if not host:
         return {"ok": False, "error": "Hôte manquant"}
+    if proto_l in ("wireguard", "hysteria2", "hysteria"):
+        try:
+            socket.getaddrinfo(host, port)
+            return {"ok": True, "ms": 1.0, "proxy": "UDP/QUIC (DNS OK)", "ssh": f"{proto_l.upper()}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
     t0 = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout) as raw:
-            if security == "tls":
+            if security in ("tls", "reality"):
                 ctx = ssl.create_default_context()
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
                 with ctx.wrap_socket(raw, server_hostname=(sni or host).strip()) as ss:
                     ms = round((time.perf_counter() - t0) * 1000, 1)
-                    return {"ok": True, "ms": ms, "proxy": f"{ss.version()} (SNI {sni or host})", "ssh": f"VLESS ({transport})"}
+                    return {"ok": True, "ms": ms, "proxy": f"{ss.version()} (SNI {sni or host})", "ssh": f"{proto_l.upper()} ({transport})"}
             ms = round((time.perf_counter() - t0) * 1000, 1)
-            return {"ok": True, "ms": ms, "proxy": "TCP direct", "ssh": f"VLESS ({transport})"}
+            return {"ok": True, "ms": ms, "proxy": "TCP direct", "ssh": f"{proto_l.upper()} ({transport})"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1709,13 +1746,13 @@ def test_saved_server(sid):
     s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass, protocol, vless_cfg FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Serveur introuvable"), 404
-    proto = (s["protocol"] if "protocol" in s.keys() else None) or "ssh"
-    if proto == "vless":
+    proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
+    if proto in XRAY_PROTOCOLS:
         try:
             vc = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
         except Exception:
             vc = {}
-        res = _test_vless_endpoint(s["host"], s["port"], sni=s["sni"] or "", security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"))
+        res = _test_vless_endpoint(s["host"], s["port"], sni=s["sni"] or "", security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"), proto=proto)
     else:
         res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"])
     ok = bool(res.get("ok"))
@@ -1732,10 +1769,11 @@ def test_saved_server(sid):
 @admin
 def test_raw_server():
     j = request.get_json(silent=True) or {}
-    if j.get("protocol") == "vless":
+    proto = (j.get("protocol") or "ssh").strip().lower()
+    if proto in XRAY_PROTOCOLS:
         return jsonify(**_test_vless_endpoint(
             j.get("host"), j.get("port"), sni=j.get("sni", ""),
-            security=j.get("vless_security", "tls"), transport=j.get("vless_transport", "tcp"),
+            security=j.get("vless_security", "tls"), transport=j.get("vless_transport", "tcp"), proto=proto,
         ))
     return jsonify(**_test_ssh_relay(
         j.get("host"), j.get("port"), j.get("sni", ""), j.get("mode", ""), j.get("payload", ""),
