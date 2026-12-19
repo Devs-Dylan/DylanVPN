@@ -177,6 +177,14 @@ class DevsVpnService : VpnService() {
                 put("tlsSettings", JSONObject().apply {
                     put("serverName", sni)
                     put("allowInsecure", true)
+                    val alpnRaw = vc.optString("alpn", "").trim()
+                    if (alpnRaw.isNotEmpty()) {
+                        val arr = org.json.JSONArray()
+                        alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { arr.put(it) }
+                        if (arr.length() > 0) put("alpn", arr)
+                    } else if (netType == "ws" || netType == "httpupgrade") {
+                        put("alpn", org.json.JSONArray().put("http/1.1"))
+                    }
                 })
             }
             if (netType == "ws") {

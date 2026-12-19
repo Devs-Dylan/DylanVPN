@@ -556,7 +556,11 @@ def _parse_server_form(f):
             "encryption": (f.get("vless_enc") or ("auto" if proto == "vmess" else "none")).strip(),
             "flow": (f.get("vless_flow") or "").strip(),
             "fp": (f.get("vless_fp") or "").strip(),
-            "alpn": (f.get("vless_alpn") or "").strip(),
+            "alpn": (f.get("vless_alpn") or "").strip() or (
+                "http/1.1" if (f.get("vless_transport") or "tcp").strip().lower() in ("ws", "httpupgrade")
+                and (f.get("vless_security") or "tls").strip().lower() == "tls"
+                else ""
+            ),
             "allowInsecure": bool(f.get("allow_insecure")),
             "pinnedSha256": (f.get("pinned_sha256") or "").strip(),
             "verifyCertName": (f.get("verify_cert_name") or "").strip(),
@@ -591,9 +595,15 @@ def _srv_ep(s):
     }
     if proto in XRAY_PROTOCOLS:
         try:
-            ep["vless"] = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
+            vcfg = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
         except Exception:
-            ep["vless"] = {}
+            vcfg = {}
+        if isinstance(vcfg, dict):
+            _tr = str(vcfg.get("transport") or "tcp").strip().lower()
+            _sec = str(vcfg.get("security") or ("tls" if int(s["port"] or 0) == 443 else "none")).strip().lower()
+            if _sec == "tls" and _tr in ("ws", "httpupgrade") and not str(vcfg.get("alpn") or "").strip():
+                vcfg["alpn"] = "http/1.1"
+        ep["vless"] = vcfg
     return ep
 
 

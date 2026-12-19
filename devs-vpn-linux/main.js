@@ -377,10 +377,14 @@ function buildXrayConfig(ep, socksPort) {
     security: security === "tls" ? "tls" : "none",
   };
   if (streamSettings.security === "tls") {
-    streamSettings.tlsSettings = {
+    const tlsObj = {
       serverName: sni,
       allowInsecure: true,
     };
+    const alpnList = String(vc.alpn || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (alpnList.length) tlsObj.alpn = alpnList;
+    else if (streamSettings.network === "ws" || streamSettings.network === "httpupgrade") tlsObj.alpn = ["http/1.1"];
+    streamSettings.tlsSettings = tlsObj;
   }
   if (streamSettings.network === "ws") {
     streamSettings.wsSettings = {
