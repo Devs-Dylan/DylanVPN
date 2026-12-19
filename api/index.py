@@ -3020,7 +3020,7 @@ def reseller_logout():
 @reseller_required
 def reseller_portal():
     res = g.reseller
-    err = new_code = new_link = None
+    err = ok_msg = new_code = new_link = new_client = new_gb = new_days = None
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
@@ -3030,45 +3030,122 @@ def reseller_portal():
             db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             audit("Revendeur révocation", res["username"], f"ID {cid}")
             db().commit()
-            return redirect(url_for("reseller_portal"))
-        cname = (f.get("client") or "").strip()[:60]
-        gb = max(0.5, parse_float(f.get("gb"), 10.0))
-        days = max(1, parse_int(f.get("days"), 30, 1, 365))
-        nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
-        qmode = "individual" if f.get("quota_mode") == "individual" else "common"
-        cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
-        rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-        cost_gb = gb * nusers if qmode == "individual" else gb
-        top2 = pick_best_servers(limit=2, ensure_fresh=True)
-        srv = top2[0] if top2 else None
-        bsrv = top2[1] if len(top2) > 1 else None
-        if not srv:
-            err = "Aucun serveur actif disponible. Contactez l'administrateur."
-        elif cur_cnt >= int(res["max_codes"] or 100):
-            err = "Limite maximale de codes atteinte pour votre compte."
-        elif cost_gb > rem_gb:
-            err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
-        else:
-            code_i = gen_code9()
-            tok_i = secrets.token_urlsafe(16)
-            exp_s = calc_expires(days, 0, 0, 0)
+            return redirect(url_for("reseller_portal", msg="Code révoqué."))
+        if f.get("pau"):
+            cid = parse_int(f["pau"], 0)
             db().execute(
-                "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
+                "UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 "
+                "WHERE id=%s AND reseller_id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                (cid, res["id"]),
             )
-            db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
-            audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")
+            audit("Revendeur pause/reprise", res["username"], f"ID {cid}")
             db().commit()
-            res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
-            new_code = code_i
-            new_link = base_url() + "c/" + tok_i
+            return redirect(url_for("reseller_portal", msg="État du client mis à jour."))
+        if f.get("ext"):
+            cid = parse_int(f["ext"], 0)
+            add_days = parse_int(f.get("add_days"), 30, 1, 365)
+            cur = query_one("SELECT expires FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur:
+                base_ts = max(int(time.time()), ts_of(cur["expires"]))
+                new_exp = datetime.fromtimestamp(base_ts + add_days * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                db().execute("UPDATE configs SET expires=%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (new_exp, cid, res["id"]))
+                audit("Revendeur prolongation", res["username"], f"ID {cid} +{add_days}j")
+                db().commit()
+                return redirect(url_for("reseller_portal", msg=f"Durée prolongée de +{add_days} jours."))
+        if f.get("addgb"):
+            cid = parse_int(f["addgb"], 0)
+            g_add = max(0.0, parse_float(f.get("gbv"), 0.0))
+            cur = query_one("SELECT max_users, quota_mode FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
+            if cur and g_add > 0:
+                cost_gb = g_add * int(cur["max_users"] or 1) if (cur["quota_mode"] or "common") == "individual" else g_add
+                if cost_gb > rem_gb:
+                    err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
+                else:
+                    db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (g_add, cid, res["id"]))
+                    db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
+                    audit("Revendeur ajout Go", res["username"], f"ID {cid} +{g_add} Go (coût {cost_gb:.1f} Go)")
+                    db().commit()
+                    return redirect(url_for("reseller_portal", msg=f"+{g_add:g} Go ajoutés au client."))
+        if f.get("reset_dev"):
+            cid = parse_int(f["reset_dev"], 0)
+            cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur:
+                db().execute("UPDATE configs SET hwid='', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+                db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
+                audit("Revendeur reset appareil", res["username"], f"ID {cid}")
+                db().commit()
+                return redirect(url_for("reseller_portal", msg="Appareils réinitialisés. Le client peut se reconnecter."))
+        if not err and "gb" in f:
+            cname = (f.get("client") or "").strip()[:60]
+            gb = max(0.5, parse_float(f.get("gb"), 10.0))
+            days = max(1, parse_int(f.get("days"), 30, 1, 365))
+            nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
+            qmode = "individual" if f.get("quota_mode") == "individual" else "common"
+            cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
+            rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
+            cost_gb = gb * nusers if qmode == "individual" else gb
+            top2 = pick_best_servers(limit=2, ensure_fresh=True)
+            srv = top2[0] if top2 else None
+            bsrv = top2[1] if len(top2) > 1 else None
+            if not srv:
+                err = "Aucun serveur actif disponible. Contactez l'administrateur."
+            elif cur_cnt >= int(res["max_codes"] or 100):
+                err = "Limite maximale de codes atteinte pour votre compte."
+            elif cost_gb > rem_gb:
+                err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
+            else:
+                code_i = gen_code9()
+                tok_i = secrets.token_urlsafe(16)
+                exp_s = calc_expires(days, 0, 0, 0)
+                db().execute(
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
+                )
+                db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
+                audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")
+                db().commit()
+                res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
+                new_code = code_i
+                new_link = base_url() + "c/" + tok_i
+                new_client = cname or res["display_name"]
+                new_gb = gb
+                new_days = days
 
-    rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 200", (res["id"],))
-    rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
+    ok_msg = (request.args.get("msg") or "").strip()[:120]
+    rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
+    now_t = int(time.time())
+    active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
+    total_clients_used = 0.0
+    for r in rows:
+        st = cstatus(r)
+        if st == "actif":
+            active_cnt += 1
+        elif st == "pause":
+            paused_cnt += 1
+        elif st == "expire":
+            expired_cnt += 1
+        elif st in ("revoque", "srvdel"):
+            revoked_cnt += 1
+        if int(r["online_ts"] or 0) >= now_t - 180 and st == "actif":
+            online_cnt += 1
+        total_clients_used += float(r["used"] or 0)
+    credit_gb = float(res["credit_gb"] or 0)
+    used_gb = float(res["used_gb"] or 0)
+    rem_gb = max(0.0, credit_gb - used_gb)
+    pct_credit = min(100.0, (rem_gb / credit_gb * 100.0)) if credit_gb > 0 else 0.0
+    max_codes = max(1, int(res["max_codes"] or 100))
+    pct_codes = min(100.0, (len(rows) / max_codes * 100.0))
     return render_template(
-        "reseller_portal.html", res=res, rows=rows, rem_gb=rem_gb,
-        err=err, new_code=new_code, new_link=new_link, base=base_url(),
+        "reseller_portal.html",
+        res=res, rows=rows, rem_gb=rem_gb, credit_gb=credit_gb, used_gb=used_gb,
+        pct_credit=pct_credit, pct_codes=pct_codes,
+        active_cnt=active_cnt, paused_cnt=paused_cnt, expired_cnt=expired_cnt,
+        revoked_cnt=revoked_cnt, online_cnt=online_cnt,
+        total_clients_used=total_clients_used,
+        err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link,
+        new_client=new_client, new_gb=new_gb, new_days=new_days, base=base_url(),
     )
 
 
