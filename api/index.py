@@ -373,6 +373,17 @@ def _ensure_admins_table():
     if _ADMINS_TBL_OK:
         return None
     try:
+        if not DATABASE_URL.startswith("sqlite:///"):
+            # Fast read-only probe so restricted app role (devs_vpn_user) skips DDL when table exists
+            try:
+                db().execute("SELECT 1 FROM devs_vpn.admins LIMIT 0")
+                _ADMINS_TBL_OK = True
+                return None
+            except Exception:
+                try:
+                    db().rollback()
+                except Exception:
+                    pass
         if DATABASE_URL.startswith("sqlite:///"):
             db().execute(
                 "CREATE TABLE IF NOT EXISTS admins ("
@@ -405,6 +416,16 @@ def _ensure_reseller_admin_col():
     if _RES_ADMIN_COL_OK:
         return None
     try:
+        if not DATABASE_URL.startswith("sqlite:///"):
+            try:
+                db().execute("SELECT admin_id FROM devs_vpn.resellers LIMIT 0")
+                _RES_ADMIN_COL_OK = True
+                return None
+            except Exception:
+                try:
+                    db().rollback()
+                except Exception:
+                    pass
         if DATABASE_URL.startswith("sqlite:///"):
             cols = [r["name"] for r in query_all("PRAGMA table_info(resellers)")]
             if "admin_id" not in cols:
