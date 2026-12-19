@@ -371,40 +371,56 @@ _RES_ADMIN_COL_OK = False
 def _ensure_admins_table():
     global _ADMINS_TBL_OK
     if _ADMINS_TBL_OK:
-        return
-    if DATABASE_URL.startswith("sqlite:///"):
-        db().execute(
-            "CREATE TABLE IF NOT EXISTS admins ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, "
-            "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
-            "enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', "
-            "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
-        )
-    else:
-        db().execute(
-            "CREATE TABLE IF NOT EXISTS admins ("
-            "id SERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
-            "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
-            "enabled BOOLEAN NOT NULL DEFAULT TRUE, note TEXT NOT NULL DEFAULT '', "
-            "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
-        )
-    db().commit()
-    _ADMINS_TBL_OK = True
+        return None
+    try:
+        if DATABASE_URL.startswith("sqlite:///"):
+            db().execute(
+                "CREATE TABLE IF NOT EXISTS admins ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, "
+                "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
+                "enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', "
+                "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
+            )
+        else:
+            db().execute(
+                "CREATE TABLE IF NOT EXISTS devs_vpn.admins ("
+                "id BIGSERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
+                "password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', "
+                "enabled BOOLEAN NOT NULL DEFAULT TRUE, note TEXT NOT NULL DEFAULT '', "
+                "last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)"
+            )
+        db().commit()
+        _ADMINS_TBL_OK = True
+        return None
+    except Exception as ex:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        return f"{type(ex).__name__}: {ex}"
 
 
 def _ensure_reseller_admin_col():
     global _RES_ADMIN_COL_OK
     if _RES_ADMIN_COL_OK:
-        return
-    if DATABASE_URL.startswith("sqlite:///"):
-        cols = [r["name"] for r in query_all("PRAGMA table_info(resellers)")]
-        if "admin_id" not in cols:
-            db().execute("ALTER TABLE resellers ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
+        return None
+    try:
+        if DATABASE_URL.startswith("sqlite:///"):
+            cols = [r["name"] for r in query_all("PRAGMA table_info(resellers)")]
+            if "admin_id" not in cols:
+                db().execute("ALTER TABLE resellers ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
+                db().commit()
+        else:
+            db().execute("ALTER TABLE devs_vpn.resellers ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
             db().commit()
-    else:
-        db().execute("ALTER TABLE resellers ADD COLUMN IF NOT EXISTS admin_id INTEGER NOT NULL DEFAULT 0")
-        db().commit()
-    _RES_ADMIN_COL_OK = True
+        _RES_ADMIN_COL_OK = True
+        return None
+    except Exception as ex:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        return f"{type(ex).__name__}: {ex}"
 
 
 def current_admin_id():
@@ -3328,61 +3344,70 @@ def reseller_portal():
 @app.route("/admins", methods=["GET", "POST"])
 @superadmin
 def admins_mgmt():
-    _ensure_admins_table()
-    err = ""
-    if request.method == "POST":
-        if not verify_csrf():
-            return "CSRF invalide", 403
-        f = request.form
-        if f.get("del"):
-            aid = parse_int(f["del"], 0)
-            db().execute("DELETE FROM admins WHERE id=%s", (aid,))
-            audit("Admin supprimé", f"ID {aid}")
-            db().commit()
-            return redirect(url_for("admins_mgmt"))
-        if f.get("tog"):
-            aid = parse_int(f["tog"], 0)
-            db().execute("UPDATE admins SET enabled=NOT enabled WHERE id=%s", (aid,))
-            audit("Admin statut modifié", f"ID {aid}")
-            db().commit()
-            return redirect(url_for("admins_mgmt"))
-        if f.get("aid"):
-            aid = parse_int(f["aid"], 0)
-            dname = (f.get("display_name") or "").strip()[:60]
-            note = (f.get("note") or "").strip()[:160]
-            pw = (f.get("password") or "").strip()
-            if pw:
-                db().execute(
-                    "UPDATE admins SET display_name=%s, note=%s, password_hash=%s WHERE id=%s",
-                    (dname, note, _hash_pw(pw), aid),
-                )
-            else:
-                db().execute(
-                    "UPDATE admins SET display_name=%s, note=%s WHERE id=%s",
-                    (dname, note, aid),
-                )
-            audit("Admin modifié", f"ID {aid}", dname)
-            db().commit()
-            return redirect(url_for("admins_mgmt"))
-        uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
-        pw = (f.get("password") or "").strip()
-        dname = (f.get("display_name") or uname).strip()[:60]
-        note = (f.get("note") or "").strip()[:160]
-        if len(uname) < 3 or len(pw) < 4:
-            err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
-        elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
-            err = "Cet identifiant administrateur existe déjà."
-        else:
-            db().execute(
-                "INSERT INTO admins(username,password_hash,display_name,enabled,note,last_login,created) VALUES(%s,%s,%s,TRUE,%s,'',%s)",
-                (uname, _hash_pw(pw), dname, note, now()),
-            )
-            audit("Admin créé", uname, dname)
-            db().commit()
-            return redirect(url_for("admins_mgmt"))
-    rows = query_all("SELECT * FROM admins ORDER BY id DESC")
-    edit_id = parse_int(request.args.get("edit"), 0)
-    edit_adm = query_one("SELECT * FROM admins WHERE id=%s", (edit_id,)) if edit_id else None
+    err = _ensure_admins_table() or ""
+    rows = []
+    edit_adm = None
+    if not err:
+        try:
+            if request.method == "POST":
+                if not verify_csrf():
+                    return "CSRF invalide", 403
+                f = request.form
+                if f.get("del"):
+                    aid = parse_int(f["del"], 0)
+                    db().execute("DELETE FROM admins WHERE id=%s", (aid,))
+                    audit("Admin supprimé", f"ID {aid}")
+                    db().commit()
+                    return redirect(url_for("admins_mgmt"))
+                if f.get("tog"):
+                    aid = parse_int(f["tog"], 0)
+                    db().execute("UPDATE admins SET enabled=NOT enabled WHERE id=%s", (aid,))
+                    audit("Admin statut modifié", f"ID {aid}")
+                    db().commit()
+                    return redirect(url_for("admins_mgmt"))
+                if f.get("aid"):
+                    aid = parse_int(f["aid"], 0)
+                    dname = (f.get("display_name") or "").strip()[:60]
+                    note = (f.get("note") or "").strip()[:160]
+                    pw = (f.get("password") or "").strip()
+                    if pw:
+                        db().execute(
+                            "UPDATE admins SET display_name=%s, note=%s, password_hash=%s WHERE id=%s",
+                            (dname, note, _hash_pw(pw), aid),
+                        )
+                    else:
+                        db().execute(
+                            "UPDATE admins SET display_name=%s, note=%s WHERE id=%s",
+                            (dname, note, aid),
+                        )
+                    audit("Admin modifié", f"ID {aid}", dname)
+                    db().commit()
+                    return redirect(url_for("admins_mgmt"))
+                uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
+                pw = (f.get("password") or "").strip()
+                dname = (f.get("display_name") or uname).strip()[:60]
+                note = (f.get("note") or "").strip()[:160]
+                if len(uname) < 3 or len(pw) < 4:
+                    err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
+                elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
+                    err = "Cet identifiant administrateur existe déjà."
+                else:
+                    db().execute(
+                        "INSERT INTO admins(username,password_hash,display_name,enabled,note,last_login,created) VALUES(%s,%s,%s,TRUE,%s,'',%s)",
+                        (uname, _hash_pw(pw), dname, note, now()),
+                    )
+                    audit("Admin créé", uname, dname)
+                    db().commit()
+                    return redirect(url_for("admins_mgmt"))
+            rows = query_all("SELECT * FROM admins ORDER BY id DESC")
+            edit_id = parse_int(request.args.get("edit"), 0)
+            edit_adm = query_one("SELECT * FROM admins WHERE id=%s", (edit_id,)) if edit_id else None
+        except Exception as ex:
+            try:
+                db().rollback()
+            except Exception:
+                pass
+            err = f"Erreur base de données : {type(ex).__name__}: {ex}"
     return render_template("admins.html", rows=rows, err=err, e=edit_adm, login_url=base_url() + "login")
 
 
