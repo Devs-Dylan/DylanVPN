@@ -3118,6 +3118,11 @@ def reseller_portal():
     now_t = int(time.time())
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
     total_clients_used = 0.0
+    low_clients = []
+    # 7-day sales chart strictly scoped to this reseller's configs
+    day_keys = [(datetime.now(tz=timezone.utc) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    day_sales_gb = {k: 0.0 for k in day_keys}
+    day_sales_cnt = {k: 0 for k in day_keys}
     for r in rows:
         st = cstatus(r)
         if st == "actif":
@@ -3130,20 +3135,54 @@ def reseller_portal():
             revoked_cnt += 1
         if int(r["online_ts"] or 0) >= now_t - 180 and st == "actif":
             online_cnt += 1
-        total_clients_used += float(r["used"] or 0)
+        used_b = float(r["used"] or 0)
+        gb_v = float(r["gb"] or 0)
+        total_clients_used += used_b
+        if st == "actif" and gb_v > 0:
+            left_pct = max(0.0, 100.0 * (gb_v * 1073741824.0 - used_b) / (gb_v * 1073741824.0))
+            if left_pct < 10.0:
+                low_clients.append({"name": r["client"] or r["code9"] or "Client", "pct": round(left_pct, 1)})
+        c_raw = r["created"]
+        c_day = ""
+        if isinstance(c_raw, (int, float)) or (isinstance(c_raw, str) and c_raw.isdigit()):
+            try:
+                c_day = datetime.fromtimestamp(int(c_raw), tz=timezone.utc).strftime("%Y-%m-%d")
+            except Exception:
+                c_day = ""
+        elif c_raw:
+            c_day = str(c_raw)[:10]
+        if c_day in day_sales_gb:
+            cost_row = gb_v * int(r["max_users"] or 1) if (r["quota_mode"] or "common") == "individual" else gb_v
+            day_sales_gb[c_day] += cost_row
+            day_sales_cnt[c_day] += 1
+
+    low_clients.sort(key=lambda x: x["pct"])
+    low_clients = low_clients[:4]
+    daily_sales = [{"label": k[5:], "gb": round(day_sales_gb[k], 1), "cnt": day_sales_cnt[k]} for k in day_keys]
+    top_clients = sorted(
+        [{"name": (r["client"] or r["code9"] or "Client")[:18], "bytes": int(r["used"] or 0)} for r in rows if int(r["used"] or 0) > 0],
+        key=lambda x: x["bytes"], reverse=True,
+    )[:6]
+
     credit_gb = float(res["credit_gb"] or 0)
     used_gb = float(res["used_gb"] or 0)
     rem_gb = max(0.0, credit_gb - used_gb)
-    pct_credit = min(100.0, (rem_gb / credit_gb * 100.0)) if credit_gb > 0 else 0.0
+    pct_credit_used = min(100.0, (used_gb / credit_gb * 100.0)) if credit_gb > 0 else 0.0
+    pct_credit = max(0.0, 100.0 - pct_credit_used)
     max_codes = max(1, int(res["max_codes"] or 100))
     pct_codes = min(100.0, (len(rows) / max_codes * 100.0))
+    pct_online = min(100.0, (online_cnt / active_cnt * 100.0)) if active_cnt > 0 else 0.0
+    used_clients_gb = total_clients_used / 1073741824.0
+    pct_real_used = min(100.0, (used_clients_gb / used_gb * 100.0)) if used_gb > 0 else 0.0
     return render_template(
         "reseller_portal.html",
         res=res, rows=rows, rem_gb=rem_gb, credit_gb=credit_gb, used_gb=used_gb,
-        pct_credit=pct_credit, pct_codes=pct_codes,
+        pct_credit=pct_credit, pct_credit_used=pct_credit_used, pct_codes=pct_codes,
+        pct_online=pct_online, pct_real_used=pct_real_used, used_clients_gb=used_clients_gb,
         active_cnt=active_cnt, paused_cnt=paused_cnt, expired_cnt=expired_cnt,
         revoked_cnt=revoked_cnt, online_cnt=online_cnt,
         total_clients_used=total_clients_used,
+        daily_sales=daily_sales, top_clients=top_clients, low_clients=low_clients,
         err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link,
         new_client=new_client, new_gb=new_gb, new_days=new_days, base=base_url(),
     )

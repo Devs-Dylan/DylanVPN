@@ -3,80 +3,71 @@
 {% block title %}Espace Revendeur · {{ sc.site_brand }}{% endblock %}
 {% block public_content %}
 <style>
-  .rp-wrap{max-width:1180px;margin:0 auto;padding:24px 18px 70px}
-  .rp-hero{
-    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;
-    padding:20px 24px;margin-bottom:20px;border-radius:18px;
-    background:linear-gradient(135deg,rgba(0,229,255,.11),rgba(108,92,231,.12) 55%,rgba(15,23,42,.92));
-    border:1px solid rgba(0,229,255,.22);box-shadow:0 16px 40px rgba(0,0,0,.32);
-  }
-  .rp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
-  .rp-kpi{
-    position:relative;overflow:hidden;padding:18px 20px;border-radius:16px;
-    background:rgba(15,23,42,.82);border:1px solid var(--line);
-    transition:transform .18s ease,border-color .18s ease;
-  }
-  .rp-kpi:hover{transform:translateY(-2px);border-color:rgba(0,229,255,.35)}
-  .rp-kpi .bar{margin-top:10px;height:6px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden}
-  .rp-kpi .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--ac),#6c5ce7)}
-  .rp-kpi.ok .bar i{background:linear-gradient(90deg,#10b981,#34d399)}
-  .rp-dot{display:inline-block;width:8px;height:8px;border-radius:999px;background:#10b981;box-shadow:0 0 8px #10b981;margin-right:6px;vertical-align:middle}
-  .rp-presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-  .rp-chip{
-    padding:7px 13px;border-radius:999px;border:1px solid var(--line);
-    background:rgba(15,23,42,.75);color:var(--txt);font-size:12.5px;font-weight:600;
-    cursor:pointer;transition:all .15s ease;
-  }
+  .rp-wrap{max-width:1240px;margin:0 auto;padding:22px 18px 70px}
+  .rp-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin-bottom:16px}
+  .xbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-bottom:18px;font-size:12.5px}
+  .xbar .pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .xpill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--mut)}
+  .xpill b{color:var(--txt)}.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .rp-gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+  .gauge-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;align-items:center;gap:16px;transition:border-color .18s ease,transform .18s ease}
+  .gauge-card:hover{border-color:rgba(0,229,255,.35);transform:translateY(-2px)}
+  .donut{position:relative;width:72px;height:72px;flex:none}
+  .donut svg{width:72px;height:72px;transform:rotate(-90deg)}
+  .donut circle.bg{fill:none;stroke:var(--card2);stroke-width:8}
+  .donut circle.fg{fill:none;stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .5s ease}
+  .donut span{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:13px}
+  .gmeta small{color:var(--mut);text-transform:uppercase;letter-spacing:1px;font-size:10.5px;font-weight:700;display:block}
+  .gmeta b{font-size:21px;display:block;margin:2px 0}.gmeta em{font-style:normal;color:var(--mut);font-size:12px}
+  .rp-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px}
+  .rp-mid{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-bottom:18px}
+  .chart-box{width:100%;height:190px}.chart-box svg{width:100%;height:100%;overflow:visible}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;font-size:13px}.srow:last-child{margin-bottom:0}
+  .sbar{flex:1;height:8px;border-radius:8px;background:var(--card2);overflow:hidden}.sbar i{display:block;height:100%;border-radius:8px}
+  .rp-presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+  .rp-chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(15,23,42,.75);color:var(--txt);font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s ease}
   .rp-chip:hover,.rp-chip.on{border-color:var(--ac);background:rgba(0,229,255,.14);color:#fff}
-  .rp-cost{
-    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;
-    padding:11px 14px;border-radius:12px;margin:4px 0 14px;
-    background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.22);font-size:13px;
-  }
+  .rp-cost{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;margin:4px 0 14px;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.22);font-size:13px}
   .rp-cost.bad{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.4);color:#fecaca}
-  .rp-toolbar{
-    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;
-    padding:16px 18px;border-bottom:1px solid var(--line);
-  }
-  .rp-search{
-    min-width:240px;flex:1;max-width:340px;
-    padding:9px 13px;border-radius:10px;border:1px solid var(--line);
-    background:rgba(6,9,17,.65);color:var(--txt);font-size:13.5px;outline:none;
-  }
+  .rp-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
+  .rp-search{min-width:220px;flex:1;max-width:340px;padding:9px 13px;border-radius:10px;border:1px solid var(--line);background:rgba(6,9,17,.65);color:var(--txt);font-size:13.5px;outline:none}
   .rp-search:focus{border-color:var(--ac)}
   .rp-filters{display:flex;flex-wrap:wrap;gap:6px}
   .rp-mini-act{display:inline-flex;flex-wrap:wrap;gap:5px;justify-content:flex-end;align-items:center}
   .rp-mini-act form{margin:0;display:inline}
   .rp-table-wrap{overflow-x:auto}
-  .rp-toast{
-    padding:12px 16px;border-radius:12px;margin-bottom:16px;
-    background:rgba(16,185,129,.11);border:1px solid rgba(16,185,129,.4);color:#d1fae5;
-    display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.5px;
-  }
-  @media(max-width:900px){.rp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  @media(max-width:520px){.rp-kpis{grid-template-columns:1fr}.rp-wrap{padding:14px 12px 50px}.rp-hero{padding:16px}}
+  .rp-toast{padding:12px 16px;border-radius:12px;margin-bottom:16px;background:rgba(16,185,129,.11);border:1px solid rgba(16,185,129,.4);color:#d1fae5;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.5px}
+  @media(max-width:1024px){.rp-gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.rp-charts,.rp-mid{grid-template-columns:1fr}}
+  @media(max-width:560px){.rp-gauges{grid-template-columns:1fr}.rp-wrap{padding:14px 12px 50px}}
 </style>
 
 <div class="rp-wrap">
-  <!-- Header -->
-  <div class="rp-hero">
+  <!-- En-tête style admin -->
+  <div class="rp-head">
     <div style="display:flex;align-items:center;gap:14px">
-      <div class="logo" style="width:48px;height:48px;font-size:18px;box-shadow:0 0 24px rgba(0,229,255,.35)">&lt;/&gt;</div>
+      <div class="logo" style="width:46px;height:46px;font-size:17px;box-shadow:0 0 22px rgba(0,229,255,.35)">&lt;/&gt;</div>
       <div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <b style="font-size:20px;letter-spacing:-.2px">{{ sc.site_brand }}</b>
-          <span class="badge b-ok" style="font-size:11px">Portail Revendeur</span>
-        </div>
-        <div class="m" style="margin-top:3px">
-          Bienvenue, <b style="color:var(--txt)">{{ res.display_name or res.username }}</b> · <span class="mono">@{{ res.username }}</span>
-          {% if online_cnt %}<span style="margin-left:10px;color:#34d399;font-weight:600"><span class="rp-dot"></span>{{ online_cnt }} en ligne</span>{% endif %}
-        </div>
+        <h1 style="margin:0;font-size:24px">Tableau de bord revendeur</h1>
+        <p class="sub" style="margin:2px 0 0">Supervision de vos clients uniquement · {{ sc.site_brand }}</p>
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn sec" href="{{ url_for('reseller_portal') }}" style="padding:9px 14px;font-size:13px">↻ Actualiser</a>
-      <a class="btn sec" href="{{ url_for('reseller_logout') }}" style="padding:9px 14px;font-size:13px;border-color:rgba(239,68,68,.35);color:#fca5a5">Déconnexion</a>
+      <a class="btn sec" href="#rp-gen">+ Nouveau code</a>
+      <a class="btn sec" href="{{ url_for('reseller_portal') }}">↻ Actualiser</a>
+      <a class="btn sec" href="{{ url_for('reseller_logout') }}" style="border-color:rgba(239,68,68,.35);color:#fca5a5">Déconnexion</a>
     </div>
+  </div>
+
+  <!-- Barre statut style admin -->
+  <div class="xbar">
+    <div class="pills">
+      <span class="xpill"><span class="dot"></span>Portail <b>En ligne</b></span>
+      <span class="xpill">Compte <b>@{{ res.username }}</b></span>
+      <span class="xpill">Crédit restant <b style="color:var(--ok)">{{ '%.1f'|format(rem_gb) }} Go</b></span>
+      <span class="xpill">Limite codes <b>{{ rows|length }} / {{ res.max_codes or 100 }}</b></span>
+      <span class="xpill">En ligne <b>{{ online_cnt }}</b></span>
+    </div>
+    <span class="m">Données isolées · vos clients</span>
   </div>
 
   {% if ok_msg %}
@@ -86,30 +77,108 @@
   </div>
   {% endif %}
 
-  <!-- KPIs -->
-  <div class="rp-kpis">
-    <div class="rp-kpi ok">
-      <div class="k-l">Crédit restant</div>
-      <div class="k-v" style="color:var(--ok)">{{ '%.1f'|format(rem_gb) }} <small style="font-size:14px;font-weight:600">Go</small></div>
-      <div class="m">sur {{ '%.1f'|format(credit_gb) }} Go alloués ({{ '%.0f'|format(pct_credit) }}%)</div>
-      <div class="bar"><i style="width:{{ pct_credit }}%"></i></div>
+  {% if low_clients %}
+  <div class="warn-box" style="margin-bottom:18px">
+    ⚠ <b>Quota presque épuisé</b> :
+    {% for lc in low_clients %}
+      <span class="badge b-warn" style="margin-left:6px">{{ lc.name }} ({{ lc.pct }}%)</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- 4 Jauges SVG style admin -->
+  <div class="rp-gauges">
+    <div class="gauge-card">
+      <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--ac)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_credit_used / 100) }}"/></svg><span>{{ '%.0f'|format(pct_credit_used) }}%</span></div>
+      <div class="gmeta"><small>Crédit distribué</small><b>{{ '%.1f'|format(used_gb) }} Go</b><em>sur {{ '%.1f'|format(credit_gb) }} Go ({{ '%.1f'|format(rem_gb) }} libre)</em></div>
     </div>
-    <div class="rp-kpi">
-      <div class="k-l">Crédit vendu</div>
-      <div class="k-v">{{ '%.1f'|format(used_gb) }} <small style="font-size:14px;font-weight:600">Go</small></div>
-      <div class="m">Consommation réelle : {{ total_clients_used|fmt }}</div>
-      <div class="bar"><i style="width:{{ 100 - pct_credit if credit_gb > 0 else 0 }}%"></i></div>
+    <div class="gauge-card">
+      <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--ok)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_online / 100) }}"/></svg><span>{{ '%.0f'|format(pct_online) }}%</span></div>
+      <div class="gmeta"><small>Clients en ligne</small><b>{{ online_cnt }}</b><em>sur {{ active_cnt }} actif(s)</em></div>
     </div>
-    <div class="rp-kpi">
-      <div class="k-l">Clients actifs</div>
-      <div class="k-v" style="color:var(--ac)">{{ active_cnt }}</div>
-      <div class="m">{{ paused_cnt }} en pause · {{ expired_cnt }} expiré(s) · {{ online_cnt }} en ligne</div>
+    <div class="gauge-card">
+      <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--ac2)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_codes / 100) }}"/></svg><span>{{ '%.0f'|format(pct_codes) }}%</span></div>
+      <div class="gmeta"><small>Codes utilisés</small><b>{{ rows|length }} / {{ res.max_codes or 100 }}</b><em>limite de votre compte</em></div>
     </div>
-    <div class="rp-kpi">
-      <div class="k-l">Codes générés</div>
-      <div class="k-v">{{ rows|length }} <small style="font-size:14px;font-weight:600;color:var(--mut)">/ {{ res.max_codes or 100 }}</small></div>
-      <div class="m">{{ '%.0f'|format(pct_codes) }}% de votre limite</div>
-      <div class="bar"><i style="width:{{ pct_codes }}%"></i></div>
+    <div class="gauge-card">
+      <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--blue)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_real_used / 100) }}"/></svg><span>{{ '%.0f'|format(pct_real_used) }}%</span></div>
+      <div class="gmeta"><small>Trafic réel clients</small><b>{{ total_clients_used|fmt }}</b><em>sur {{ '%.1f'|format(used_gb) }} Go vendus</em></div>
+    </div>
+  </div>
+
+  <!-- 2 Graphes SVG style admin -->
+  <div class="rp-charts">
+    <div class="card" style="margin:0">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h2 style="margin:0">Ventes (7 derniers jours)</h2>
+        <span class="badge b-ok" id="sales7-tot">0 Go</span>
+      </div>
+      <div class="chart-box" id="chart-sales7"></div>
+    </div>
+    <div class="card" style="margin:0">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h2 style="margin:0">Top clients (consommation)</h2>
+        <span class="badge b-gold" id="top-tot">0 o</span>
+      </div>
+      <div class="chart-box" id="chart-top"></div>
+    </div>
+  </div>
+
+  <!-- Répartition par état + Formulaire rapide -->
+  <div class="rp-mid">
+    <div class="card" id="rp-gen" style="margin:0">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
+        <h2 style="margin:0">⚡ Vendre / Générer un code</h2>
+        <div class="rp-presets" style="margin:0">
+          <button type="button" class="rp-chip" onclick="preset(5,7,this)">5 Go·7j</button>
+          <button type="button" class="rp-chip on" onclick="preset(10,30,this)">10 Go·30j</button>
+          <button type="button" class="rp-chip" onclick="preset(25,30,this)">25 Go·30j</button>
+          <button type="button" class="rp-chip" onclick="preset(50,30,this)">50 Go·30j</button>
+        </div>
+      </div>
+      <form method="post">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="grid g3">
+          <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
+          <div class="f"><label>Quota (Go)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
+          <div class="f"><label>Durée (jours)</label><input id="rp-days" name="days" type="number" min="1" max="365" value="30" required></div>
+        </div>
+        <div class="grid g2">
+          <div class="f"><label>Appareils max</label><input id="rp-users" name="users" type="number" min="1" max="10" value="1" oninput="calcCost()"></div>
+          <div class="f">
+            <label>Mode de quota</label>
+            <select id="rp-qmode" name="quota_mode" onchange="calcCost()">
+              <option value="common">Commun (partagé)</option>
+              <option value="individual">Individuel (par appareil)</option>
+            </select>
+          </div>
+        </div>
+        <div class="rp-cost" id="rp-cost-box">
+          <span>Coût débité : <b id="rp-cost-val" class="mono">10.0 Go</b></span>
+          <span class="m" id="rp-after-val">Solde après vente : <b class="mono">{{ '%.1f'|format([rem_gb - 10, 0]|max) }} Go</b></span>
+        </div>
+        <button class="btn full">Générer le code client</button>
+      </form>
+      {% if err %}<p class="err" style="margin-top:10px">{{ err }}</p>{% endif %}
+    </div>
+
+    <div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between">
+      <div>
+        <h2 style="margin-top:0">Répartition de vos clients</h2>
+        {% set tot_c = [rows|length, 1]|max %}
+        <div class="srow"><span style="min-width:85px">Actifs</span><div class="sbar"><i style="width:{{ (100*active_cnt/tot_c)|round }}%;background:#10b981"></i></div><span class="mono" style="min-width:34px;text-align:right">{{ active_cnt }}</span></div>
+        <div class="srow"><span style="min-width:85px">En pause</span><div class="sbar"><i style="width:{{ (100*paused_cnt/tot_c)|round }}%;background:#f59e0b"></i></div><span class="mono" style="min-width:34px;text-align:right">{{ paused_cnt }}</span></div>
+        <div class="srow"><span style="min-width:85px">Expirés</span><div class="sbar"><i style="width:{{ (100*expired_cnt/tot_c)|round }}%;background:#94a3b8"></i></div><span class="mono" style="min-width:34px;text-align:right">{{ expired_cnt }}</span></div>
+        <div class="srow"><span style="min-width:85px">Révoqués</span><div class="sbar"><i style="width:{{ (100*revoked_cnt/tot_c)|round }}%;background:#ef4444"></i></div><span class="mono" style="min-width:34px;text-align:right">{{ revoked_cnt }}</span></div>
+      </div>
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">
+        <h2 style="font-size:14px;margin:0 0 8px">Règles de votre compte</h2>
+        <div class="m" style="line-height:1.65">
+          • Plafond de codes : <b style="color:var(--txt)">{{ res.max_codes or 100 }}</b> codes maximum<br>
+          • Crédit alloué : <b style="color:var(--txt)">{{ '%.1f'|format(credit_gb) }} Go</b><br>
+          • Visibilité : <b style="color:var(--ac)">uniquement vos clients</b> (statistiques isolées)
+        </div>
+      </div>
     </div>
   </div>
 
@@ -125,54 +194,11 @@
       </div>
     </div>
     <div class="grid g2" style="gap:12px">
-      <div>
-        <p class="m" style="margin:0 0 6px">Code d'activation :</p>
-        <div class="res"><span class="mono" style="font-size:18px">{{ new_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div>
-      </div>
-      <div>
-        <p class="m" style="margin:0 0 6px">Lien portail client :</p>
-        <div class="res"><span class="mono">{{ new_link }}</span><button type="button" class="ib" data-c="{{ new_link }}" onclick="cp(this)">Copier</button></div>
-      </div>
+      <div><p class="m" style="margin:0 0 6px">Code d'activation :</p><div class="res"><span class="mono" style="font-size:18px">{{ new_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div></div>
+      <div><p class="m" style="margin:0 0 6px">Lien portail client :</p><div class="res"><span class="mono">{{ new_link }}</span><button type="button" class="ib" data-c="{{ new_link }}" onclick="cp(this)">Copier</button></div></div>
     </div>
   </div>
   {% endif %}
-
-  <!-- Générateur -->
-  <div class="card">
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
-      <h2 style="margin:0">⚡ Vendre / Générer un nouveau code</h2>
-      <div class="rp-presets">
-        <button type="button" class="rp-chip" onclick="preset(5,7,this)">5 Go · 7j</button>
-        <button type="button" class="rp-chip on" onclick="preset(10,30,this)">10 Go · 30j</button>
-        <button type="button" class="rp-chip" onclick="preset(25,30,this)">25 Go · 30j</button>
-        <button type="button" class="rp-chip" onclick="preset(50,30,this)">50 Go · 30j</button>
-      </div>
-    </div>
-    <form method="post" id="rp-gen-form">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-      <div class="grid g3">
-        <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
-        <div class="f"><label>Quota (Go)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
-        <div class="f"><label>Durée (jours)</label><input id="rp-days" name="days" type="number" min="1" max="365" value="30" required></div>
-      </div>
-      <div class="grid g2">
-        <div class="f"><label>Nombre d'appareils max</label><input id="rp-users" name="users" type="number" min="1" max="10" value="1" oninput="calcCost()"></div>
-        <div class="f">
-          <label>Mode de quota</label>
-          <select id="rp-qmode" name="quota_mode" onchange="calcCost()">
-            <option value="common">Quota commun (partagé entre appareils)</option>
-            <option value="individual">Quota individuel (chaque appareil reçoit le quota)</option>
-          </select>
-        </div>
-      </div>
-      <div class="rp-cost" id="rp-cost-box">
-        <span>Coût débité de votre solde : <b id="rp-cost-val" class="mono">10.0 Go</b></span>
-        <span class="m" id="rp-after-val">Solde après vente : <b class="mono">{{ '%.1f'|format([rem_gb - 10, 0]|max) }} Go</b></span>
-      </div>
-      <button class="btn full" id="rp-gen-btn">Générer le code client</button>
-    </form>
-    {% if err %}<p class="err" style="margin-top:10px">{{ err }}</p>{% endif %}
-  </div>
 
   <!-- Table clients -->
   <div class="card" style="padding:0;overflow:hidden">
@@ -191,15 +217,7 @@
     </div>
     <div class="rp-table-wrap">
       <table id="rp-table">
-        <thead>
-          <tr>
-            <th>Client / Code</th>
-            <th>Consommation</th>
-            <th>Expiration</th>
-            <th>État</th>
-            <th style="text-align:right">Actions</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Client / Code</th><th>Consommation</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody>
           {% for r in rows %}
           {% set st = cstatus(r) %}
@@ -207,10 +225,7 @@
           {% set share_txt = "Accès " ~ sc.site_brand ~ " · " ~ (r.client or 'Client') ~ "\nCode : " ~ (r.code9|fcode if r.code9 else '') ~ (("\nLien : " ~ base ~ "c/" ~ r.link_token) if r.link_token else "") %}
           <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or ''))|lower }}">
             <td>
-              <div style="display:flex;align-items:center;gap:6px">
-                {% if st == 'actif' and (r.online_ts or 0) >= (now_sec() if now_sec is defined else 0) %}{% endif %}
-                <b>{{ r.client or 'Client' }}</b>
-              </div>
+              <b>{{ r.client or 'Client' }}</b>
               <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }} · max {{ r.max_users or 1 }} app.{% if (r.quota_mode or 'common') == 'individual' %} · indiv.{% endif %}</div>
             </td>
             <td style="min-width:155px">
@@ -221,14 +236,14 @@
             <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">
-                {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier le code">Code</button>{% endif %}
-                {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier le lien">Lien</button>{% endif %}
-                <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}" title="Envoyer sur WhatsApp">WA</a>
+                {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
+                {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
+                <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
                 {% if st not in ('revoque','srvdel') %}
-                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}" title="Pause ou Reprendre">{{ 'Reprendre' if st == 'pause' else 'Pause' }}</button></form>
-                <form method="post" onsubmit="return askDays(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days" value="30"><button class="ib" name="ext" value="{{ r.id }}" title="Prolonger la durée">+30j</button></form>
-                <form method="post" onsubmit="return askGb(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv" value="5"><button class="ib" name="addgb" value="{{ r.id }}" title="Ajouter des Go">+Go</button></form>
-                <form method="post" data-confirm="Réinitialiser l'appareil lié à ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset_dev" value="{{ r.id }}" title="Libérer l'appareil">Reset app.</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}">{{ 'Reprendre' if st == 'pause' else 'Pause' }}</button></form>
+                <form method="post" onsubmit="return askDays(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days" value="30"><button class="ib" name="ext" value="{{ r.id }}">+30j</button></form>
+                <form method="post" onsubmit="return askGb(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv" value="5"><button class="ib" name="addgb" value="{{ r.id }}">+Go</button></form>
+                <form method="post" data-confirm="Réinitialiser l'appareil lié à ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset_dev" value="{{ r.id }}">Reset app.</button></form>
                 <form method="post" data-confirm="Révoquer définitivement ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Révoquer</button></form>
                 {% endif %}
               </div>
@@ -245,8 +260,55 @@
 
 <script>
   const REM_GB = {{ '%.4f'|format(rem_gb) }};
+  const SALES7 = {{ daily_sales|tojson }};
+  const TOPC = {{ top_clients|tojson }};
   let curFilter = "all";
 
+  function fmtBytes(b){
+    b = Number(b || 0);
+    if(b >= 1073741824) return (b/1073741824).toFixed(2) + " Go";
+    if(b >= 1048576) return (b/1048576).toFixed(1) + " Mo";
+    if(b >= 1024) return (b/1024).toFixed(0) + " Ko";
+    return Math.round(b) + " o";
+  }
+  function drawSalesChart(){
+    var el = document.getElementById("chart-sales7"), tot = 0;
+    SALES7.forEach(function(d){ tot += d.gb; });
+    document.getElementById("sales7-tot").textContent = tot.toFixed(1) + " Go";
+    var max = Math.max(1, Math.max.apply(null, SALES7.map(function(d){ return d.gb; })));
+    var w = 520, h = 165, pad = 22, step = (w - pad*2) / Math.max(1, SALES7.length - 1);
+    var pts = SALES7.map(function(d,i){ return [pad + i*step, h - pad - (d.gb/max)*(h - pad*2), d]; });
+    var path = "M " + pts.map(function(p){ return p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" L ");
+    var area = path + " L " + (pad + (SALES7.length-1)*step).toFixed(1) + " " + (h-pad) + " L " + pad + " " + (h-pad) + " Z";
+    var dots = pts.map(function(p){
+      return '<circle cx="'+p[0].toFixed(1)+'" cy="'+p[1].toFixed(1)+'" r="4" fill="#00e5ff"><title>'+p[2].label+' : '+p[2].gb+' Go ('+p[2].cnt+' code(s))</title></circle>';
+    }).join("");
+    var labels = pts.map(function(p){
+      return '<text x="'+p[0].toFixed(1)+'" y="'+(h-3)+'" fill="#94a3b8" font-size="10.5" text-anchor="middle">'+p[2].label+'</text>';
+    }).join("");
+    el.innerHTML = '<svg viewBox="0 0 '+w+' '+h+'">'
+      + '<defs><linearGradient id="gr-sales7" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#00e5ff" stop-opacity="0.35"/><stop offset="100%" stop-color="#00e5ff" stop-opacity="0.02"/></linearGradient></defs>'
+      + '<line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'
+      + '<path d="'+area+'" fill="url(#gr-sales7)"/><path d="'+path+'" fill="none" stroke="#00e5ff" stroke-width="2.5" stroke-linejoin="round"/>'+dots+labels+'</svg>';
+  }
+  function drawTopChart(){
+    var el = document.getElementById("chart-top"), tot = 0;
+    TOPC.forEach(function(d){ tot += d.bytes; });
+    document.getElementById("top-tot").textContent = fmtBytes(tot);
+    if(!TOPC.length){
+      el.innerHTML = '<div class="empty" style="padding-top:68px">Aucune consommation enregistrée pour le moment.</div>';
+      return;
+    }
+    var max = Math.max(1, Math.max.apply(null, TOPC.map(function(d){ return d.bytes; })));
+    var w = 520, h = 165, pad = 22, bw = (w - pad*2) / TOPC.length;
+    var bars = TOPC.map(function(d,i){
+      var bh = Math.max(4, (d.bytes/max)*(h - pad*2)), x = pad + i*bw + bw*0.2, y = h - pad - bh, rw = bw*0.6;
+      var lbl = d.name.length > 10 ? d.name.slice(0,9) + "…" : d.name;
+      return '<rect x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+rw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="6" fill="#6c5ce7"><title>'+d.name+' : '+fmtBytes(d.bytes)+'</title></rect>'
+        + '<text x="'+(x+rw/2).toFixed(1)+'" y="'+(h-3)+'" fill="#94a3b8" font-size="10" text-anchor="middle">'+lbl+'</text>';
+    }).join("");
+    el.innerHTML = '<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
+  }
   function calcCost(){
     const gb = Math.max(0, parseFloat(document.getElementById("rp-gb").value || "0"));
     const users = Math.max(1, parseInt(document.getElementById("rp-users").value || "1", 10));
@@ -257,7 +319,7 @@
     document.getElementById("rp-cost-val").textContent = cost.toFixed(1) + " Go";
     if(after < 0){
       box.classList.add("bad");
-      document.getElementById("rp-after-val").innerHTML = "Crédit insuffisant (il manque <b class='mono'>" + Math.abs(after).toFixed(1) + " Go</b>)";
+      document.getElementById("rp-after-val").innerHTML = "Crédit insuffisant (manque <b class='mono'>" + Math.abs(after).toFixed(1) + " Go</b>)";
     } else {
       box.classList.remove("bad");
       document.getElementById("rp-after-val").innerHTML = "Solde après vente : <b class='mono'>" + after.toFixed(1) + " Go</b>";
@@ -304,6 +366,8 @@
     form.querySelector("input[name=gbv]").value = n;
     return true;
   }
+  drawSalesChart();
+  drawTopChart();
   calcCost();
 </script>
 {% endblock %}
