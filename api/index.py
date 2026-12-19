@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS resellers (
   password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   credit_gb REAL NOT NULL DEFAULT 0, used_gb REAL NOT NULL DEFAULT 0,
   max_codes INTEGER NOT NULL DEFAULT 100, enabled INTEGER NOT NULL DEFAULT 1,
-  note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+  note TEXT NOT NULL DEFAULT '', admin_id INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
@@ -365,6 +365,7 @@ def verify_csrf():
 
 
 _ADMINS_TBL_OK = False
+_RES_ADMIN_COL_OK = False
 
 
 def _ensure_admins_table():
@@ -389,6 +390,27 @@ def _ensure_admins_table():
         )
     db().commit()
     _ADMINS_TBL_OK = True
+
+
+def _ensure_reseller_admin_col():
+    global _RES_ADMIN_COL_OK
+    if _RES_ADMIN_COL_OK:
+        return
+    if DATABASE_URL.startswith("sqlite:///"):
+        cols = [r["name"] for r in query_all("PRAGMA table_info(resellers)")]
+        if "admin_id" not in cols:
+            db().execute("ALTER TABLE resellers ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
+            db().commit()
+    else:
+        db().execute("ALTER TABLE resellers ADD COLUMN IF NOT EXISTS admin_id INTEGER NOT NULL DEFAULT 0")
+        db().commit()
+    _RES_ADMIN_COL_OK = True
+
+
+def current_admin_id():
+    if is_superadmin():
+        return 0
+    return int(session.get("a_id") or 0)
 
 
 def is_superadmin():
@@ -2983,6 +3005,10 @@ def reseller_required(f):
 @app.route("/resellers", methods=["GET", "POST"])
 @admin
 def resellers():
+    _ensure_admins_table()
+    _ensure_reseller_admin_col()
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
     err = None
     if request.method == "POST":
         if not verify_csrf():
@@ -2990,13 +3016,19 @@ def resellers():
         f = request.form
         if f.get("del"):
             rid = parse_int(f["del"], 0)
-            db().execute("DELETE FROM resellers WHERE id=%s", (rid,))
+            if is_sup:
+                db().execute("DELETE FROM resellers WHERE id=%s", (rid,))
+            else:
+                db().execute("DELETE FROM resellers WHERE id=%s AND admin_id=%s", (rid, cur_aid))
             audit("Revendeur supprimé", f"ID {rid}")
             db().commit()
             return redirect(url_for("resellers"))
         if f.get("tog"):
             rid = parse_int(f["tog"], 0)
-            db().execute("UPDATE resellers SET enabled=NOT enabled WHERE id=%s", (rid,))
+            if is_sup:
+                db().execute("UPDATE resellers SET enabled=NOT enabled WHERE id=%s", (rid,))
+            else:
+                db().execute("UPDATE resellers SET enabled=NOT enabled WHERE id=%s AND admin_id=%s", (rid, cur_aid))
             audit("Statut revendeur", f"ID {rid}")
             db().commit()
             return redirect(url_for("resellers"))
@@ -3004,7 +3036,10 @@ def resellers():
             rid = parse_int(f["add_gb"], 0)
             add_v = parse_float(f.get("gbv"), 0.0)
             if add_v != 0:
-                db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s", (add_v, add_v, rid))
+                if is_sup:
+                    db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s", (add_v, add_v, rid))
+                else:
+                    db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s AND admin_id=%s", (add_v, add_v, rid, cur_aid))
                 audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
                 db().commit()
             return redirect(url_for("resellers"))
@@ -3016,15 +3051,27 @@ def resellers():
             note = (f.get("note") or "").strip()[:160]
             pw = (f.get("password") or "").strip()
             if pw:
-                db().execute(
-                    "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s,password_hash=%s WHERE id=%s",
-                    (dname, cgb, mcodes, note, _hash_pw(pw), rid),
-                )
+                if is_sup:
+                    db().execute(
+                        "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s,password_hash=%s WHERE id=%s",
+                        (dname, cgb, mcodes, note, _hash_pw(pw), rid),
+                    )
+                else:
+                    db().execute(
+                        "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s,password_hash=%s WHERE id=%s AND admin_id=%s",
+                        (dname, cgb, mcodes, note, _hash_pw(pw), rid, cur_aid),
+                    )
             else:
-                db().execute(
-                    "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s WHERE id=%s",
-                    (dname, cgb, mcodes, note, rid),
-                )
+                if is_sup:
+                    db().execute(
+                        "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s WHERE id=%s",
+                        (dname, cgb, mcodes, note, rid),
+                    )
+                else:
+                    db().execute(
+                        "UPDATE resellers SET display_name=%s,credit_gb=%s,max_codes=%s,note=%s WHERE id=%s AND admin_id=%s",
+                        (dname, cgb, mcodes, note, rid, cur_aid),
+                    )
             audit("Revendeur modifié", f"ID {rid}", f"{dname} · {cgb} Go")
             db().commit()
             return redirect(url_for("resellers"))
@@ -3040,20 +3087,39 @@ def resellers():
             err = "Cet identifiant revendeur existe déjà."
         else:
             db().execute(
-                "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,created) VALUES(%s,%s,%s,%s,%s,%s,%s)",
-                (uname, _hash_pw(pw), dname, cgb, mcodes, note, now()),
+                "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,admin_id,created) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
+                (uname, _hash_pw(pw), dname, cgb, mcodes, note, cur_aid, now()),
             )
-            audit("Revendeur créé", uname, f"{cgb} Go · max {mcodes} codes")
+            audit("Revendeur créé", uname, f"{cgb} Go · max {mcodes} codes · par {session.get('a_user') or ADMIN_USER}")
             db().commit()
             return redirect(url_for("resellers"))
-    rows = query_all(
-        "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
-        "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
-        "FROM resellers r ORDER BY r.id DESC"
-    )
+    if is_sup:
+        rows = query_all(
+            "SELECT r.*, a.username AS owner_username, a.display_name AS owner_display_name, "
+            "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
+            "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
+            "FROM resellers r LEFT JOIN admins a ON a.id = r.admin_id "
+            "ORDER BY r.id DESC"
+        )
+        all_admins = query_all("SELECT id, username, display_name FROM admins ORDER BY id DESC")
+    else:
+        rows = query_all(
+            "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
+            "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
+            "FROM resellers r WHERE r.admin_id=%s ORDER BY r.id DESC",
+            (cur_aid,),
+        )
+        all_admins = []
     edit_id = parse_int(request.args.get("edit"), 0)
-    edit_res = query_one("SELECT * FROM resellers WHERE id=%s", (edit_id,)) if edit_id else None
-    return render_template("resellers.html", rows=rows, err=err, e=edit_res, portal_url=base_url() + "reseller/login")
+    if edit_id:
+        edit_res = query_one("SELECT * FROM resellers WHERE id=%s", (edit_id,)) if is_sup else query_one("SELECT * FROM resellers WHERE id=%s AND admin_id=%s", (edit_id, cur_aid))
+    else:
+        edit_res = None
+    return render_template(
+        "resellers.html",
+        rows=rows, err=err, e=edit_res, all_admins=all_admins,
+        portal_url=base_url() + "reseller/login",
+    )
 
 
 @app.route("/reseller/login", methods=["GET", "POST"])
