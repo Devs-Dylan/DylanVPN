@@ -40,6 +40,19 @@
       <label>Note interne (optionnel)</label>
       <input name="note" value="{{ e.note if e else '' }}" placeholder="Ex. Support technique, équipe Douala...">
     </div>
+    {% if global_srvs %}
+    <div class="f">
+      <label>Serveurs globaux autorisés (les seuls qu'il pourra voir et utiliser, en plus des siens)</label>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+        {% for gs in global_srvs %}
+        <label style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-size:12.5px;margin:0">
+          <input type="checkbox" name="allowed_sids" value="{{ gs.id }}" {{ 'checked' if gs.id in edit_allowed else '' }} style="width:auto;margin:0;accent-color:var(--ac)">
+          <span><b>{{ gs.name }}</b> <span class="m">({{ gs.country }}{% if gs.protocol %} · {{ gs.protocol|upper }}{% endif %})</span></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn">{{ 'Enregistrer les modifications' if e else '+ Créer le compte admin' }}</button>
       {% if e %}<a class="btn sec" href="{{ url_for('admins_mgmt') }}">Annuler</a>{% endif %}
@@ -77,7 +90,7 @@
             <b>{{ r.display_name or r.username }}</b>
             <div class="m mono">@{{ r.username }} · créé le {{ r.created or '—' }}</div>
           </td>
-          <td class="m">{{ r.note or '—' }}</td>
+          <td class="m">{{ r.note or '—' }}<div class="m" style="color:var(--ac);margin-top:2px">🖥️ {{ srv_counts.get(r.id, 0) }} serveur(s) global(aux)</div></td>
           <td class="m mono">{{ r.last_login or 'Jamais' }}</td>
           <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
           <td style="text-align:right">

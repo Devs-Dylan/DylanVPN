@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS admins (
   enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
   last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS admin_servers (
+  admin_id INTEGER NOT NULL, server_id INTEGER NOT NULL,
+  PRIMARY KEY (admin_id, server_id)
+);
 CREATE TABLE IF NOT EXISTS configs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, hwid TEXT NOT NULL DEFAULT '',
   server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
@@ -449,6 +453,18 @@ def current_admin_id():
     if is_superadmin():
         return 0
     return int(session.get("a_id") or 0)
+
+
+def allowed_server_ids_for_admin(aid):
+    try:
+        rows = query_all("SELECT server_id FROM admin_servers WHERE admin_id=%s", (int(aid or 0),))
+        return {int(r["server_id"]) for r in rows}
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        return set()
 
 
 def is_superadmin():
@@ -1275,8 +1291,26 @@ def collect_stats():
     query_one("SELECT 1 AS ok")
     db_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-    cf = query_all("SELECT * FROM configs")
-    srvs = query_all("SELECT id, name, country, enabled, last_ok, fail_streak FROM servers")
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
+    all_cf = query_all("SELECT * FROM configs")
+    all_srvs = query_all("SELECT id, name, country, enabled, last_ok, fail_streak, admin_id FROM servers")
+    if is_sup:
+        cf = all_cf
+        srvs = all_srvs
+        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers") or {"c": 0})["c"])
+    else:
+        my_res = query_all("SELECT id FROM resellers WHERE admin_id=%s", (cur_aid,))
+        my_res_ids = {int(x["id"]) for x in my_res}
+        allowed_sids = allowed_server_ids_for_admin(cur_aid)
+        my_own_sids = {int(s["id"]) for s in all_srvs if int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == cur_aid}
+        srvs = [s for s in all_srvs if int(s["id"]) in my_own_sids or int(s["id"]) in allowed_sids]
+        cf = [
+            r for r in all_cf
+            if (r["reseller_id"] and int(r["reseller_id"]) in my_res_ids)
+            or (r["server_id"] and int(r["server_id"]) in my_own_sids)
+        ]
+        res_cnt = len(my_res_ids)
     sts = [cstatus(r) for r in cf]
     nowts = int(time.time())
     online = sum(1 for r in cf if (r["online_ts"] or 0) > nowts)
@@ -1309,14 +1343,24 @@ def collect_stats():
     hourly = [{"label": k[-2:] + "h", "bytes": int(h24_rows.get(k, 0))} for k in h24_keys]
 
     d7_keys = [(now_utc.date() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
-    d7_rows = {
-        r["day"]: r["b"]
-        for r in query_all(
-            "SELECT day, COALESCE(SUM(bytes_used),0) AS b FROM traffic_logs WHERE day >= %s GROUP BY day",
-            (d7_keys[0],),
-        )
-    }
-    daily = [{"label": k[5:], "bytes": int(d7_rows.get(k, 0))} for k in d7_keys]
+    if is_sup:
+        d7_rows = {
+            r["day"]: r["b"]
+            for r in query_all(
+                "SELECT day, COALESCE(SUM(bytes_used),0) AS b FROM traffic_logs WHERE day >= %s GROUP BY day",
+                (d7_keys[0],),
+            )
+        }
+        daily = [{"label": k[5:], "bytes": int(d7_rows.get(k, 0))} for k in d7_keys]
+    else:
+        # Strict isolation: secondary admin charts reflect ONLY their own clients' usage
+        d7_map = {k: 0 for k in d7_keys}
+        for r in cf:
+            c_day = str(r["created"] or "")[:10]
+            if c_day in d7_map:
+                d7_map[c_day] += int(r["used"] or 0)
+        daily = [{"label": k[5:], "bytes": int(d7_map[k])} for k in d7_keys]
+        hourly = [{"label": h["label"], "bytes": 0} for h in hourly]
 
     srv_usage, srv_clients = {}, {}
     for r in cf:
@@ -1541,10 +1585,13 @@ def servers():
         raw_rows = query_all(
             "SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC"
         )
+    allowed_sids = set() if is_sup else allowed_server_ids_for_admin(cur_aid)
     rows = []
     for r in raw_rows:
         rd = dict(r)
         is_owner = is_sup or int(rd.get("admin_id") or 0) == cur_aid
+        if not is_sup and not is_owner and int(rd.get("id") or 0) not in allowed_sids:
+            continue
         rd["is_owner"] = is_owner
         if not is_owner:
             # Mask all sensitive details of Super Admin / other admin servers
@@ -1968,9 +2015,11 @@ def test_raw_server():
 
 
 @app.route("/plans", methods=["GET", "POST"])
-@superadmin
+@admin
 def plans():
     if request.method == "POST":
+        if not is_superadmin():
+            return "Accès réservé au Super Admin", 403
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
@@ -2037,7 +2086,13 @@ def plans():
         return redirect(url_for("plans"))
 
     rows = query_all("SELECT p.*, s.name AS srv_name FROM plans p LEFT JOIN servers s ON s.id=p.server_id ORDER BY p.id DESC")
-    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    all_srv_ec = query_all("SELECT id,name,country,admin_id FROM servers WHERE enabled=TRUE")
+    if is_superadmin():
+        srv = all_srv_ec
+    else:
+        _a_ec = current_admin_id()
+        _al_ec = allowed_server_ids_for_admin(_a_ec)
+        srv = [x for x in all_srv_ec if int((x["admin_id"] if "admin_id" in x.keys() else 0) or 0) == _a_ec or int(x["id"]) in _al_ec]
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_plan = query_one("SELECT * FROM plans WHERE id=%s", (edit_id,)) if edit_id else None
     return render_template("plans.html", rows=rows, srv=srv, e=edit_plan)
@@ -2249,8 +2304,15 @@ def configs():
             db().commit()
 
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    _is_sup_c = is_superadmin()
+    _aid_c = current_admin_id()
+    _allow_c = set() if _is_sup_c else allowed_server_ids_for_admin(_aid_c)
     srv = sorted(
-        [{"id": s["id"], "name": s["name"], "country": s["country"], "last_ok": s["last_ok"], "last_ms": s["last_ms"]} for s in srv_map.values() if s["enabled"]],
+        [
+            {"id": s["id"], "name": s["name"], "country": s["country"], "last_ok": s["last_ok"], "last_ms": s["last_ms"]}
+            for s in srv_map.values()
+            if s["enabled"] and (_is_sup_c or int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == _aid_c or int(s["id"]) in _allow_c)
+        ],
         key=lambda x: (0 if x["last_ok"] else 1, float(x["last_ms"] or 9999), x["id"]),
     )
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
@@ -2367,7 +2429,13 @@ def edit_config(cid):
         db().commit()
         return redirect(url_for("configs"))
 
-    srv = query_all("SELECT id,name,country FROM servers WHERE enabled=TRUE")
+    all_srv_ec = query_all("SELECT id,name,country,admin_id FROM servers WHERE enabled=TRUE")
+    if is_superadmin():
+        srv = all_srv_ec
+    else:
+        _a_ec = current_admin_id()
+        _al_ec = allowed_server_ids_for_admin(_a_ec)
+        srv = [x for x in all_srv_ec if int((x["admin_id"] if "admin_id" in x.keys() else 0) or 0) == _a_ec or int(x["id"]) in _al_ec]
     group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g ORDER BY g.id DESC")
     rem_sec = max(0, ts_of(r["expires"]) - int(time.time())) if r["expires"] else 0
     rem_d, rem = divmod(rem_sec, 86400)
@@ -3420,6 +3488,7 @@ def admins_mgmt():
                 f = request.form
                 if f.get("del"):
                     aid = parse_int(f["del"], 0)
+                    db().execute("DELETE FROM admin_servers WHERE admin_id=%s", (aid,))
                     db().execute("DELETE FROM admins WHERE id=%s", (aid,))
                     audit("Admin supprimé", f"ID {aid}")
                     db().commit()
@@ -3445,6 +3514,10 @@ def admins_mgmt():
                             "UPDATE admins SET display_name=%s, note=%s WHERE id=%s",
                             (dname, note, aid),
                         )
+                    db().execute("DELETE FROM admin_servers WHERE admin_id=%s", (aid,))
+                    for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
+                        if s_id > 0:
+                            db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (aid, s_id))
                     audit("Admin modifié", f"ID {aid}", dname)
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
@@ -3461,6 +3534,11 @@ def admins_mgmt():
                         "INSERT INTO admins(username,password_hash,display_name,enabled,note,last_login,created) VALUES(%s,%s,%s,TRUE,%s,'',%s)",
                         (uname, _hash_pw(pw), dname, note, now()),
                     )
+                    new_row = query_one("SELECT id FROM admins WHERE username=%s", (uname,))
+                    if new_row:
+                        for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
+                            if s_id > 0:
+                                db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (new_row["id"], s_id))
                     audit("Admin créé", uname, dname)
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
@@ -3473,7 +3551,25 @@ def admins_mgmt():
             except Exception:
                 pass
             err = f"Erreur base de données : {type(ex).__name__}: {ex}"
-    return render_template("admins.html", rows=rows, err=err, e=edit_adm, login_url=base_url() + "login")
+    global_srvs = []
+    srv_counts = {}
+    edit_allowed = set()
+    try:
+        global_srvs = query_all("SELECT id, name, country, protocol FROM servers WHERE COALESCE(admin_id,0)=0 ORDER BY id ASC")
+        for x in query_all("SELECT admin_id, COUNT(*) AS c FROM admin_servers GROUP BY admin_id"):
+            srv_counts[int(x["admin_id"])] = int(x["c"])
+        if edit_adm:
+            edit_allowed = allowed_server_ids_for_admin(edit_adm["id"])
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+    return render_template(
+        "admins.html",
+        rows=rows, err=err, e=edit_adm, login_url=base_url() + "login",
+        global_srvs=global_srvs, srv_counts=srv_counts, edit_allowed=edit_allowed,
+    )
 
 
 @app.post("/admins/view/<int:aid>")

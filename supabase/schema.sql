@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS admins (
   created TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS admin_servers (
+  admin_id BIGINT NOT NULL,
+  server_id BIGINT NOT NULL,
+  PRIMARY KEY (admin_id, server_id)
+);
+
 CREATE TABLE IF NOT EXISTS resellers (
   id BIGSERIAL PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,

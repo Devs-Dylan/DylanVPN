@@ -5,9 +5,14 @@
     <h1>Forfaits VPN</h1>
     <p class="sub" style="margin:0">Créez des offres complètes (durée J/H/M/S, quota, débit, appareils, protocoles) pour générer des comptes en 1 clic.</p>
   </div>
+  {% if is_superadmin() %}
   <button class="btn" onclick="tg('addplan')">+ Créer un forfait</button>
+  {% else %}
+  <span class="badge b-warn">🔒 Lecture seule</span>
+  {% endif %}
 </div>
 
+{% if is_superadmin() %}
 <div class="card {{ '' if e else 'hide' }}" id="addplan">
   <h2>{{ 'Modifier le forfait' if e else 'Nouveau forfait' }}</h2>
   <form method="post">
@@ -77,6 +82,7 @@
     <button class="btn full">{{ 'Enregistrer le forfait' if e else 'Créer le forfait' }}</button>
   </form>
 </div>
+{% endif %}
 
 <div class="grid g3">
   {% for p in rows %}
@@ -104,11 +110,13 @@
     </div>
     <div class="act" style="justify-content:space-between">
       <a class="btn sec" style="padding:7px 12px;font-size:12.5px" href="{{ url_for('configs', plan=p.id) }}">Utiliser</a>
+      {% if is_superadmin() %}
       <div style="display:flex;gap:6px">
         <a class="ib" href="{{ url_for('plans', edit=p.id) }}">Éditer</a>
         <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ p.id }}">{{ 'Off' if p.enabled else 'On' }}</button></form>
         <form method="post" data-confirm='Supprimer ce forfait ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ p.id }}">Suppr.</button></form>
       </div>
+      {% endif %}
     </div>
   </div>
   {% else %}
