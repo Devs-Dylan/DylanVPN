@@ -1586,6 +1586,21 @@ def servers():
             "SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC"
         )
     allowed_sids = set() if is_sup else allowed_server_ids_for_admin(cur_aid)
+    now_t = int(time.time())
+    srv_online = {}
+    srv_total = {}
+    try:
+        for c_row in query_all("SELECT server_id, online_ts FROM configs WHERE server_id IS NOT NULL AND revoked=FALSE"):
+            sid_c = int(c_row["server_id"] or 0)
+            srv_total[sid_c] = srv_total.get(sid_c, 0) + 1
+            if int(c_row["online_ts"] or 0) > now_t:
+                srv_online[sid_c] = srv_online.get(sid_c, 0) + 1
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+    max_online = max([1] + list(srv_online.values()))
     rows = []
     for r in raw_rows:
         rd = dict(r)
@@ -1593,6 +1608,12 @@ def servers():
         if not is_sup and not is_owner and int(rd.get("id") or 0) not in allowed_sids:
             continue
         rd["is_owner"] = is_owner
+        sid_r = int(rd.get("id") or 0)
+        on_r = srv_online.get(sid_r, 0)
+        tot_r = srv_total.get(sid_r, 0)
+        rd["online_count"] = on_r
+        rd["clients_count"] = tot_r
+        rd["online_pct"] = min(100, round(100 * on_r / max(1, tot_r if tot_r > 0 else max_online)))
         if not is_owner:
             # Mask all sensitive details of Super Admin / other admin servers
             rd["host"] = "••••••••"

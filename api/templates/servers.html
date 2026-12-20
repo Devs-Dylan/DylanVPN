@@ -196,7 +196,7 @@
 
 <div class="card" style="padding:0">
   <table>
-    <thead><tr><th>Serveur</th><th>Hôte / Port</th><th>Mode</th><th>État</th><th></th></tr></thead>
+    <thead><tr><th>Serveur</th><th>Hôte / Port</th><th>Mode</th><th>Connectés</th><th>État</th><th></th></tr></thead>
     <tbody>
       {% for s in rows %}
       <tr>
@@ -220,6 +220,15 @@
           {% elif s.carrier == 'mtn' %}<span class="badge b-gold" style="margin-top:4px">🟡 MTN</span>
           {% elif s.carrier == 'camtel' %}<span class="badge" style="margin-top:4px">🔵 Camtel</span>
           {% else %}<span class="m">🌐 Tous</span>{% endif %}
+        </td>
+        <td style="min-width:130px">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:4px">
+            <b style="color:{{ 'var(--ok)' if (s.online_count or 0) > 0 else 'var(--mut)' }}">{{ s.online_count or 0 }} en ligne</b>
+            <span class="m mono">/ {{ s.clients_count or 0 }}</span>
+          </div>
+          <div class="bar" style="height:8px;border-radius:999px;background:var(--card2);overflow:hidden">
+            <i style="display:block;height:100%;border-radius:999px;width:{{ 4 if ((s.online_count or 0) > 0 and (s.online_pct or 0) < 4) else (s.online_pct or 0) }}%;background:{{ 'linear-gradient(90deg,#10b981,#00e5ff)' if (s.online_count or 0) > 0 else 'rgba(148,163,184,.2)' }};transition:width .35s ease"></i>
+          </div>
         </td>
         <td>
           <span class="badge {{ 'b-ok' if s.enabled else 'b-bad' }}">{{ 'Actif' if s.enabled else 'Désactivé' }}</span>
@@ -249,7 +258,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="empty">Aucun serveur configuré.</td></tr>
+      <tr><td colspan="6" class="empty">Aucun serveur configuré.</td></tr>
       {% endfor %}
     </tbody>
   </table>
