@@ -1589,12 +1589,41 @@ def servers():
     now_t = int(time.time())
     srv_online = {}
     srv_total = {}
+    srv_devs = {}
     try:
-        for c_row in query_all("SELECT server_id, online_ts FROM configs WHERE server_id IS NOT NULL AND revoked=FALSE"):
+        # Map config -> server_id + meta
+        cfg_srv = {}
+        for c_row in query_all("SELECT id, server_id, client, group_name, code9, online_ts FROM configs WHERE server_id IS NOT NULL AND revoked=FALSE"):
+            cid_c = int(c_row["id"])
             sid_c = int(c_row["server_id"] or 0)
+            cfg_srv[cid_c] = (sid_c, c_row["client"] or c_row["code9"] or "Client", c_row["group_name"] or "", int(c_row["online_ts"] or 0))
             srv_total[sid_c] = srv_total.get(sid_c, 0) + 1
-            if int(c_row["online_ts"] or 0) > now_t:
+        seen_cids = set()
+        for o_row in query_all("SELECT config_id, hwid, model, online_ts, last_seen FROM config_online WHERE online_ts > %s ORDER BY online_ts DESC", (now_t,)):
+            cid_o = int(o_row["config_id"] or 0)
+            if cid_o not in cfg_srv:
+                continue
+            sid_o, cname_o, gname_o, _ = cfg_srv[cid_o]
+            seen_cids.add(cid_o)
+            srv_online[sid_o] = srv_online.get(sid_o, 0) + 1
+            srv_devs.setdefault(sid_o, []).append({
+                "client": cname_o,
+                "group": gname_o,
+                "hwid": o_row["hwid"] or "",
+                "model": o_row["model"] or "Appareil",
+                "last_seen": o_row["last_seen"] or "",
+            })
+        # Fallback for single configs marked online on configs.online_ts without a config_online row
+        for cid_c, (sid_c, cname_c, gname_c, ots_c) in cfg_srv.items():
+            if cid_c not in seen_cids and ots_c > now_t:
                 srv_online[sid_c] = srv_online.get(sid_c, 0) + 1
+                srv_devs.setdefault(sid_c, []).append({
+                    "client": cname_c,
+                    "group": gname_c,
+                    "hwid": "",
+                    "model": "Connecté",
+                    "last_seen": "",
+                })
     except Exception:
         try:
             db().rollback()
@@ -1613,6 +1642,7 @@ def servers():
         tot_r = srv_total.get(sid_r, 0)
         rd["online_count"] = on_r
         rd["clients_count"] = tot_r
+        rd["online_devs"] = srv_devs.get(sid_r, []) if is_owner else []
         rd["online_pct"] = min(100, round(100 * on_r / max(1, tot_r if tot_r > 0 else max_online)))
         if not is_owner:
             # Mask all sensitive details of Super Admin / other admin servers

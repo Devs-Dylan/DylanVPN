@@ -221,9 +221,9 @@
           {% elif s.carrier == 'camtel' %}<span class="badge" style="margin-top:4px">🔵 Camtel</span>
           {% else %}<span class="m">🌐 Tous</span>{% endif %}
         </td>
-        <td style="min-width:130px">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:4px">
-            <b style="color:{{ 'var(--ok)' if (s.online_count or 0) > 0 else 'var(--mut)' }}">{{ s.online_count or 0 }} en ligne</b>
+        <td style="min-width:140px">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:4px;{% if s.is_owner and s.online_devs %}cursor:pointer{% endif %}" {% if s.is_owner and s.online_devs %}onclick="var d=document.getElementById('srv-devs-{{ s.id }}');if(d)d.style.display=d.style.display==='none'?'':'none'"{% endif %}>
+            <b style="color:{{ 'var(--ok)' if (s.online_count or 0) > 0 else 'var(--mut)' }}">{{ s.online_count or 0 }} app. en ligne{% if s.is_owner and s.online_devs %} ▾{% endif %}</b>
             <span class="m mono">/ {{ s.clients_count or 0 }}</span>
           </div>
           <div class="bar" style="height:8px;border-radius:999px;background:var(--card2);overflow:hidden">
@@ -257,6 +257,21 @@
           {% endif %}
         </td>
       </tr>
+      {% if s.is_owner and s.online_devs %}
+      <tr id="srv-devs-{{ s.id }}" style="display:none;background:rgba(16,185,129,.05)">
+        <td colspan="6" style="padding:10px 16px">
+          <div style="font-size:11.5px;color:var(--ok);font-weight:700;margin-bottom:6px">🟢 Appareils actuellement connectés sur {{ s.name }} ({{ s.online_devs|length }}) :</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            {% for dv in s.online_devs %}
+            <div style="padding:6px 10px;border-radius:10px;border:1px solid rgba(16,185,129,.28);background:var(--card2);font-size:12px">
+              <b>{{ dv.client }}</b>{% if dv.group %} <span class="badge b-gold" style="padding:0 6px;font-size:10px">👥 {{ dv.group }}</span>{% endif %}
+              <div class="m mono" style="font-size:11px;margin-top:2px">{{ dv.model }}{% if dv.hwid %} · {{ dv.hwid }}{% endif %}{% if dv.last_seen %} · {{ dv.last_seen }}{% endif %}</div>
+            </div>
+            {% endfor %}
+          </div>
+        </td>
+      </tr>
+      {% endif %}
       {% else %}
       <tr><td colspan="6" class="empty">Aucun serveur configuré.</td></tr>
       {% endfor %}
