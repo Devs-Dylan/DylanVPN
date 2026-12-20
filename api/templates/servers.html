@@ -203,9 +203,15 @@
         <td>
           <b>{{ s.name }}</b>
           {% if s.enabled and s.last_ok and loop.index == 1 %}<span class="badge b-ok" style="padding:1px 7px;font-size:10px;margin-left:4px">#1 Meilleur</span>{% elif s.enabled and s.last_ok and loop.index == 2 %}<span class="badge b-gold" style="padding:1px 7px;font-size:10px;margin-left:4px">#2 Secours</span>{% endif %}
+          {% if is_superadmin() %}
+            {% if (s.admin_id or 0) == 0 %}<span class="badge b-ok" style="padding:1px 6px;font-size:10px;margin-left:4px">👑 {{ ADMIN_USER }}</span>
+            {% else %}<span class="badge b-gold" style="padding:1px 6px;font-size:10px;margin-left:4px">🛡️ @{{ s.owner_username or ('admin#' ~ s.admin_id) }}</span>{% endif %}
+          {% elif not s.is_owner %}
+            <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">🔒 Global</span>
+          {% endif %}
           <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
         </td>
-        <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
+        <td class="mono">{% if s.is_owner %}{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span>{% else %}<span class="m">🔒 Masqué (Super Admin)</span>{% endif %}</td>
         <td>
           {% set sp = (s.protocol or 'ssh')|lower %}
           <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
@@ -223,6 +229,7 @@
           <br><span class="m">{{ '🔄 Bascule auto: ON' if s.allow_failover else '🔒 Bascule auto: OFF' }}</span>
         </td>
         <td>
+          {% if s.is_owner %}
           <div class="act">
             <button type="button" class="ib" onclick="testSavedSrv({{ s.id }}, this)" title="Tester le relais + bannière SSH">Tester</button>
             <a class="ib" href="{{ url_for('servers', edit=s.id) }}">Éditer</a>
@@ -236,6 +243,9 @@
               </div>
             </div>
           </div>
+          {% else %}
+          <span class="m" style="font-size:12px">Sélectionnable uniquement</span>
+          {% endif %}
         </td>
       </tr>
       {% else %}
@@ -245,7 +255,7 @@
   </table>
 </div>
 
-{% if rows|length >= 2 %}
+{% if is_superadmin() and rows|length >= 2 %}
 <div class="card" style="margin-top:16px">
   <h2>🔄 Basculer les clients actifs vers un nouveau serveur</h2>
   <p class="sub" style="margin:0 0 12px">Si un serveur lâche alors que des clients ont encore du quota et une date valide, migrez leurs configs en 1 clic : leurs apps Linux/Android recevront automatiquement le nouveau serveur à la prochaine synchro (15s).</p>

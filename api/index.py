@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS servers (
   allow_failover INTEGER NOT NULL DEFAULT 1, last_ok INTEGER NOT NULL DEFAULT 1,
   last_ms REAL NOT NULL DEFAULT 9999,
   last_check_ts INTEGER NOT NULL DEFAULT 0, fail_streak INTEGER NOT NULL DEFAULT 0,
+  admin_id INTEGER NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -1451,22 +1452,30 @@ def home():
 @app.route("/servers", methods=["GET", "POST"])
 @admin
 def servers():
+    _ensure_admins_table()
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
         if f.get("del"):
             sid = parse_int(f["del"], 0)
-            db().execute("UPDATE configs SET state='srvdel', online_ts=0 WHERE server_id=%s AND revoked=FALSE AND state!='revoque'", (sid,))
-            db().execute("DELETE FROM servers WHERE id=%s", (sid,))
-            audit("Serveur supprimé", f"ID {sid}")
-        elif f.get("check_all"):
+            row_s = query_one("SELECT admin_id FROM servers WHERE id=%s", (sid,))
+            if row_s and (is_sup or int(row_s["admin_id"] or 0) == cur_aid):
+                db().execute("UPDATE configs SET state='srvdel', online_ts=0 WHERE server_id=%s AND revoked=FALSE AND state!='revoque'", (sid,))
+                db().execute("DELETE FROM servers WHERE id=%s", (sid,))
+                audit("Serveur supprimé", f"ID {sid}")
+        elif f.get("check_all") and is_sup:
             maybe_auto_failover(force=True)
         elif f.get("tog_failover"):
             sid = parse_int(f["tog_failover"], 0)
-            db().execute("UPDATE servers SET allow_failover=NOT allow_failover WHERE id=%s", (sid,))
+            if is_sup:
+                db().execute("UPDATE servers SET allow_failover=NOT allow_failover WHERE id=%s", (sid,))
+            else:
+                db().execute("UPDATE servers SET allow_failover=NOT allow_failover WHERE id=%s AND admin_id=%s", (sid, cur_aid))
             audit("Bascule auto serveur", f"ID {sid}")
-        elif f.get("migrate_from") and f.get("migrate_to"):
+        elif f.get("migrate_from") and f.get("migrate_to") and is_sup:
             src_id = parse_int(f.get("migrate_from"), 0)
             dst_id = parse_int(f.get("migrate_to"), 0)
             dst = query_one("SELECT id, name FROM servers WHERE id=%s", (dst_id,))
@@ -1475,51 +1484,82 @@ def servers():
                 audit("Migration clients", f"Serveur #{src_id} -> {dst['name']} (#{dst['id']})", f"{moved} config(s)")
         elif f.get("tog"):
             sid = parse_int(f["tog"], 0)
-            db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s", (sid,))
+            if is_sup:
+                db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s", (sid,))
+            else:
+                db().execute("UPDATE servers SET enabled=NOT enabled WHERE id=%s AND admin_id=%s", (sid, cur_aid))
             audit("Statut serveur", f"ID {sid}")
         elif f.get("sid"):
             sid = parse_int(f["sid"], 0)
-            allow_fo = bool(f.get("allow_failover"))
-            proto, car, u_val, p_val, p_clean, vcfg = _parse_server_form(f)
-            db().execute(
-                "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-                (
-                    f["name"].strip(), f["country"].strip(), f["host"].strip(),
-                    p_clean, u_val, p_val,
-                    f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, sid,
-                ),
-            )
-            audit("Serveur modifié", f["name"].strip(), f["host"].strip())
-        else:
+            row_s = query_one("SELECT admin_id FROM servers WHERE id=%s", (sid,))
+            if row_s and (is_sup or int(row_s["admin_id"] or 0) == cur_aid):
+                allow_fo = bool(f.get("allow_failover"))
+                proto, car, u_val, p_val, p_clean, vcfg = _parse_server_form(f)
+                db().execute(
+                    "UPDATE servers SET name=%s,country=%s,host=%s,port=%s,ssh_user=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (
+                        f["name"].strip(), f["country"].strip(), f["host"].strip(),
+                        p_clean, u_val, p_val,
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, sid,
+                    ),
+                )
+                audit("Serveur modifié", f["name"].strip(), f["host"].strip())
+        elif "host" in f:
             allow_fo = bool(f.get("allow_failover"))
             proto, car, u_clean, p_val, p_clean, vcfg = _parse_server_form(f)
             h_clean = f["host"].strip()
             existing = query_one(
-                "SELECT id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s AND COALESCE(protocol,'ssh')=%s ORDER BY id ASC LIMIT 1",
+                "SELECT id, admin_id FROM servers WHERE LOWER(host)=LOWER(%s) AND port=%s AND ssh_user=%s AND COALESCE(protocol,'ssh')=%s ORDER BY id ASC LIMIT 1",
                 (h_clean, p_clean, u_clean, proto),
             )
-            if existing:
+            if existing and (is_sup or int(existing["admin_id"] or 0) == cur_aid):
                 db().execute(
                     "UPDATE servers SET name=%s,country=%s,ssh_pass=%s,payload=%s,sni=%s,mode=%s,allow_failover=%s,protocol=%s,vless_cfg=%s,carrier=%s,enabled=TRUE,rev=COALESCE(rev,1)+1 WHERE id=%s",
                     (f["name"].strip(), f["country"].strip(), p_val, f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, existing["id"]),
                 )
                 audit("Serveur mis à jour (doublon évité)", f["name"].strip(), f"{h_clean}:{p_clean}")
-            else:
+            elif not existing:
                 db().execute(
-                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg,carrier) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg,carrier,admin_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         f["name"].strip(), f["country"].strip(), h_clean,
                         p_clean, u_clean, p_val,
-                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car,
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, cur_aid,
                     ),
                 )
                 audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean}")
         db().commit()
         return redirect(url_for("servers"))
 
-    rows = query_all("SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
+    if is_sup:
+        raw_rows = query_all(
+            "SELECT s.*, a.username AS owner_username, a.display_name AS owner_display_name "
+            "FROM servers s LEFT JOIN admins a ON a.id = s.admin_id "
+            "ORDER BY s.enabled DESC, s.last_ok DESC, s.fail_streak ASC, s.last_ms ASC, s.id ASC"
+        )
+    else:
+        raw_rows = query_all(
+            "SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC"
+        )
+    rows = []
+    for r in raw_rows:
+        rd = dict(r)
+        is_owner = is_sup or int(rd.get("admin_id") or 0) == cur_aid
+        rd["is_owner"] = is_owner
+        if not is_owner:
+            # Mask all sensitive details of Super Admin / other admin servers
+            rd["host"] = "••••••••"
+            rd["port"] = ""
+            rd["ssh_user"] = "protégé"
+            rd["ssh_pass"] = ""
+            rd["payload"] = ""
+            rd["sni"] = ""
+            rd["vless_cfg"] = ""
+        rows.append(rd)
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
+    if edit_srv and not (is_sup or int((edit_srv["admin_id"] if "admin_id" in edit_srv.keys() else 0) or 0) == cur_aid):
+        edit_srv = None
     try:
         edit_vless = json.loads((edit_srv["vless_cfg"] if edit_srv and "vless_cfg" in edit_srv.keys() else "") or "{}")
     except Exception:
@@ -1689,9 +1729,11 @@ def api_cron_health():
 @app.post("/servers/probe/<int:sid>")
 @admin
 def probe_server(sid):
-    s = query_one("SELECT host, port FROM servers WHERE id=%s", (sid,))
+    s = query_one("SELECT host, port, admin_id FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Introuvable"), 404
+    if not is_superadmin() and int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) != current_admin_id():
+        return jsonify(ok=False, error="Accès réservé au Super Admin"), 403
     t0 = time.perf_counter()
     try:
         with socket.create_connection((s["host"], int(s["port"])), timeout=2.5):
@@ -1885,9 +1927,11 @@ def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", pr
 @app.post("/servers/test/<int:sid>")
 @admin
 def test_saved_server(sid):
-    s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass, protocol, vless_cfg FROM servers WHERE id=%s", (sid,))
+    s = query_one("SELECT host, port, sni, mode, payload, ssh_user, ssh_pass, protocol, vless_cfg, admin_id FROM servers WHERE id=%s", (sid,))
     if not s:
         return jsonify(ok=False, error="Serveur introuvable"), 404
+    if not is_superadmin() and int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) != current_admin_id():
+        return jsonify(ok=False, error="Accès réservé au Super Admin"), 403
     proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
     if proto in XRAY_PROTOCOLS:
         try:
@@ -1924,7 +1968,7 @@ def test_raw_server():
 
 
 @app.route("/plans", methods=["GET", "POST"])
-@admin
+@superadmin
 def plans():
     if request.method == "POST":
         if not verify_csrf():
@@ -2393,7 +2437,7 @@ def codes():
 
 
 @app.route("/updates", methods=["GET", "POST"])
-@admin
+@superadmin
 def updates():
     if request.method == "POST":
         if not verify_csrf():
@@ -2817,7 +2861,7 @@ def cfg_by_token(token):
 
 
 @app.route("/backup", methods=["GET", "POST"])
-@admin
+@superadmin
 def backup():
     msg = ""
     if request.method == "POST":
@@ -2886,7 +2930,7 @@ def backup():
 
 
 @app.get("/backup/export.json")
-@admin
+@superadmin
 def export_backup_json():
     payload = {
         "exported_at": now_sec(),

@@ -415,7 +415,9 @@
       <div class="grp">Supervision</div>
       <a href="{{ url_for('home') }}" class="{{ 'on' if request.endpoint == 'home' }}"><span>📊</span><span>Tableau de bord</span></a>
       <div class="grp">Gestion VPN</div>
+      {% if is_superadmin() %}
       <a href="{{ url_for('plans') }}" class="{{ 'on' if request.endpoint == 'plans' }}"><span>💎</span><span>Forfaits</span></a>
+      {% endif %}
       {% set _po = pending_orders_count() %}
       <a href="{{ url_for('orders') }}" class="{{ 'on' if request.endpoint == 'orders' }}"><span>💳</span><span>Commandes{% if _po %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _po }}</span>{% endif %}</span></a>
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
@@ -427,8 +429,10 @@
       <a href="{{ url_for('admins_mgmt') }}" class="{{ 'on' if request.endpoint == 'admins_mgmt' }}"><span>🛡️</span><span>Admins</span></a>
       {% endif %}
       <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs SSH</span></a>
+      {% if is_superadmin() %}
       <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>
       <a href="{{ url_for('backup') }}" class="{{ 'on' if request.endpoint == 'backup' }}"><span>💾</span><span>Backup & Annonces</span></a>
+      {% endif %}
       <div class="grp">Public</div>
       <a href="{{ url_for('telecharger') }}" target="_blank"><span>📦</span><span>Page APK</span></a>
       <a href="{{ url_for('reseller_login') }}" target="_blank"><span>🏪</span><span>Portail Revendeur</span></a>
