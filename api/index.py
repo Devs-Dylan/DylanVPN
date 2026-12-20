@@ -1644,25 +1644,22 @@ def servers():
         rd["clients_count"] = tot_r
         rd["online_devs"] = srv_devs.get(sid_r, []) if is_owner else []
         rd["online_pct"] = min(100, round(100 * on_r / max(1, tot_r if tot_r > 0 else max_online)))
-        if not is_owner:
-            # Mask all sensitive details of Super Admin / other admin servers
-            rd["host"] = "••••••••"
-            rd["port"] = ""
-            rd["ssh_user"] = "protégé"
-            rd["ssh_pass"] = ""
-            rd["payload"] = ""
-            rd["sni"] = ""
-            rd["vless_cfg"] = ""
         rows.append(rd)
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
-    if edit_srv and not (is_sup or int((edit_srv["admin_id"] if "admin_id" in edit_srv.keys() else 0) or 0) == cur_aid):
-        edit_srv = None
+    e_readonly = False
+    if edit_srv:
+        _e_owner = is_sup or int((edit_srv["admin_id"] if "admin_id" in edit_srv.keys() else 0) or 0) == cur_aid
+        if not _e_owner:
+            if int(edit_srv["id"]) in allowed_sids:
+                e_readonly = True
+            else:
+                edit_srv = None
     try:
         edit_vless = json.loads((edit_srv["vless_cfg"] if edit_srv and "vless_cfg" in edit_srv.keys() else "") or "{}")
     except Exception:
         edit_vless = {}
-    return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless)
+    return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless, e_readonly=e_readonly)
 
 
 def migrate_active_configs(src_id, dst):

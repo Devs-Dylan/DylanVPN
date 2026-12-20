@@ -187,8 +187,13 @@
       </label>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
+      {% if e_readonly %}
+      <span class="badge b-warn" style="padding:10px 14px;font-size:13px">🔒 Lecture seule — ce serveur global ne peut être modifié que par le Super Admin</span>
+      <a class="btn sec" href="{{ url_for('servers') }}">Fermer</a>
+      {% else %}
       <button type="button" class="btn sec" style="flex:1" onclick="testRawServer(this)">🧪 Tester la config (Relais + SSH)</button>
       <button class="btn" style="flex:2">{{ 'Enregistrer les modifications' if e else 'Enregistrer le serveur' }}</button>
+      {% endif %}
     </div>
     <div id="raw-test-res" class="m" style="margin-top:10px;display:none;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--line)"></div>
   </form>
@@ -211,7 +216,7 @@
           {% endif %}
           <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
         </td>
-        <td class="mono">{% if s.is_owner %}{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span>{% else %}<span class="m">🔒 Masqué (Super Admin)</span>{% endif %}</td>
+        <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
         <td>
           {% set sp = (s.protocol or 'ssh')|lower %}
           <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
@@ -253,7 +258,9 @@
             </div>
           </div>
           {% else %}
-          <span class="m" style="font-size:12px">Sélectionnable uniquement</span>
+          <div class="act">
+            <a class="ib" href="{{ url_for('servers', edit=s.id) }}" title="Consulter en lecture seule">👁 Voir</a>
+          </div>
           {% endif %}
         </td>
       </tr>
