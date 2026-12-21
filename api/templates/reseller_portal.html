@@ -11,7 +11,7 @@
   .xpill b{color:var(--txt)}.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
   .rp-gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
   .gauge-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;align-items:center;gap:16px;transition:border-color .18s ease,transform .18s ease}
-  .gauge-card:hover{border-color:rgba(0,229,255,.35);transform:translateY(-2px)}
+  .gauge-card:hover{border-color:rgba(167,139,250,.42);transform:translateY(-2px)}
   .donut{position:relative;width:72px;height:72px;flex:none}
   .donut svg{width:72px;height:72px;transform:rotate(-90deg)}
   .donut circle.bg{fill:none;stroke:var(--card2);stroke-width:8}
@@ -26,8 +26,8 @@
   .sbar{flex:1;height:8px;border-radius:8px;background:var(--card2);overflow:hidden}.sbar i{display:block;height:100%;border-radius:8px}
   .rp-presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
   .rp-chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(15,23,42,.75);color:var(--txt);font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s ease}
-  .rp-chip:hover,.rp-chip.on{border-color:var(--ac);background:rgba(0,229,255,.14);color:#fff}
-  .rp-cost{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;margin:4px 0 14px;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.22);font-size:13px}
+  .rp-chip:hover,.rp-chip.on{border-color:var(--ac);background:rgba(139,92,246,.22);color:#fff}
+  .rp-cost{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;margin:4px 0 14px;background:rgba(139,92,246,.12);border:1px solid rgba(167,139,250,.28);font-size:13px}
   .rp-cost.bad{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.4);color:#fecaca}
   .rp-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
   .rp-search{min-width:220px;flex:1;max-width:340px;padding:9px 13px;border-radius:10px;border:1px solid var(--line);background:rgba(6,9,17,.65);color:var(--txt);font-size:13.5px;outline:none}
@@ -45,7 +45,7 @@
   <!-- En-tête style admin -->
   <div class="rp-head">
     <div style="display:flex;align-items:center;gap:14px">
-      <div class="logo" style="width:46px;height:46px;font-size:17px;box-shadow:0 0 22px rgba(0,229,255,.35)">&lt;/&gt;</div>
+      <div class="logo" style="width:48px;height:48px"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ sc.site_brand }}"></div>
       <div>
         <h1 style="margin:0;font-size:24px">Tableau de bord revendeur</h1>
         <p class="sub" style="margin:2px 0 0">Supervision de vos clients uniquement · {{ sc.site_brand }}</p>

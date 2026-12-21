@@ -67,18 +67,44 @@
         <label>Message d'annonce (HTML, CSS inline, emojis et liens supportés — laisser vide pour désactiver)</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
           <button type="button" class="ib" onclick="insAnn('📢 <b>Info :</b> ')">📢 Info</button>
-          <button type="button" class="ib" onclick="insAnn('🎁 <span style=&quot;color:#00e5ff;font-weight:700&quot;>Cadeau :</span> ')">🎁 Cadeau</button>
-          <button type="button" class="ib" onclick="insAnn('<a href=&quot;https://t.me/devsvpn&quot; style=&quot;color:#00e5ff;text-decoration:underline&quot;>Rejoindre Telegram</a>')">🔗 Lien</button>
+          <button type="button" class="ib" onclick="insAnn('🎁 <span style=&quot;color:#c084fc;font-weight:700&quot;>Cadeau :</span> ')">🎁 Cadeau</button>
+          <button type="button" class="ib" onclick="insAnn('📣 <b>Partenaire :</b> ')">📣 Pub</button>
+          <button type="button" class="ib" onclick="insAnn('<a href=&quot;https://t.me/devsvpn&quot; style=&quot;color:#c084fc;text-decoration:underline&quot;>Rejoindre Telegram</a>')">🔗 Lien</button>
         </div>
         <textarea id="ann-in" name="announcement" rows="6" oninput="updAnnPrev()" placeholder="Ex. 📢 <b>Nouveau serveur dispo !</b> <a href=&quot;https://...&quot;>Voir ici</a>">{{ announcement }}</textarea>
       </div>
       <div style="margin-bottom:14px">
         <label style="font-size:11px;color:var(--mut);text-transform:uppercase;display:block;margin-bottom:6px">Aperçu en direct</label>
-        <div id="ann-prev" style="padding:10px 14px;border-radius:12px;background:rgba(0,229,255,.10);border:1px solid rgba(0,229,255,.35);font-size:13px;min-height:40px"></div>
+        <div id="ann-prev" style="padding:10px 14px;border-radius:12px;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.38);font-size:13px;min-height:40px"></div>
       </div>
       <button class="btn full">Enregistrer l'annonce</button>
     </form>
   </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2>🏷️ Onglets Opérateurs &amp; Catégories (Apps Android / Linux / Windows)</h2>
+  <p class="m">Dans le menu <b>Changer / Mes configurations</b> des applications VPN, les onglets <b>Tous</b>, <b>MTN</b> (logo MTN), <b>Orange</b> (logo Orange) et <b>Camtel</b> sont déjà intégrés. Ajoutez ici vos propres onglets supplémentaires (séparés par des virgules) : ils apparaîtront immédiatement dans les formulaires <b>Serveurs VPN</b> et <b>Codes serveur</b>, et automatiquement dans les apps dès qu'un client possède une config dans cet onglet.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+    <span class="badge b-gold">🌐 Tous</span>
+    <span class="badge b-mtn">🟡 MTN</span>
+    <span class="badge b-orange">🟠 Orange</span>
+    <span class="badge b-camtel">🔵 Camtel</span>
+    {% for ct in carrier_tabs() if ct.get('custom') %}
+    <span class="badge b-gold">🏷️ {{ ct.label }}</span>
+    {% endfor %}
+  </div>
+  <form method="post" class="grid g2" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="save_carriers" value="1">
+    <div class="f" style="margin-bottom:0">
+      <label>Onglets personnalisés (séparés par des virgules)</label>
+      <input name="custom_carriers" value="{{ custom_carriers }}" placeholder="Ex. Nexttel, VIP, Gaming, Wi-Fi">
+    </div>
+    <div class="f" style="margin-bottom:0">
+      <button class="btn full">Enregistrer les onglets</button>
+    </div>
+  </form>
 </div>
 
 <div class="card" style="margin-top:16px">

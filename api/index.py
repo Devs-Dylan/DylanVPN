@@ -41,7 +41,7 @@ GITHUB_REPO = os.environ.get("GITHUB_REPO", "Devs-Dylan/Devs-Vpn")
 CODE_PREFIX = os.environ.get("CODE_PREFIX", "BLK-USER-")
 BLOB_PREFIX = os.environ.get("BLOB_PREFIX", "BLKX1.")
 
-app = Flask(__name__, template_folder="templates")
+app = Flask(__name__, template_folder="templates", static_folder="static")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(f"secret:{ADMIN_PASSWORD}".encode()).hexdigest()
 app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
@@ -51,7 +51,7 @@ app.config.update(
     SESSION_REFRESH_EACH_REQUEST=True,
 )
 
-SITE_VERSION = "1.3.0"
+SITE_VERSION = "1.4.0"
 START_TS = time.time()
 MB = 1024 * 1024
 SRV_MSG = "Le serveur a été supprimé. Contactez l'administrateur."
@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS servers (
   allow_failover INTEGER NOT NULL DEFAULT 1, last_ok INTEGER NOT NULL DEFAULT 1,
   last_ms REAL NOT NULL DEFAULT 9999,
   last_check_ts INTEGER NOT NULL DEFAULT 0, fail_streak INTEGER NOT NULL DEFAULT 0,
+  protocol TEXT NOT NULL DEFAULT 'ssh', vless_cfg TEXT NOT NULL DEFAULT '',
+  carrier TEXT NOT NULL DEFAULT 'all',
   admin_id INTEGER NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -125,6 +127,7 @@ CREATE TABLE IF NOT EXISTS configs (
   is_broadcast INTEGER NOT NULL DEFAULT 0,
   group_id INTEGER,
   group_name TEXT NOT NULL DEFAULT '',
+  carrier TEXT NOT NULL DEFAULT '',
   reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
 );
@@ -178,6 +181,7 @@ CREATE TABLE IF NOT EXISTS app_updates (
   min_version TEXT NOT NULL DEFAULT '1.0.0', force_update INTEGER NOT NULL DEFAULT 0,
   deadline_at INTEGER NOT NULL DEFAULT 0,
   download_url TEXT NOT NULL DEFAULT '', changelog TEXT NOT NULL DEFAULT '',
+  sha256 TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -650,12 +654,47 @@ XRAY_PROTOCOLS = ("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "w
 _DEFAULT_PROTO_PORTS = {"ssh": 22, "shadowsocks": 8388, "wireguard": 51820, "socks": 1080, "http": 8080}
 
 
+_CARRIER_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,23}$")
+_BUILTIN_CARRIERS = [
+    {"key": "orange", "label": "Orange", "icon": "🟠"},
+    {"key": "mtn", "label": "MTN", "icon": "🟡"},
+    {"key": "camtel", "label": "Camtel", "icon": "🔵"},
+]
+
+
+def _clean_carrier(raw, allow_empty=False):
+    s = re.sub(r"[^a-z0-9_-]+", "-", (raw or "").strip().lower()).strip("-_")[:24]
+    if not s:
+        return "" if allow_empty else "all"
+    if s in ("all", "tous"):
+        return "" if allow_empty else "all"
+    return s if _CARRIER_SLUG_RE.match(s) else ("" if allow_empty else "all")
+
+
+def get_carrier_tabs():
+    tabs = [dict(x) for x in _BUILTIN_CARRIERS]
+    seen = {x["key"] for x in tabs}
+    try:
+        raw = get_setting("custom_carriers", "") or ""
+        for part in re.split(r"[,;\r\n]+", raw):
+            lbl = part.strip()[:24]
+            if not lbl:
+                continue
+            key = _clean_carrier(lbl, allow_empty=True)
+            if key and key not in seen:
+                seen.add(key)
+                tabs.append({"key": key, "label": lbl, "icon": "🏷️", "custom": True})
+    except Exception:
+        pass
+    return tabs
+
+
 def _parse_server_form(f):
     proto_raw = (f.get("protocol") or "ssh").strip().lower()
     proto = proto_raw if proto_raw in XRAY_PROTOCOLS else "ssh"
     is_xray = proto in XRAY_PROTOCOLS
-    car_raw = (f.get("carrier") or "all").strip().lower()
-    car = car_raw if car_raw in ("all", "orange", "mtn", "camtel") else "all"
+    car_raw = (f.get("carrier_custom") or "").strip() or (f.get("carrier") or "all").strip()
+    car = _clean_carrier(car_raw, allow_empty=False)
     default_port = _DEFAULT_PROTO_PORTS.get(proto, 443)
     port = parse_int(f.get("port"), default_port, 1, 65535)
     if proto in ("vless", "vmess"):
@@ -769,24 +808,31 @@ def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name=
     return [primary] + rest_sec + [srvs[0]]
 
 
-def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None):
+def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None, carrier="", group_name=""):
     all_srvs = pick_best_servers(limit=50, ensure_fresh=False)
+    srv_car = _clean_carrier((s["carrier"] if s and "carrier" in s.keys() else "") or "all", allow_empty=False)
+    eff_car = _clean_carrier(carrier, allow_empty=True) or srv_car
     ordered = []
     seen = set()
     seen_ep = set()
     def _ep_key(srv):
         return ((srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
+    def _car_ok(cand):
+        if eff_car == "all":
+            return True
+        cc = _clean_carrier((cand["carrier"] if "carrier" in cand.keys() else "") or "all", allow_empty=False)
+        return cc in ("all", eff_car)
     if s:
         ordered.append(s)
         seen.add(s["id"])
         seen_ep.add(_ep_key(s))
-    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep:
+    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep and _car_ok(backup_s):
         ordered.append(backup_s)
         seen.add(backup_s["id"])
         seen_ep.add(_ep_key(backup_s))
     for cand in all_srvs:
         k = _ep_key(cand)
-        if cand["id"] not in seen and k not in seen_ep:
+        if cand["id"] not in seen and k not in seen_ep and _car_ok(cand):
             ordered.append(cand)
             seen.add(cand["id"])
             seen_ep.add(k)
@@ -802,6 +848,8 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         "payload": s["payload"] or "",
         "sni": s["sni"] or "",
         "mode": s["mode"] or "",
+        "carrier": eff_car,
+        "group_name": (group_name or "").strip(),
         "exp": exp,
         "gb": gb,
         "down_mbps": down_mbps or 0,
@@ -810,7 +858,7 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         "iat": iat,
         "servers": [_srv_ep(x) for x in ordered],
     }
-    if backup_s and backup_s["id"] != s["id"]:
+    if backup_s and backup_s["id"] != s["id"] and _car_ok(backup_s):
         data["backup"] = _srv_ep(backup_s)
     return data
 
@@ -891,6 +939,7 @@ app.jinja_env.globals.update(
     cstatus=cstatus,
     pending_orders_count=pending_orders_count,
     site_cfg=get_site_config,
+    carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
@@ -935,6 +984,7 @@ def get_update_info(platform, cur_ver=""):
         "seconds_left": max(0, deadline_at - now_ts) if grace_active else 0,
         "download_url": u["download_url"],
         "changelog": u["changelog"],
+        "sha256": (u["sha256"] if "sha256" in u.keys() else "") or "",
     }
 
 
@@ -965,6 +1015,8 @@ def get_assigned_configs(hwid):
                 srv, r["id"], ts_of(r["expires"]), gb_val, r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                 backup_s=bsrv,
+                carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
+                group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
             ),
             hwid,
         )
@@ -1127,6 +1179,8 @@ def api_redeem():
                 srv, r["id"], ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                 backup_s=bsrv,
+                carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
+                group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
             ),
             hwid,
         )
@@ -1262,6 +1316,8 @@ def api_sync():
                             srv, c, ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
                             ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                             backup_s=bsrv,
+                            carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
+                            group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
                         ),
                         hwid,
                     )
@@ -2332,14 +2388,15 @@ def configs():
             if grp_row:
                 is_bcast = False
             created_codes = []
+            cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             for idx in range(qty):
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
                 label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, cfg_carrier, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
@@ -2377,6 +2434,7 @@ def configs():
         s_obj = srv_map.get(rd["server_id"])
         bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
         rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
+        rd["effective_carrier"] = _clean_carrier(rd.get("carrier") or (s_obj["carrier"] if s_obj and "carrier" in s_obj.keys() else ""), allow_empty=True)
         rd["devsvpn_uri"] = (
             lock_v2(
                 cfg_payload(
@@ -2384,6 +2442,8 @@ def configs():
                     rd["client"] or "", ts_of(rd["created"]),
                     rd["down_mbps"] or 0, rd["up_mbps"] or 0, rd["plan_name"] or "",
                     backup_s=bs_obj,
+                    carrier=rd.get("carrier") or "",
+                    group_name=rd.get("group_name") or "",
                 )
             )
             if s_obj
@@ -2412,6 +2472,8 @@ def export_devsvpn_file(cid):
             r["client"] or "", ts_of(r["created"]),
             r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
             backup_s=bs_obj,
+            carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
+            group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
         )
     )
     fname = re.sub(r"[^\w\-]", "_", (r["client"] or r["code9"] or f"config_{cid}")) + ".devsvpn"
@@ -2468,10 +2530,11 @@ def edit_config(cid):
         srv_name = s["name"] if s else r["server_name"]
         bs_id = bs["id"] if (bs and bs["id"] != srv_id) else None
         bs_name = bs["name"] if (bs and bs["id"] != srv_id) else ""
+        car_new = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
         db().execute(
             "UPDATE configs SET client=%s,hwid=%s,server_id=%s,server_name=%s,backup_server_id=%s,backup_server_name=%s,"
-            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, exp_s, cid),
+            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,carrier=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, car_new, exp_s, cid),
         )
         audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}")
         db().commit()
@@ -2569,15 +2632,16 @@ def updates():
             if gd:
                 dl_url = f"https://drive.usercontent.google.com/download?id={gd.group(1)}&export=download&confirm=t"
             changelog = (f.get("changelog") or "").strip()[:500]
+            sha_val = re.sub(r"[^0-9A-Fa-f]", "", (f.get("sha256") or "").strip()).upper()[:64]
             dl_hours = parse_int(f.get("deadline_hours"), 0, 0, 720)
             dl_at = (int(time.time()) + dl_hours * 3600) if dl_hours > 0 else 0
             db().execute(
-                "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,deadline_at,updated_at) "
-                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
+                "INSERT INTO app_updates(platform,latest_version,min_version,force_update,download_url,changelog,sha256,deadline_at,updated_at) "
+                "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(platform) DO UPDATE SET "
                 "latest_version=EXCLUDED.latest_version, min_version=EXCLUDED.min_version, "
                 "force_update=EXCLUDED.force_update, download_url=EXCLUDED.download_url, "
-                "changelog=EXCLUDED.changelog, deadline_at=EXCLUDED.deadline_at, updated_at=EXCLUDED.updated_at",
-                (plat, latest_v, min_v, force_u, dl_url, changelog, dl_at, now_sec()),
+                "changelog=EXCLUDED.changelog, sha256=EXCLUDED.sha256, deadline_at=EXCLUDED.deadline_at, updated_at=EXCLUDED.updated_at",
+                (plat, latest_v, min_v, force_u, dl_url, changelog, sha_val, dl_at, now_sec()),
             )
             audit("MAJ App configurée", plat, f"v{latest_v} (obligatoire={force_u})")
             db().commit()
@@ -3006,6 +3070,20 @@ def backup():
             audit("Paiements configurés", "OM / MoMo")
             db().commit()
             msg = "Numéros et messages de paiement OM / MoMo enregistrés !"
+        elif "save_carriers" in f:
+            raw_c = (f.get("custom_carriers") or "").strip()[:500]
+            cleaned = []
+            seen_c = {"orange", "mtn", "camtel", "all", "tous"}
+            for part in re.split(r"[,;\r\n]+", raw_c):
+                lbl = part.strip()[:24]
+                slug = _clean_carrier(lbl, allow_empty=True)
+                if lbl and slug and slug not in seen_c:
+                    seen_c.add(slug)
+                    cleaned.append(lbl)
+            set_setting("custom_carriers", ", ".join(cleaned))
+            audit("Onglets opérateurs", ", ".join(cleaned) or "Par défaut (Orange, MTN, Camtel)")
+            db().commit()
+            msg = "Onglets opérateurs & catégories enregistrés !"
         elif "save_socials" in f:
             for k in ("whatsapp", "telegram", "facebook"):
                 val = (f.get(f"social_{k}") or "").strip()[:400]
@@ -3038,6 +3116,7 @@ def backup():
     return render_template(
         "backup.html",
         announcement=get_setting("announcement", ""),
+        custom_carriers=get_setting("custom_carriers", ""),
         socials=get_socials(),
         scfg=get_site_config(),
         pay=get_payment_settings(),

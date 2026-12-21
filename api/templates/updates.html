@@ -25,7 +25,8 @@
         <div class="f"><label>Version minimale</label><input name="min_version" value="{{ u.get('min_version', '1.0.0') }}" placeholder="1.1.0" required></div>
       </div>
       <div class="f"><label>URL de téléchargement</label><input name="download_url" value="{{ u.get('download_url', '') }}" placeholder="{{ placeholder }}"></div>
-      <div class="f"><label>Notes de version (changelog)</label><input name="changelog" value="{{ u.get('changelog', '') }}" placeholder="Corrections et nouveaux protocoles"></div>
+      <div class="f"><label>Notes de version (changelog)</label><input name="changelog" value="{{ u.get('changelog', '') }}" placeholder="v1.4.0 : Cyber-Dragon, onglets MTN/Orange, anti-QUIC"></div>
+      <div class="f"><label>Empreinte SHA-256 officielle (optionnel — vérification d'authenticité)</label><input name="sha256" class="mono" value="{{ u.get('sha256', '') }}" placeholder="64 caractères hexadécimaux SHA-256"></div>
       <div class="f">
         <label>Délai avant blocage obligatoire (heures · 0 = immédiat)</label>
         <input name="deadline_hours" type="number" min="0" max="720" value="0" placeholder="Ex. 24">

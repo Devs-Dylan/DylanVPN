@@ -5,11 +5,11 @@
 <div style="min-height:100vh;display:grid;place-items:center;padding:20px">
   <div class="card" style="width:100%;max-width:410px;padding:32px">
     <div class="brand" style="justify-content:center;border:0;padding:0 0 20px">
-      <div class="logo" style="width:48px;height:48px;font-size:18px">&lt;/&gt;</div>
-      <div><b style="font-size:20px">{{ sc.site_brand }}</b><span>{{ sc.login_subtitle or 'Devs-Dylan Control Center' }}</span></div>
+      <div class="logo" style="width:52px;height:52px"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ sc.site_brand }}"></div>
+      <div><b style="font-size:20px">{{ sc.site_brand }}</b><span>{{ sc.login_subtitle or 'Votre connexion. Sécurisée & Haute Vitesse.' }}</span></div>
     </div>
     {% if sc.login_message %}
-    <div style="padding:10px 12px;border-radius:10px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.25);font-size:12.5px;margin-bottom:16px;text-align:center;color:var(--txt)">
+    <div style="padding:10px 12px;border-radius:12px;background:rgba(139,92,246,.12);border:1px solid rgba(167,139,250,.32);font-size:12.5px;margin-bottom:16px;text-align:center;color:var(--txt)">
       {{ sc.login_message }}
     </div>
     {% endif %}

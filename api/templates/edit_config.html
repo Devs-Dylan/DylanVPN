@@ -47,6 +47,24 @@
       <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
       <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ r.down_mbps or 0 }}"></div>
       <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ r.up_mbps or 0 }}"></div>
+      <div class="f">
+        <label>Onglet / Opérateur dans l'app</label>
+        {% set cur_cc = (r.carrier or '') if r.carrier is defined else '' %}
+        {% set ctabs = carrier_tabs() %}
+        <select name="carrier">
+          <option value="" {{ 'selected' if not cur_cc else '' }}>⚡ Automatique (hérite du serveur principal)</option>
+          {% for ct in ctabs %}
+          <option value="{{ ct.key }}" {{ 'selected' if cur_cc == ct.key else '' }}>{{ ct.icon }} {{ ct.label }}</option>
+          {% endfor %}
+          {% if cur_cc and not (ctabs | selectattr('key', 'equalto', cur_cc) | list) %}
+          <option value="{{ cur_cc }}" selected>🏷️ {{ cur_cc|capitalize }}</option>
+          {% endif %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Ou onglet personnalisé</label>
+        <input name="carrier_custom" placeholder="Ex. VIP, Gaming, Nexttel…">
+      </div>
     </div>
     <div class="f">
       <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">

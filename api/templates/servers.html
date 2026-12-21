@@ -14,7 +14,7 @@
 <div class="card {{ '' if e else 'hide' }}" id="addbox">
   <h2>{{ 'Modifier le serveur' if e else 'Nouveau serveur VPN' }}</h2>
   {% if not e %}
-  <div class="f" style="background:rgba(0,229,255,.05);border:1px dashed rgba(0,229,255,.3);border-radius:12px;padding:12px;margin-bottom:14px">
+  <div class="f" style="background:rgba(139,92,246,.08);border:1px dashed rgba(167,139,250,.38);border-radius:12px;padding:12px;margin-bottom:14px">
     <label style="color:var(--ac)">📋 Coller une config brute (vmess://, vless://, trojan://, ss://, hy2://, socks://, WireGuard, SSH/VLESS Info)</label>
     <textarea id="raw-srv-in" rows="4" placeholder="Collez ici un lien vmess://..., vless://..., trojan://..., ss://..., hy2://..., socks://..., un bloc WireGuard, ou un bloc SSH/VLESS" style="width:100%;margin-top:6px"></textarea>
     <div style="display:flex;justify-content:flex-end;margin-top:8px">
@@ -42,13 +42,19 @@
         </select>
       </div>
       <div class="f">
-        <label>Opérateur cible</label>
+        <label>Opérateur / Onglet cible (Apps VPN)</label>
+        {% set cur_car = (e.carrier or 'all') if e else 'all' %}
+        {% set ctabs = carrier_tabs() %}
         <select name="carrier" id="srv-carrier">
-          <option value="all" {{ 'selected' if not e or (e.carrier or 'all') == 'all' else '' }}>🌐 Tous opérateurs</option>
-          <option value="orange" {{ 'selected' if e and e.carrier == 'orange' else '' }}>🟠 Orange uniquement / priorité</option>
-          <option value="mtn" {{ 'selected' if e and e.carrier == 'mtn' else '' }}>🟡 MTN uniquement / priorité</option>
-          <option value="camtel" {{ 'selected' if e and e.carrier == 'camtel' else '' }}>🔵 Camtel uniquement / priorité</option>
+          <option value="all" {{ 'selected' if cur_car == 'all' else '' }}>🌐 Tous opérateurs</option>
+          {% for ct in ctabs %}
+          <option value="{{ ct.key }}" {{ 'selected' if cur_car == ct.key else '' }}>{{ ct.icon }} {{ ct.label }}</option>
+          {% endfor %}
+          {% if cur_car not in ('all', 'orange', 'mtn', 'camtel') and not (ctabs | selectattr('key', 'equalto', cur_car) | list) %}
+          <option value="{{ cur_car }}" selected>🏷️ {{ cur_car|capitalize }}</option>
+          {% endif %}
         </select>
+        <input name="carrier_custom" placeholder="Ou saisir un nouvel onglet personnalisé (ex: Nexttel, VIP…)" style="margin-top:6px;font-size:12.5px;padding:8px 11px">
       </div>
       <div class="f"><label>Remarks / Nom du serveur</label><input name="name" value="{{ e.name if e else '' }}" placeholder="serveur MTN Hacker pro" required></div>
       <div class="f"><label>Pays / Localisation</label><input name="country" value="{{ e.country if e else '' }}" placeholder="DE / CM" required></div>
@@ -221,9 +227,10 @@
           {% set sp = (s.protocol or 'ssh')|lower %}
           <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
           <br>
-          {% if s.carrier == 'orange' %}<span class="badge b-warn" style="margin-top:4px">🟠 Orange</span>
-          {% elif s.carrier == 'mtn' %}<span class="badge b-gold" style="margin-top:4px">🟡 MTN</span>
-          {% elif s.carrier == 'camtel' %}<span class="badge" style="margin-top:4px">🔵 Camtel</span>
+          {% if s.carrier == 'orange' %}<span class="badge b-orange" style="margin-top:4px">🟠 Orange</span>
+          {% elif s.carrier == 'mtn' %}<span class="badge b-mtn" style="margin-top:4px">🟡 MTN</span>
+          {% elif s.carrier == 'camtel' %}<span class="badge b-camtel" style="margin-top:4px">🔵 Camtel</span>
+          {% elif s.carrier and s.carrier != 'all' %}<span class="badge b-gold" style="margin-top:4px">🏷️ {{ s.carrier|capitalize }}</span>
           {% else %}<span class="m">🌐 Tous</span>{% endif %}
         </td>
         <td style="min-width:140px">
@@ -232,7 +239,7 @@
             <span class="m mono">/ {{ s.clients_count or 0 }}</span>
           </div>
           <div class="bar" style="height:8px;border-radius:999px;background:var(--card2);overflow:hidden">
-            <i style="display:block;height:100%;border-radius:999px;width:{{ 4 if ((s.online_count or 0) > 0 and (s.online_pct or 0) < 4) else (s.online_pct or 0) }}%;background:{{ 'linear-gradient(90deg,#10b981,#00e5ff)' if (s.online_count or 0) > 0 else 'rgba(148,163,184,.2)' }};transition:width .35s ease"></i>
+            <i style="display:block;height:100%;border-radius:999px;width:{{ 4 if ((s.online_count or 0) > 0 and (s.online_pct or 0) < 4) else (s.online_pct or 0) }}%;background:{{ 'linear-gradient(90deg,#22c55e,#a78bfa)' if (s.online_count or 0) > 0 else 'rgba(167,139,250,.18)' }};transition:width .35s ease"></i>
           </div>
         </td>
         <td>

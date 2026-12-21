@@ -59,6 +59,19 @@
           {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% endfor %}
         </select>
       </div>
+      <div class="f">
+        <label>Onglet / Opérateur dans l'app (MTN, Orange…)</label>
+        <select name="carrier">
+          <option value="">⚡ Automatique (hérite du serveur principal)</option>
+          {% for ct in carrier_tabs() %}
+          <option value="{{ ct.key }}">{{ ct.icon }} {{ ct.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Ou onglet personnalisé (optionnel)</label>
+        <input name="carrier_custom" placeholder="Ex. VIP, Gaming, Nexttel…">
+      </div>
     </div>
 
     <div class="grid g4">
@@ -135,6 +148,10 @@
           <b>{{ r.client or 'Client' }}</b>
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
+          {% if r.effective_carrier == 'orange' %}<span class="badge b-orange" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟠 Orange</span>
+          {% elif r.effective_carrier == 'mtn' %}<span class="badge b-mtn" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟡 MTN</span>
+          {% elif r.effective_carrier == 'camtel' %}<span class="badge b-camtel" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🔵 Camtel</span>
+          {% elif r.effective_carrier %}<span class="badge b-gold" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🏷️ {{ r.effective_carrier|capitalize }}</span>{% endif %}
           {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
           <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}{% if r.resolved_backup_name %} <span title="Serveur de secours embarqué">+ {{ r.resolved_backup_name }}</span>{% endif %}</span>
           <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>

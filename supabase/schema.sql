@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS configs (
   online_ts BIGINT NOT NULL DEFAULT 0,
   rev INTEGER NOT NULL DEFAULT 1,
   is_broadcast BOOLEAN NOT NULL DEFAULT FALSE,
+  carrier TEXT NOT NULL DEFAULT '',
   reseller_id BIGINT REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE,
   npvs BYTEA,
