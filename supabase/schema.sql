@@ -161,6 +161,27 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS ads (
+  id BIGSERIAL PRIMARY KEY,
+  hwid TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  cta_label TEXT NOT NULL DEFAULT 'Voir l''offre',
+  cta_url TEXT NOT NULL DEFAULT '',
+  image_b64 TEXT NOT NULL DEFAULT '',
+  duration_days INTEGER NOT NULL DEFAULT 7,
+  payment_method TEXT NOT NULL DEFAULT 'OM',
+  sender_phone TEXT NOT NULL DEFAULT '',
+  proof_b64 TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '',
+  views BIGINT NOT NULL DEFAULT 0,
+  clicks BIGINT NOT NULL DEFAULT 0,
+  starts_at BIGINT NOT NULL DEFAULT 0,
+  expires_at BIGINT NOT NULL DEFAULT 0,
+  created TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS config_online (
   config_id BIGINT NOT NULL REFERENCES configs(id) ON DELETE CASCADE,
   hwid TEXT NOT NULL,

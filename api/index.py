@@ -187,6 +187,26 @@ CREATE TABLE IF NOT EXISTS app_updates (
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS ads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hwid TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  cta_label TEXT NOT NULL DEFAULT 'Voir l''offre',
+  cta_url TEXT NOT NULL DEFAULT '',
+  image_b64 TEXT NOT NULL DEFAULT '',
+  duration_days INTEGER NOT NULL DEFAULT 7,
+  payment_method TEXT NOT NULL DEFAULT 'OM',
+  sender_phone TEXT NOT NULL DEFAULT '',
+  proof_b64 TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '',
+  views INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  starts_at INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -917,6 +937,47 @@ def pending_orders_count():
         return 0
 
 
+def pending_ads_count():
+    try:
+        r = query_one("SELECT COUNT(*) AS c FROM ads WHERE status='pending'")
+        return int(r["c"] or 0) if r else 0
+    except Exception:
+        return 0
+
+
+_DEFAULT_AD_PLANS = [
+    {"days": 1, "label": "1 jour", "price": "500 FCFA"},
+    {"days": 3, "label": "3 jours", "price": "1 200 FCFA"},
+    {"days": 7, "label": "7 jours", "price": "2 500 FCFA"},
+    {"days": 30, "label": "30 jours", "price": "8 000 FCFA"},
+]
+
+
+def get_ad_plans():
+    try:
+        raw = get_setting("ad_prices_json", "")
+        if raw:
+            arr = json.loads(raw)
+            if isinstance(arr, list) and arr:
+                return arr
+    except Exception:
+        pass
+    return [dict(x) for x in _DEFAULT_AD_PLANS]
+
+
+def get_active_ads():
+    try:
+        now_t = int(time.time())
+        rows = query_all(
+            "SELECT id, title, body, cta_label, cta_url, image_b64, duration_days, views, clicks, starts_at, expires_at "
+            "FROM ads WHERE status='active' AND (expires_at=0 OR expires_at > %s) ORDER BY id DESC LIMIT 15",
+            (now_t,),
+        )
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
 def get_site_config():
     try:
         return {
@@ -938,6 +999,7 @@ app.jinja_env.globals.update(
     csrf_token=csrf_token,
     cstatus=cstatus,
     pending_orders_count=pending_orders_count,
+    pending_ads_count=pending_ads_count,
     site_cfg=get_site_config,
     carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
@@ -1093,6 +1155,7 @@ def api_hello():
     assigned = get_assigned_configs(hwid)
     return jsonify(
         ok=True, update=upd, assigned_configs=assigned, force_disconnect=force_disc, socials=get_socials(),
+        ads=get_active_ads(), ad_plans=get_ad_plans(),
         announcement=get_setting("announcement", ""), device_message=d["device_message"] or "", **dj(d),
     )
 
@@ -1335,7 +1398,175 @@ def api_sync():
         revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
         error=("Quota épuisé" if quota_exceeded_active else ""),
         socials=get_socials(),
+        ads=get_active_ads(), ad_plans=get_ad_plans(),
         announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
+    )
+
+
+@app.get("/api/ads/active")
+def api_ads_active():
+    return jsonify(ok=True, ads=get_active_ads(), ad_plans=get_ad_plans(), payment=get_payment_settings())
+
+
+@app.get("/api/ads/my")
+def api_ads_my():
+    hwid = (request.args.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    rows = query_all(
+        "SELECT id, title, body, cta_label, cta_url, duration_days, payment_method, sender_phone, status, admin_note, views, clicks, starts_at, expires_at, created "
+        "FROM ads WHERE hwid=%s ORDER BY id DESC LIMIT 30",
+        (hwid,),
+    )
+    return jsonify(ok=True, ads=[dict(r) for r in rows], ad_plans=get_ad_plans(), payment=get_payment_settings())
+
+
+@app.post("/api/ads/submit")
+def api_ads_submit():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("adsub:" + hwid, 10):
+        return jsonify(ok=False, error="Trop de demandes, réessayez plus tard"), 429
+    title = (j.get("title") or "").strip()[:90]
+    body = (j.get("body") or "").strip()[:320]
+    cta_label = (j.get("cta_label") or "Voir l'offre").strip()[:32] or "Voir l'offre"
+    cta_url = (j.get("cta_url") or "").strip()[:400]
+    if cta_url and not cta_url.lower().startswith(("http://", "https://", "tel:", "tg://")):
+        cta_url = "https://" + cta_url
+    days = parse_int(j.get("duration_days"), 7, 1, 90)
+    pm = (j.get("payment_method") or "OM").strip().upper()
+    if pm not in ("OM", "MOMO"):
+        pm = "OM"
+    phone = (j.get("sender_phone") or "").strip()[:40]
+    img = (j.get("image_b64") or "").strip()[:450000]
+    proof = (j.get("proof_b64") or "").strip()[:450000]
+    if not title or not body:
+        return jsonify(ok=False, error="Titre et texte publicitaire requis"), 400
+    db().execute(
+        "INSERT INTO ads(hwid,title,body,cta_label,cta_url,image_b64,duration_days,payment_method,sender_phone,proof_b64,status,created) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s)",
+        (hwid, title, body, cta_label, cta_url, img, days, pm, phone, proof, now_sec()),
+    )
+    row_id = query_one("SELECT id FROM ads WHERE hwid=%s ORDER BY id DESC LIMIT 1", (hwid,))
+    audit("Demande pub client", title, f"{hwid} · {days}j · {pm}")
+    db().commit()
+    return jsonify(ok=True, ad_id=int(row_id["id"]) if row_id else 0)
+
+
+@app.post("/api/ads/<int:ad_id>/event")
+def api_ad_event(ad_id):
+    j = request.get_json(silent=True) or {}
+    ev = (j.get("type") or "").strip().lower()
+    if ev == "click":
+        db().execute("UPDATE ads SET clicks=COALESCE(clicks,0)+1 WHERE id=%s", (ad_id,))
+    elif ev == "view":
+        db().execute("UPDATE ads SET views=COALESCE(views,0)+1 WHERE id=%s", (ad_id,))
+    else:
+        return jsonify(ok=False, error="Type invalide"), 400
+    db().commit()
+    return jsonify(ok=True)
+
+
+@app.route("/ads", methods=["GET", "POST"])
+@superadmin
+def ads_mgmt():
+    msg = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        now_t = int(time.time())
+        if "add_ad" in f:
+            title = (f.get("title") or "").strip()[:90]
+            body = (f.get("body") or "").strip()[:320]
+            cta_label = (f.get("cta_label") or "Voir l'offre").strip()[:32] or "Voir l'offre"
+            cta_url = (f.get("cta_url") or "").strip()[:400]
+            if cta_url and not cta_url.lower().startswith(("http://", "https://", "tel:", "tg://")):
+                cta_url = "https://" + cta_url
+            days = parse_int(f.get("duration_days"), 7, 0, 365)
+            img_val = (f.get("image_url") or "").strip()[:400]
+            img_file = request.files.get("image_file")
+            if img_file and img_file.filename:
+                raw_i = img_file.read(350 * 1024)
+                if raw_i:
+                    mime = img_file.mimetype or "image/jpeg"
+                    img_val = f"data:{mime};base64," + base64.b64encode(raw_i).decode("ascii")
+            if title and body:
+                exp_t = (now_t + days * 86400) if days > 0 else 0
+                db().execute(
+                    "INSERT INTO ads(hwid,title,body,cta_label,cta_url,image_b64,duration_days,payment_method,sender_phone,status,starts_at,expires_at,created) "
+                    "VALUES('ADMIN',%s,%s,%s,%s,%s,%s,'ADMIN','','active',%s,%s,%s)",
+                    (title, body, cta_label, cta_url, img_val, days, now_t, exp_t, now_sec()),
+                )
+                audit("Publicité ajoutée", title, f"{days}j" if days else "Illimitée")
+                db().commit()
+                msg = "Publicité publiée et diffusée sur toutes les apps !"
+        elif "save_prices" in f:
+            plans_new = []
+            for d_def, lbl in ((1, "1 jour"), (3, "3 jours"), (7, "7 jours"), (30, "30 jours")):
+                pr = (f.get(f"price_{d_def}") or "").strip()[:40]
+                if pr:
+                    plans_new.append({"days": d_def, "label": lbl, "price": pr})
+            if plans_new:
+                set_setting("ad_prices_json", json.dumps(plans_new, ensure_ascii=False))
+                audit("Tarifs publicités", ", ".join(f"{x['days']}j={x['price']}" for x in plans_new))
+                db().commit()
+                msg = "Tarifs publicitaires enregistrés !"
+        elif f.get("approve"):
+            aid = parse_int(f["approve"], 0)
+            row_a = query_one("SELECT duration_days, title FROM ads WHERE id=%s", (aid,))
+            if row_a:
+                days_a = max(1, int(row_a["duration_days"] or 7))
+                note_a = (f.get("admin_note") or "Validée et diffusée").strip()[:200]
+                db().execute(
+                    "UPDATE ads SET status='active', starts_at=%s, expires_at=%s, admin_note=%s WHERE id=%s",
+                    (now_t, now_t + days_a * 86400, note_a, aid),
+                )
+                audit("Pub approuvée", row_a["title"], f"{days_a}j")
+                db().commit()
+                msg = f"Publicité « {row_a['title']} » validée et diffusée !"
+        elif f.get("reject"):
+            aid = parse_int(f["reject"], 0)
+            note_r = (f.get("admin_note") or "Refusée par l'administrateur").strip()[:200]
+            db().execute("UPDATE ads SET status='rejected', admin_note=%s WHERE id=%s", (note_r, aid))
+            audit("Pub refusée", f"ID {aid}", note_r)
+            db().commit()
+            msg = "Demande refusée."
+        elif f.get("toggle"):
+            aid = parse_int(f["toggle"], 0)
+            db().execute("UPDATE ads SET status=CASE WHEN status='active' THEN 'paused' ELSE 'active' END WHERE id=%s", (aid,))
+            audit("Statut pub modifié", f"ID {aid}")
+            db().commit()
+        elif f.get("extend"):
+            aid = parse_int(f["extend"], 0)
+            row_e = query_one("SELECT expires_at FROM ads WHERE id=%s", (aid,))
+            if row_e:
+                base_e = max(now_t, int(row_e["expires_at"] or 0))
+                db().execute("UPDATE ads SET expires_at=%s, status='active' WHERE id=%s", (base_e + 7 * 86400, aid))
+                audit("Pub prolongée +7j", f"ID {aid}")
+                db().commit()
+        elif f.get("del"):
+            aid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM ads WHERE id=%s", (aid,))
+            audit("Pub supprimée", f"ID {aid}")
+            db().commit()
+            msg = "Publicité supprimée."
+    now_t = int(time.time())
+    rows = [dict(r) for r in query_all("SELECT * FROM ads ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, id DESC LIMIT 120")]
+    for r in rows:
+        exp_t = int(r.get("expires_at") or 0)
+        r["is_expired"] = bool(r["status"] == "active" and exp_t > 0 and exp_t <= now_t)
+        r["eff_status"] = "expired" if r["is_expired"] else r["status"]
+    tot_views = sum(int(r.get("views") or 0) for r in rows)
+    tot_clicks = sum(int(r.get("clicks") or 0) for r in rows)
+    act_cnt = sum(1 for r in rows if r["eff_status"] == "active")
+    pend_cnt = sum(1 for r in rows if r["eff_status"] == "pending")
+    ad_prices = {int(p["days"]): p["price"] for p in get_ad_plans()}
+    return render_template(
+        "ads.html", rows=rows, msg=msg, tot_views=tot_views, tot_clicks=tot_clicks,
+        act_cnt=act_cnt, pend_cnt=pend_cnt, ad_prices=ad_prices, nowts=now_t,
     )
 
 

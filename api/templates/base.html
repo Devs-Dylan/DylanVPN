@@ -438,6 +438,8 @@
       {% endif %}
       <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs VPN</span></a>
       {% if is_superadmin() %}
+      {% set _pa = pending_ads_count() %}
+      <a href="{{ url_for('ads_mgmt') }}" class="{{ 'on' if request.endpoint == 'ads_mgmt' }}"><span>📣</span><span>Publicités{% if _pa %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _pa }}</span>{% endif %}</span></a>
       <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>
       <a href="{{ url_for('backup') }}" class="{{ 'on' if request.endpoint == 'backup' }}"><span>💾</span><span>Backup & Annonces</span></a>
       {% endif %}
