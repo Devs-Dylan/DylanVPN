@@ -3084,7 +3084,7 @@ def configs():
             group_name = grp_row["name"] if grp_row else ""
             if not grp_row:
                 group_id = None
-            qmode_raw = f.get("quota_mode") or "common"
+            qmode_raw = f.get("quota_mode") or "individual"
             if qmode_raw == "split" and gb > 0:
                 if grp_row:
                     cnt_row = query_one("SELECT COUNT(*) AS c FROM group_members WHERE group_id=%s", (grp_row["id"],))
@@ -3093,10 +3093,8 @@ def configs():
                 dev_cnt = max(1, int(cnt_row["c"] or 1)) if cnt_row else 1
                 gb = round(gb / dev_cnt, 2)
                 qmode = "individual"
-            elif qmode_raw == "individual":
-                qmode = "individual"
             else:
-                qmode = "common"
+                qmode = "individual"
             if is_bcast or grp_row:
                 hwid = ""
             if grp_row:
@@ -3265,7 +3263,7 @@ def edit_config(cid):
         hwid_new = (f.get("hwid") or "").strip().upper()
         if hwid_new and not HWID_RE.match(hwid_new):
             hwid_new = r["hwid"] or ""
-        qmode_new = "individual" if f.get("quota_mode") == "individual" else "common"
+        qmode_new = "individual"
         is_bcast_new = bool(f.get("is_broadcast"))
         gid_new = parse_int(f.get("group_id"), 0)
         if gid_new:
@@ -4634,7 +4632,7 @@ def reseller_portal():
             gb = max(0.5, parse_float(f.get("gb"), 10.0))
             days = max(1, parse_int(f.get("days"), 30, 1, 365))
             nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
-            qmode = "individual" if f.get("quota_mode") == "individual" else "common"
+            qmode = "individual"
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = gb * nusers if qmode == "individual" else gb
@@ -5057,7 +5055,7 @@ def orders():
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,'orange',%s,%s)",
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,'orange',%s,%s)",
                         (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, current_admin_id(), tok_i),
                     )
                     mtn_ord_srv = query_one(
@@ -5067,7 +5065,7 @@ def orders():
                     if mtn_ord_srv and mtn_ord_srv["id"] != s["id"]:
                         db().execute(
                             "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,'mtn',%s,%s)",
+                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,'mtn',%s,%s)",
                             (ord_row["hwid"], mtn_ord_srv["id"], mtn_ord_srv["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, f"{client_lbl} · MTN", gen_code9(), current_admin_id(), secrets.token_urlsafe(16)),
                         )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))

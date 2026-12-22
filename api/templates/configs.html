@@ -79,9 +79,8 @@
       <div class="f">
         <label>Mode de quota (multi-appareils)</label>
         <select name="quota_mode">
-          <option value="common">Quota commun (partagé entre tous)</option>
-          <option value="individual">Quota individuel (chacun reçoit ce quota)</option>
-          <option value="split">Diviser entre tous les appareils enregistrés</option>
+          <option value="individual" selected>Quota individuel (chacun reçoit ce quota)</option>
+          <option value="split">Diviser également entre les membres (individuel)</option>
         </select>
       </div>
       <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input id="in-down" name="down_mbps" type="number" step="0.5" min="0" value="0"></div>
@@ -177,9 +176,15 @@
           {% endif %}
         </td>
         <td>
+          {% set is_multi_indiv = (r.quota_mode == 'individual') and (r.group_id or (r.max_users or 1) > 1 or r.is_broadcast) %}
+          {% if is_multi_indiv %}
+          <span><b>{{ '%g'|format(r.gb) ~ ' Go / app.' if r.gb else 'Illimité' }}</b></span>
+          <div class="m">Cumul groupe : {{ (r.used or 0)|fmt }}</div>
+          {% else %}
           <span>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</span>
-          {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
           {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
+          {% endif %}
+          {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
         </td>
         <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>

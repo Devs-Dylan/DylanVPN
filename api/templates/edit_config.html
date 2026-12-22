@@ -40,8 +40,7 @@
       <div class="f">
         <label>Mode de quota</label>
         <select name="quota_mode">
-          <option value="common" {{ 'selected' if (r.quota_mode or 'common') == 'common' else '' }}>Quota commun (partagé)</option>
-          <option value="individual" {{ 'selected' if r.quota_mode == 'individual' else '' }}>Quota individuel (par appareil)</option>
+          <option value="individual" selected>Quota individuel (par appareil)</option>
         </select>
       </div>
       <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
