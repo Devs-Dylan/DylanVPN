@@ -10,6 +10,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import ssl
 import time
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -2279,7 +2280,9 @@ def maybe_auto_failover(force=False):
                 vc = {}
             res = _test_vless_endpoint(
                 s["host"], s["port"], sni=s["sni"] or "",
-                security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"), timeout=6.0,
+                security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"),
+                host_hdr=vc.get("host_hdr", ""), verify_cert_name=vc.get("verifyCertName", ""),
+                timeout=6.0,
             )
             return s["id"], bool(res.get("ok")), float(res.get("ms") or 9999.0), False
         if not (s["ssh_user"] or "").strip() or not (s["ssh_pass"] or "").strip():
@@ -2314,12 +2317,13 @@ def maybe_auto_failover(force=False):
     healthy_ms = {item[1]["id"]: item[0] for item in healthy}
     failing_ids = {s["id"] for s in failing}
     allow_map = {s["id"]: bool(s["allow_failover"]) for s in srvs}
+    srv_car_map = {s["id"]: _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False) for s in srvs}
     total_moved = 0
     if healthy_srvs:
         cur_ts = int(time.time())
         active_cfgs = query_all(
-            "SELECT id, server_id, backup_server_id, gb, is_broadcast, plan_name, expires "
-            "FROM configs WHERE revoked=FALSE AND state NOT IN ('revoque','expire','epuise','quota') "
+            "SELECT id, server_id, backup_server_id, gb, is_broadcast, plan_name, expires, carrier "
+            "FROM configs WHERE revoked=FALSE AND state NOT IN ('revoque','expire','epuise','quota','admin_off') "
             "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)"
         )
         for c in active_cfgs:
@@ -2329,12 +2333,26 @@ def maybe_auto_failover(force=False):
             cur_sid = c["server_id"]
             if cur_sid in allow_map and not allow_map[cur_sid]:
                 continue
+            cfg_car = _clean_carrier((c["carrier"] if "carrier" in c.keys() else "") or "", allow_empty=True)
+            eff_car = cfg_car or srv_car_map.get(cur_sid, "all")
+            if eff_car != "all":
+                car_healthy = [
+                    hs for hs in healthy_srvs
+                    if srv_car_map.get(hs["id"], "all") in (eff_car, "all")
+                ]
+            else:
+                car_healthy = [
+                    hs for hs in healthy_srvs
+                    if srv_car_map.get(hs["id"], "all") == "all"
+                ] or healthy_srvs
+            if not car_healthy:
+                continue
             ordered = pick_priority_servers_for_config(
                 cid=c["id"],
                 gb=c["gb"],
                 is_broadcast=bool(c["is_broadcast"]),
                 plan_name=c["plan_name"] or "",
-                healthy_srvs=healthy_srvs,
+                healthy_srvs=car_healthy,
             )
             dst = ordered[0]
             dst2 = ordered[1] if len(ordered) > 1 else None
@@ -2360,14 +2378,19 @@ def maybe_auto_failover(force=False):
         if total_moved:
             audit("Bascule auto (serveur indisponible)", f"#1 {healthy_srvs[0]['name']}", f"{total_moved} config(s) basculée(s)")
 
-    # Nettoyage automatique : supprimer uniquement les doublons exacts (protocol, host, port, ssh_user)
+    # Nettoyage automatique : supprimer uniquement les doublons exacts (protocol, host, port, ssh_user, host_hdr)
     # Ne jamais supprimer/désactiver un serveur en échec depuis Vercel car il peut fonctionner sur le réseau SIM client.
-    all_srvs_clean = query_all("SELECT id, host, port, ssh_user, protocol, last_ok, fail_streak, last_ms FROM servers ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
+    all_srvs_clean = query_all("SELECT id, host, port, ssh_user, protocol, vless_cfg, last_ok, fail_streak, last_ms FROM servers ORDER BY last_ok DESC, fail_streak ASC, last_ms ASC, id ASC")
     seen_keys = {}
     dup_removed = 0
     for srv in all_srvs_clean:
         proto = (srv["protocol"] if "protocol" in srv.keys() else None) or "ssh"
-        k = (proto, (srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
+        _hh = ""
+        try:
+            _hh = str((json.loads((srv["vless_cfg"] if "vless_cfg" in srv.keys() else "") or "{}") or {}).get("host_hdr") or "").strip().lower()
+        except Exception:
+            _hh = ""
+        k = (proto, (srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip(), _hh)
         if k in seen_keys:
             keep_id = seen_keys[k]
             db().execute("UPDATE configs SET server_id=%s WHERE server_id=%s", (keep_id, srv["id"]))
@@ -2563,7 +2586,7 @@ def _test_ssh_relay(host, port, sni="", mode="", payload="", ssh_user="", ssh_pa
     return last_err
 
 
-def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", proto="vless", timeout=6.0):
+def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", proto="vless", host_hdr="", verify_cert_name="", timeout=6.0):
     host = (host or "").strip()
     proto_l = (proto or "vless").strip().lower()
     port = parse_int(port, _DEFAULT_PROTO_PORTS.get(proto_l, 443), 1, 65535)
@@ -2576,19 +2599,36 @@ def _test_vless_endpoint(host, port, sni="", security="tls", transport="tcp", pr
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
     t0 = time.perf_counter()
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as raw:
-            if security in ("tls", "reality"):
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                with ctx.wrap_socket(raw, server_hostname=(sni or host).strip()) as ss:
-                    ms = round((time.perf_counter() - t0) * 1000, 1)
-                    return {"ok": True, "ms": ms, "proxy": f"{ss.version()} (SNI {sni or host})", "ssh": f"{proto_l.upper()} ({transport})"}
-            ms = round((time.perf_counter() - t0) * 1000, 1)
-            return {"ok": True, "ms": ms, "proxy": "TCP direct", "ssh": f"{proto_l.upper()} ({transport})"}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+    # Sur TLS + SNI opérateur (ex. ws.batch.com sur firebaseremoteconfig.googleapis.com), essayer le SNI configuré puis fallback sur host_hdr / verifyCertName / host
+    targets = []
+    if security in ("tls", "reality"):
+        targets.append((host, port, (sni or host).strip()))
+        for alt_sni in (verify_cert_name, host):
+            alt_sni = (alt_sni or "").strip()
+            if alt_sni and (host, port, alt_sni) not in targets:
+                targets.append((host, port, alt_sni))
+        hh = _clean_relay_host(host_hdr)
+        if hh and (hh, 443, hh) not in targets:
+            targets.append((hh, 443, hh))
+    else:
+        targets.append((host, port, ""))
+
+    last_err = ""
+    for t_host, t_port, t_sni in targets:
+        try:
+            with socket.create_connection((t_host, t_port), timeout=timeout) as raw:
+                if security in ("tls", "reality"):
+                    ctx = ssl.create_default_context()
+                    ctx.check_hostname = False
+                    ctx.verify_mode = ssl.CERT_NONE
+                    with ctx.wrap_socket(raw, server_hostname=t_sni or t_host) as ss:
+                        ms = round((time.perf_counter() - t0) * 1000, 1)
+                        return {"ok": True, "ms": ms, "proxy": f"{ss.version()} ({t_sni or t_host})", "ssh": f"{proto_l.upper()} ({transport})"}
+                ms = round((time.perf_counter() - t0) * 1000, 1)
+                return {"ok": True, "ms": ms, "proxy": "TCP direct", "ssh": f"{proto_l.upper()} ({transport})"}
+        except Exception as exc:
+            last_err = str(exc)
+    return {"ok": False, "error": last_err or "Connexion impossible"}
 
 
 @app.post("/servers/test/<int:sid>")
@@ -2605,7 +2645,11 @@ def test_saved_server(sid):
             vc = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
         except Exception:
             vc = {}
-        res = _test_vless_endpoint(s["host"], s["port"], sni=s["sni"] or "", security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"), proto=proto)
+        res = _test_vless_endpoint(
+            s["host"], s["port"], sni=s["sni"] or "",
+            security=vc.get("security", "tls"), transport=vc.get("transport", "tcp"), proto=proto,
+            host_hdr=vc.get("host_hdr", ""), verify_cert_name=vc.get("verifyCertName", ""),
+        )
     else:
         res = _test_ssh_relay(s["host"], s["port"], s["sni"], s["mode"], s["payload"], ssh_user=s["ssh_user"], ssh_pass=s["ssh_pass"])
     ok = bool(res.get("ok"))
