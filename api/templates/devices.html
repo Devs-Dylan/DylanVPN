@@ -88,7 +88,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
               {% for c in d.active_cfgs[:3] %}
               <span class="pill" style="font-size:10.5px">
-                {% if c.is_broadcast %}🎁 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
+                {% if c.is_broadcast %}🎁 {% elif c.is_group %}👥 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
               </span>
               {% endfor %}
               {% if d.active_cfgs|length > 3 %}<span class="m">+{{ d.active_cfgs|length - 3 }}</span>{% endif %}
@@ -111,6 +111,9 @@
           {% endif %}
           {% if d.bonus_total > 0 %}
             <div class="m" style="color:#fbbf24;margin-top:2px">🎁 Bonus : {{ d.bonus_left|fmt }} / {{ d.bonus_total|fmt }}</div>
+          {% endif %}
+          {% if d.lifetime_used > d.used and d.quota_total > 0 %}
+            <div class="m" style="margin-top:2px">Historique total : {{ d.lifetime_used|fmt }}</div>
           {% endif %}
         </td>
         <td class="mono">

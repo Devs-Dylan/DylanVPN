@@ -3314,11 +3314,14 @@ def device_modal_action():
 
 
 def _find_active_limited_config(hwid):
-    """Trouve la config active avec quota fini la plus récente pour cet appareil (dédiée ou partagée)."""
+    """Trouve la config active avec quota fini la plus récente pour cet appareil (dédiée, partagée ou groupe)."""
     cands = query_all(
-        "SELECT c.* FROM configs c WHERE (c.hwid=%s OR c.id IN (SELECT config_id FROM config_devices WHERE hwid=%s)) "
-        "AND c.revoked=FALSE AND c.state NOT IN ('revoque','srvdel','admin_off') AND c.gb > 0 ORDER BY c.id DESC",
-        (hwid, hwid),
+        "SELECT c.* FROM configs c WHERE ("
+        "c.hwid=%s OR c.id IN (SELECT config_id FROM config_devices WHERE hwid=%s) "
+        "OR c.group_id IN (SELECT group_id FROM group_members WHERE hwid=%s)"
+        ") AND c.revoked=FALSE AND c.state NOT IN ('revoque','srvdel','admin_off') AND c.gb > 0 "
+        "ORDER BY CASE WHEN c.hwid=%s THEN 0 WHEN c.group_id IS NULL THEN 1 ELSE 2 END, c.id DESC",
+        (hwid, hwid, hwid, hwid),
     )
     for c in cands:
         if cstatus(c) in ("actif", "pause") and can_admin_access_cfg(c):
@@ -3574,23 +3577,35 @@ def devices():
 
     nowts = int(time.time())
     all_devs_raw = query_all('SELECT hwid, promo, total, "left" AS left_b, used_bytes, created, banned, suspend_until, device_message, note FROM devices ORDER BY created DESC LIMIT 300')
+    cfg_cols = "id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, group_id, group_name, revoked, state, expires, admin_id, reseller_id, server_id"
     if is_sup:
         devs = all_devs_raw
-        all_cfgs = query_all("SELECT id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, revoked, state, expires, admin_id, reseller_id, server_id FROM configs")
+        all_cfgs = query_all(f"SELECT {cfg_cols} FROM configs")
     else:
         sc = admin_scope(cur_aid)
         devs = [d for d in all_devs_raw if (d["hwid"] or "").upper() in sc["hwids"]]
-        all_cfgs = [c for c in query_all("SELECT id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, revoked, state, expires, admin_id, reseller_id, server_id FROM configs") if int(c["id"]) in sc["cfg_ids"]]
+        all_cfgs = [c for c in query_all(f"SELECT {cfg_cols} FROM configs") if int(c["id"]) in sc["cfg_ids"]]
     cfg_by_id = {c["id"]: c for c in all_cfgs}
     bcast_cfgs = [c for c in all_cfgs if c["is_broadcast"] and cstatus(c) in ("actif", "pause")]
     hwid_cfgs = {}
+    grp_cfgs = {}
     for c in all_cfgs:
         if c["hwid"] and not c["is_broadcast"]:
             hwid_cfgs.setdefault(c["hwid"], []).append(c)
+        gid_c = c["group_id"] if "group_id" in c.keys() else None
+        if gid_c:
+            grp_cfgs.setdefault(int(gid_c), []).append(c)
 
     cd_map = {}
+    cd_used_map = {}
     for x in query_all("SELECT config_id, hwid, used FROM config_devices"):
         cd_map.setdefault(x["hwid"], []).append(x)
+        cd_used_map[(int(x["config_id"]), (x["hwid"] or "").upper())] = int(x["used"] or 0)
+
+    gm_map = {}
+    for m_row in query_all("SELECT group_id, hwid FROM group_members"):
+        if m_row["hwid"]:
+            gm_map.setdefault(m_row["hwid"].upper(), []).append(int(m_row["group_id"]))
 
     on_map = {}
     for o in query_all("SELECT hwid, model, online_ts, last_seen FROM config_online ORDER BY last_seen DESC"):
@@ -3610,12 +3625,11 @@ def devices():
     sum_used = 0
     for d in devs:
         hw = d["hwid"]
+        hw_up = (hw or "").upper()
         seen_ids = set()
         active_cfgs = []
-        used_from_cfgs = 0
 
         for c in hwid_cfgs.get(hw, []):
-            used_from_cfgs += int(c["used"] or 0)
             if cstatus(c) in ("actif", "pause") and c["id"] not in seen_ids:
                 seen_ids.add(c["id"])
                 active_cfgs.append({
@@ -3624,10 +3638,24 @@ def devices():
                     "gb": float(c["gb"] or 0),
                     "used": int(c["used"] or 0),
                     "is_broadcast": False,
+                    "is_group": False,
                 })
 
+        for gid_m in gm_map.get(hw_up, []):
+            for c in grp_cfgs.get(gid_m, []):
+                if cstatus(c) in ("actif", "pause") and c["id"] not in seen_ids:
+                    seen_ids.add(c["id"])
+                    u_c = cd_used_map.get((int(c["id"]), hw_up), 0) if c["quota_mode"] == "individual" else int(c["used"] or 0)
+                    active_cfgs.append({
+                        "id": c["id"],
+                        "label": c["client"] or (c["group_name"] if "group_name" in c.keys() else "") or c["server_name"] or f"#{c['id']}",
+                        "gb": float(c["gb"] or 0),
+                        "used": u_c,
+                        "is_broadcast": False,
+                        "is_group": True,
+                    })
+
         for x in cd_map.get(hw, []):
-            used_from_cfgs += int(x["used"] or 0)
             c = cfg_by_id.get(x["config_id"])
             if c and cstatus(c) in ("actif", "pause") and c["id"] not in seen_ids:
                 seen_ids.add(c["id"])
@@ -3638,6 +3666,7 @@ def devices():
                     "gb": float(c["gb"] or 0),
                     "used": u_c,
                     "is_broadcast": bool(c["is_broadcast"]),
+                    "is_group": bool(c["group_id"] if "group_id" in c.keys() else False),
                 })
 
         for c in bcast_cfgs:
@@ -3649,23 +3678,37 @@ def devices():
                     "gb": float(c["gb"] or 0),
                     "used": int(c["used"] or 0),
                     "is_broadcast": True,
+                    "is_group": False,
                 })
 
         bonus_tot = int(d["total"] or 0)
         bonus_left = int(d["left_b"] or 0)
+        lifetime_used = int(d["used_bytes"] or 0)
         unlimited = any(ac["gb"] <= 0 for ac in active_cfgs)
         cfg_quota_tot = sum(int(ac["gb"] * 1024**3) for ac in active_cfgs if ac["gb"] > 0)
-        quota_total = cfg_quota_tot + bonus_tot
-        used_real = max(int(d["used_bytes"] or 0), used_from_cfgs, max(0, bonus_tot - bonus_left))
-        quota_left = max(0, quota_total - used_real) if (not unlimited and quota_total > 0) else 0
-        pct = min(100.0, (100.0 * used_real / quota_total)) if (not unlimited and quota_total > 0) else 0.0
+        active_used = sum(int(ac["used"] or 0) for ac in active_cfgs)
+        if active_cfgs:
+            quota_total = cfg_quota_tot
+            used_display = active_used
+            quota_left = max(0, quota_total - used_display) if (not unlimited and quota_total > 0) else 0
+            pct = min(100.0, (100.0 * used_display / quota_total)) if (not unlimited and quota_total > 0) else 0.0
+        elif bonus_tot > 0:
+            quota_total = bonus_tot
+            used_display = max(0, bonus_tot - bonus_left)
+            quota_left = max(0, bonus_left)
+            pct = min(100.0, (100.0 * used_display / quota_total)) if quota_total > 0 else 0.0
+        else:
+            quota_total = 0
+            used_display = lifetime_used
+            quota_left = 0
+            pct = 0.0
 
         oinfo = on_map.get(hw) or {"online": False, "model": "", "last_seen": ""}
         if oinfo["online"]:
             sum_online += 1
         if active_cfgs:
             sum_with_cfg += 1
-        sum_used += used_real
+        sum_used += max(lifetime_used, active_used)
 
         rows.append({
             "hwid": hw,
@@ -3675,7 +3718,8 @@ def devices():
             "quota_total": quota_total,
             "quota_left": quota_left,
             "unlimited": unlimited,
-            "used": used_real,
+            "used": used_display,
+            "lifetime_used": lifetime_used,
             "pct": pct,
             "nb": len(active_cfgs),
             "active_cfgs": active_cfgs,
