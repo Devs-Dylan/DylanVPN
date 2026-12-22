@@ -1740,7 +1740,7 @@ def api_sync():
 
 @app.post("/api/vps/npv-sync")
 def api_vps_npv_sync():
-    """Synchronisation bidirectionnelle avec le gardien Xray sur le VPS (contrôle des clients NPV Tunnel)."""
+    """Synchronisation bidirectionnelle ultra-rapide (delta hash + batch) avec le gardien Xray sur le VPS."""
     _ensure_config_admin_col()
     expected = get_vps_sync_secret()
     got = (request.headers.get("X-VPS-Secret") or "").strip()
@@ -1750,22 +1750,28 @@ def api_vps_npv_sync():
     usage = j.get("usage") or {}
     online_list = [str(x).strip().lower() for x in (j.get("online") or []) if str(x).strip()]
     online_set = set(online_list)
+    client_hash = str(j.get("active_hash") or "").strip()
     now_ts = int(time.time())
     now_utc = datetime.now(timezone.utc)
     day_s = now_utc.strftime("%Y-%m-%d")
     hr = now_utc.hour
     bucket = f"{day_s} {hr:02d}"
 
+    # Charge les configs NPV en une seule requête (évite N+1 SELECT)
+    npv_rows = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+    uuid_to_row = {(r["client_uuid"] or "").strip().lower(): dict(r) for r in npv_rows if (r["client_uuid"] or "").strip()}
+
     total_added = 0
-    if isinstance(usage, dict):
+    if isinstance(usage, dict) and usage:
         for raw_u, raw_b in usage.items():
             u_str = str(raw_u or "").strip().lower()
             delta = parse_int(raw_b, default=0, min_val=0, max_val=20 * 1024**3)
             if not u_str or delta <= 0:
                 continue
-            row = query_one("SELECT id FROM configs WHERE LOWER(client_uuid)=%s LIMIT 1", (u_str,))
-            if row:
-                db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (delta, row["id"]))
+            r_hit = uuid_to_row.get(u_str)
+            if r_hit:
+                db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (delta, r_hit["id"]))
+                r_hit["used"] = int(r_hit.get("used") or 0) + delta
                 total_added += delta
     if total_added > 0:
         db().execute(
@@ -1775,7 +1781,6 @@ def api_vps_npv_sync():
             (bucket, day_s, hr, total_added),
         )
 
-    npv_rows = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
     active_users = []
     seen_uuids = set()
     # 1. Toujours conserver les UUIDs principaux des serveurs VLESS actifs (pour l'app Devs-Vpn)
@@ -1794,29 +1799,46 @@ def api_vps_npv_sync():
 
     # 2. Autoriser uniquement les clients NPV actifs et non épuisés (sauf si blocage global NPV actif)
     npv_blocked = is_npv_global_blocked()
-    for r in npv_rows:
-        cu = (r["client_uuid"] or "").strip().lower()
-        if not cu:
-            continue
+    online_cids = []
+    offline_cids = []
+    for cu, r in uuid_to_row.items():
         if npv_blocked:
-            if (r["online_ts"] or 0) > 0:
-                db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (r["id"],))
+            if int(r.get("online_ts") or 0) > 0:
+                offline_cids.append(r["id"])
             continue
         st = cstatus(r)
-        gb_v = float(r["gb"] or 0)
-        u_v = int(r["used"] or 0)
+        gb_v = float(r.get("gb") or 0)
+        u_v = int(r.get("used") or 0)
         exhausted = gb_v > 0 and u_v >= int(gb_v * 1024**3)
         if st == "actif" and not exhausted:
             if cu in online_set:
-                db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (now_ts + 90, r["id"]))
+                online_cids.append(r["id"])
             if cu not in seen_uuids:
                 seen_uuids.add(cu)
                 active_users.append({"id": cu, "email": f"npv_{r['id']}@{cu[:8]}", "cid": r["id"], "master": False})
         else:
-            if (r["online_ts"] or 0) > 0:
-                db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (r["id"],))
+            if int(r.get("online_ts") or 0) > 0:
+                offline_cids.append(r["id"])
+
+    for cid_on in online_cids:
+        db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (now_ts + 90, cid_on))
+    for cid_off in offline_cids:
+        db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid_off,))
+    set_setting("vps_last_sync_ts", str(now_ts))
     db().commit()
-    return jsonify(ok=True, active_users=active_users, count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked)
+
+    active_users.sort(key=lambda x: x["id"])
+    sig_src = "|".join(f"{x['id']}:{x['email']}" for x in active_users)
+    active_hash = hashlib.sha256(sig_src.encode("utf-8")).hexdigest()[:16]
+    if client_hash and client_hash == active_hash:
+        return jsonify(
+            ok=True, unchanged=True, active_hash=active_hash,
+            count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked,
+        )
+    return jsonify(
+        ok=True, unchanged=False, active_hash=active_hash, active_users=active_users,
+        count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked,
+    )
 
 
 @app.get("/api/ads/active")
@@ -4256,6 +4278,8 @@ def npv_users():
     rows.sort(key=lambda x: (1 if x["is_online"] else 0, x["id"]), reverse=True)
     groups_list = query_all("SELECT id, name FROM groups ORDER BY id DESC") if is_sup else query_all("SELECT id, name FROM groups WHERE admin_id=%s ORDER BY id DESC", (cur_aid,))
     plans_list = query_all("SELECT id, name, price, gb, duration_days, duration_hours, duration_minutes FROM plans WHERE enabled=TRUE ORDER BY id ASC")
+    last_sync_ts = parse_int(get_setting("vps_last_sync_ts", "0"), 0)
+    sync_age = (now_t - last_sync_ts) if last_sync_ts > 0 else -1
     summary = {
         "total": len(rows),
         "online": sum_online,
@@ -4264,6 +4288,8 @@ def npv_users():
         "blocked_or_exp": sum_revoked,
         "used": sum_used,
         "global_blocked": global_blocked,
+        "vps_sync_age": sync_age,
+        "vps_sync_ok": (0 <= sync_age <= 90),
     }
     return render_template(
         "npv_users.html",

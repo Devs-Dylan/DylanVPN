@@ -62,9 +62,13 @@
     <div class="m">{{ summary.blocked_or_exp }} expiré(s) / révoqué(s)</div>
   </div>
   <div class="card" style="margin:0;padding:14px 16px">
-    <div class="k-l">Accès NPV global</div>
+    <div class="k-l">Accès NPV &amp; Gardien VPS</div>
     <div class="k-v" style="font-size:20px;color:{{ 'var(--bad)' if summary.global_blocked else 'var(--ok)' }}">{{ '🔒 BLOQUÉ' if summary.global_blocked else '🟢 AUTORISÉ' }}</div>
-    <div class="m">Gardien VPS Xray</div>
+    <div class="m">
+      {% if summary.vps_sync_ok %}🟢 VPS synchro il y a {{ summary.vps_sync_age }}s
+      {% elif summary.vps_sync_age >= 0 %}⚠️ Dernière synchro VPS : {{ summary.vps_sync_age }}s
+      {% else %}⚪ En attente du Gardien VPS{% endif %}
+    </div>
   </div>
 </div>
 
