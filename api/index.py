@@ -2853,7 +2853,7 @@ def test_raw_server():
 
 
 @app.route("/plans", methods=["GET", "POST"])
-@admin
+@superadmin
 def plans():
     if request.method == "POST":
         if not is_superadmin():
@@ -3130,7 +3130,7 @@ def configs():
         else:
             exp_s = calc_expires(days, hours, minutes, seconds)
             cname = (f.get("client") or "").strip()
-            is_bcast = bool(f.get("is_broadcast"))
+            is_bcast = bool(f.get("is_broadcast")) and _is_sup_c
             group_id = parse_int(f.get("group_id"), 0)
             if group_id:
                 grp_row = query_one("SELECT id, name FROM groups WHERE id=%s", (group_id,)) if _is_sup_c else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (group_id, _aid_c))
@@ -3319,7 +3319,7 @@ def edit_config(cid):
         if hwid_new and not HWID_RE.match(hwid_new):
             hwid_new = r["hwid"] or ""
         qmode_new = "individual"
-        is_bcast_new = bool(f.get("is_broadcast"))
+        is_bcast_new = bool(f.get("is_broadcast")) and is_superadmin()
         gid_new = parse_int(f.get("group_id"), 0)
         if gid_new:
             grp_new = query_one("SELECT id, name FROM groups WHERE id=%s", (gid_new,)) if is_superadmin() else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid_new, current_admin_id()))
@@ -4568,12 +4568,16 @@ def backup():
             db().commit()
             msg = "Paramètres du site et de la page de connexion enregistrés !"
         elif "save_payment" in f:
-            set_setting("om_number", (f.get("om_number") or "").strip()[:60])
-            set_setting("om_name", (f.get("om_name") or "").strip()[:80])
-            set_setting("momo_number", (f.get("momo_number") or "").strip()[:60])
-            set_setting("momo_name", (f.get("momo_name") or "").strip()[:80])
+            om_n = (f.get("om_number") or "").strip()[:60]
+            om_nm = (f.get("om_name") or "").strip()[:80]
+            mm_n = (f.get("momo_number") or "").strip()[:60]
+            mm_nm = (f.get("momo_name") or "").strip()[:80]
+            set_setting("om_number", om_n)
+            set_setting("om_name", om_nm)
+            set_setting("momo_number", mm_n)
+            set_setting("momo_name", mm_nm)
             set_setting("payment_instructions", (f.get("payment_instructions") or "").strip()[:300])
-            audit("Paiements configurés", "OM / MoMo")
+            audit("Paiements configurés", f"par {session.get('a_user') or ADMIN_USER}", f"OM={om_n} ({om_nm}) · MoMo={mm_n} ({mm_nm})")
             db().commit()
             msg = "Numéros et messages de paiement OM / MoMo enregistrés !"
         elif "save_carriers" in f:
@@ -5490,12 +5494,16 @@ def orders():
             return "CSRF invalide", 403
         f = request.form
         if f.get("save_payment"):
-            set_setting("om_number", (f.get("om_number") or "").strip()[:60])
-            set_setting("om_name", (f.get("om_name") or "").strip()[:80])
-            set_setting("momo_number", (f.get("momo_number") or "").strip()[:60])
-            set_setting("momo_name", (f.get("momo_name") or "").strip()[:80])
+            om_n = (f.get("om_number") or "").strip()[:60]
+            om_nm = (f.get("om_name") or "").strip()[:80]
+            mm_n = (f.get("momo_number") or "").strip()[:60]
+            mm_nm = (f.get("momo_name") or "").strip()[:80]
+            set_setting("om_number", om_n)
+            set_setting("om_name", om_nm)
+            set_setting("momo_number", mm_n)
+            set_setting("momo_name", mm_nm)
             set_setting("payment_instructions", (f.get("payment_instructions") or "").strip()[:300])
-            audit("Paiements configurés", "OM / MoMo")
+            audit("Paiements configurés", f"par {session.get('a_user') or ADMIN_USER}", f"OM={om_n} ({om_nm}) · MoMo={mm_n} ({mm_nm})")
             db().commit()
             return redirect(url_for("orders"))
         oid = parse_int(f.get("oid"), 0)

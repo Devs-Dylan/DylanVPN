@@ -65,12 +65,14 @@
         <input name="carrier_custom" placeholder="Ex. VIP, Gaming, Nexttel…">
       </div>
     </div>
+    {% if is_superadmin() %}
     <div class="f">
       <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
         <input type="checkbox" name="is_broadcast" value="1" {{ 'checked' if r.is_broadcast else '' }} style="width:auto;margin:0">
         🎁 Config globale / Cadeau pour tous les appareils
       </label>
     </div>
+    {% endif %}
 
     <div class="card" style="background:rgba(14,165,233,.08);border-color:rgba(56,189,248,.38);margin:10px 0 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">

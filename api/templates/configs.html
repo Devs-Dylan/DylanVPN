@@ -103,10 +103,12 @@
         <input type="checkbox" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
         📱 Mode NPV Tunnel (génère un UUID unique + lien <span class="mono">vless://</span> contrôlé automatiquement par le VPS)
       </label>
+      {% if is_superadmin() %}
       <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
         <input type="checkbox" name="is_broadcast" value="1" style="width:auto;margin:0">
         🎁 Config globale / Cadeau pour tous (se synchronise automatiquement chez tous les utilisateurs)
       </label>
+      {% endif %}
     </div>
     <div class="f"><label>Fichier .npvs (optionnel)</label><input name="npvs" type="file" accept=".npvs"></div>
     <button class="btn full">Générer le(s) code(s)</button>
