@@ -177,6 +177,16 @@
           <div class="f"><label>Heures</label><input id="rp-hours" name="hours" type="number" min="0" max="23" value="0"></div>
           <div class="f"><label>Minutes</label><input id="rp-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
         </div>
+        <div class="f" id="rp-relay-box" style="padding:10px 12px;border-radius:12px;background:rgba(139,92,246,.08);border:1px solid rgba(167,139,250,.28);margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <label style="margin:0;color:var(--ac);font-size:12.5px">🏆 Relai recommandé (test auto en direct)</label>
+            <button type="button" class="ib" id="rp-rk-btn" style="padding:3px 9px;font-size:11px" onclick="loadRpRelays(true)">🔄 Retester</button>
+          </div>
+          <select name="relay_host" id="rp-relay-sel">
+            <option value="">⚡ Automatique (Meilleur relai #1)</option>
+          </select>
+          <div class="m" id="rp-rk-hint" style="margin-top:4px;font-size:11.5px">Test automatique des relais…</div>
+        </div>
         <div class="f" id="rp-opts-box" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
             <input type="checkbox" id="rp-mtn" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
@@ -428,8 +438,45 @@
     form.querySelector("input[name=gbv]").value = n;
     return true;
   }
+  function loadRpRelays(fresh){
+    var sel = document.getElementById("rp-relay-sel");
+    var hint = document.getElementById("rp-rk-hint");
+    var btn = document.getElementById("rp-rk-btn");
+    if(!sel) return;
+    if(btn){ btn.disabled = true; btn.textContent = "⏳…"; }
+    if(hint){ hint.style.color = "var(--mut)"; hint.textContent = "⚡ Test en direct de tous les relais…"; }
+    fetch("/api/relays/rank?fresh=" + (fresh ? "1" : "0"), {credentials:"same-origin"})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(btn){ btn.disabled = false; btn.textContent = "🔄 Retester"; }
+        var list = (d && d.relays) || [];
+        sel.innerHTML = "";
+        if(!list.length){
+          var o0 = document.createElement("option"); o0.value = ""; o0.textContent = "⚡ Automatique";
+          sel.appendChild(o0);
+          return;
+        }
+        list.forEach(function(x, i){
+          var o = document.createElement("option");
+          o.value = x.host;
+          var med = i === 0 && x.ok ? "🥇 " : (i === 1 && x.ok ? "🥈 " : (i === 2 && x.ok ? "🥉 " : (x.ok ? "#" + (i+1) + " " : "🔴 ")));
+          var stat = x.ok ? (Math.round(x.ms) + " ms" + (x.active !== null && x.active !== undefined ? " · " + x.active + " actif(s)" : "")) : "HS";
+          o.textContent = med + x.host + " (" + stat + ")";
+          if(i === 0 && x.ok) o.selected = true;
+          sel.appendChild(o);
+        });
+        if(d.best_info && d.best_info.ok && hint){
+          hint.style.color = "var(--ok)";
+          hint.textContent = "✅ Meilleur relai : " + d.best + " (" + Math.round(d.best_info.ms) + " ms)";
+        }
+      })
+      .catch(function(){
+        if(btn){ btn.disabled = false; btn.textContent = "🔄 Retester"; }
+      });
+  }
   drawSalesChart();
   drawTopChart();
   calcCost();
+  loadRpRelays(true);
 </script>
 {% endblock %}

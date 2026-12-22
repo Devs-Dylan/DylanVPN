@@ -9,7 +9,7 @@
     <form method="post" data-confirm='Supprimer tous les comptes expirés ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="clean_expired" value="1">Nettoyer expirés</button></form>
     <form method="post" data-confirm='Réinitialiser le trafic de TOUS les comptes à 0 ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="reset_all" value="1">Reset tous</button></form>
     <a class="btn sec" href="{{ url_for('export_configs_csv') }}">Export CSV</a>
-    <button class="btn" onclick="tg('addbox')">+ Générer un code</button>
+    <button class="btn" onclick="openNewCfgBox()">+ Générer un code</button>
   </div>
 </div>
 
@@ -47,7 +47,7 @@
       <div class="f"><label>Max appareils (si sans HWID/Groupe)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
       <div class="f">
         <label>Serveur principal</label>
-        <select id="in-srv" name="server">
+        <select id="in-srv" name="server" onchange="loadCfgRelays(true)">
           <option value="auto">⚡ Automatique (Meilleur serveur #1)</option>
           {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% else %}<option value="">Aucun serveur actif</option>{% endfor %}
         </select>
@@ -92,6 +92,17 @@
       <div class="f"><label>Heures</label><input id="in-hours" name="hours" type="number" min="0" max="23" value="0"></div>
       <div class="f"><label>Minutes</label><input id="in-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
       <div class="f"><label>Secondes</label><input id="in-secs" name="seconds" type="number" min="0" max="59" value="0"></div>
+    </div>
+
+    <div class="f" style="padding:10px 12px;border-radius:12px;background:rgba(139,92,246,.08);border:1px solid rgba(167,139,250,.32)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <label style="margin:0;color:var(--ac)">🏆 Relai optimal (testé automatiquement à la création)</label>
+        <button type="button" class="ib" id="cfg-rk-btn" style="padding:3px 9px;font-size:11.5px" onclick="loadCfgRelays(true)">🔄 Retester les relais</button>
+      </div>
+      <select name="relay_host" id="cfg-relay-sel">
+        <option value="">⚡ Automatique (Meilleur relai #1)</option>
+      </select>
+      <div class="m" id="cfg-rk-hint" style="margin-top:5px;font-size:12px">Le panel teste vos relais en direct dès que vous ouvrez ce formulaire et propose le meilleur.</div>
     </div>
 
     <div class="f" style="display:flex;flex-direction:column;gap:8px">
@@ -302,5 +313,60 @@ function so(id){
     }).catch(function(){b.textContent='Erreur de chargement.'});
   return false;
 }
+function loadCfgRelays(fresh){
+  var sel = document.getElementById('cfg-relay-sel');
+  var hint = document.getElementById('cfg-rk-hint');
+  var btn = document.getElementById('cfg-rk-btn');
+  var srvEl = document.getElementById('in-srv');
+  if(!sel) return;
+  var sv = srvEl ? srvEl.value : '';
+  var sid = (sv && sv !== 'auto') ? sv : '';
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Test…'; }
+  if(hint){ hint.style.color = 'var(--mut)'; hint.textContent = '⚡ Test en direct de tous les relais en cours…'; }
+  var q = '?fresh=' + (fresh ? '1' : '0') + (sid ? '&server_id=' + encodeURIComponent(sid) : '');
+  fetch('/api/relays/rank' + q, {credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      var list = (d && d.relays) || [];
+      sel.innerHTML = '';
+      if(!list.length){
+        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '⚡ Automatique (Relai par défaut)';
+        sel.appendChild(o0);
+        if(hint) hint.textContent = 'Aucun relai VLESS à classer pour ce serveur.';
+        return;
+      }
+      list.forEach(function(x, i){
+        var o = document.createElement('option');
+        o.value = x.host;
+        var med = i === 0 && x.ok ? '🥇 ' : (i === 1 && x.ok ? '🥈 ' : (i === 2 && x.ok ? '🥉 ' : (x.ok ? '#' + (i+1) + ' ' : '🔴 ')));
+        var stat = x.ok ? (Math.round(x.ms) + ' ms' + (x.active !== null && x.active !== undefined ? ' · ' + x.active + ' actif(s)' : '') + (x.engine ? ' · ' + x.engine : '')) : 'HS / Timeout';
+        o.textContent = med + x.host + ' (' + stat + ')';
+        if(i === 0 && x.ok) o.selected = true;
+        sel.appendChild(o);
+      });
+      if(d.best_info && d.best_info.ok && hint){
+        hint.style.color = 'var(--ok)';
+        hint.textContent = '✅ Meilleur relai proposé : ' + d.best + ' (' + Math.round(d.best_info.ms) + ' ms'
+          + (d.best_info.active !== null && d.best_info.active !== undefined ? ' · ' + d.best_info.active + ' actif(s)' : '') + ')';
+      } else if(hint){
+        hint.style.color = 'var(--warn)';
+        hint.textContent = '⚠️ Aucun relai joignable — vérifiez vos relais dans Serveurs VPN.';
+      }
+    })
+    .catch(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      if(hint){ hint.style.color = 'var(--bad)'; hint.textContent = 'Erreur de test des relais.'; }
+    });
+}
+function openNewCfgBox(){
+  tg('addbox');
+  var box = document.getElementById('addbox');
+  if(box && !box.classList.contains('hide')) loadCfgRelays(true);
+}
+(function(){
+  var box = document.getElementById('addbox');
+  if(box && !box.classList.contains('hide')) loadCfgRelays(true);
+})();
 </script>
 {% endblock %}

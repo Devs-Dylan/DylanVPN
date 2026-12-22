@@ -27,7 +27,7 @@
       <button class="btn sec" name="bulk_npv_state" value="resume_all" style="border-color:rgba(16,185,129,.45);color:#86efac">▶️ Réactiver mes NPV</button>
     </form>
     {% endif %}
-    <button class="btn" onclick="tg('add-npv-box')">+ Nouvel utilisateur NPV</button>
+    <button class="btn" onclick="openNewNpvBox()">+ Nouvel utilisateur NPV</button>
   </div>
 </div>
 
@@ -99,10 +99,20 @@
       </div>
       <div class="f">
         <label>Serveur VLESS</label>
-        <select name="server_id">
+        <select name="server_id" id="npv-srv-sel" onchange="loadNpvRelays(true)">
           {% for s in vless_srvs %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }})</option>{% endfor %}
         </select>
       </div>
+    </div>
+    <div class="f" style="padding:10px 12px;border-radius:12px;background:rgba(14,165,233,.08);border:1px solid rgba(56,189,248,.3)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <label style="margin:0;color:#7dd3fc">🏆 Relai recommandé (testé automatiquement à l'ouverture)</label>
+        <button type="button" class="ib" id="npv-rk-btn" style="padding:3px 9px;font-size:11.5px" onclick="loadNpvRelays(true)">🔄 Retester les relais</button>
+      </div>
+      <select name="relay_host" id="npv-relay-sel">
+        <option value="">⚡ Automatique (Meilleur relai #1)</option>
+      </select>
+      <div class="m" id="npv-rk-hint" style="margin-top:5px;font-size:12px">Cliquez sur « + Nouvel utilisateur NPV » ou « Retester » pour classer vos relais en direct.</div>
     </div>
     <div class="grid g4">
       <div class="f"><label>Quota (Go · 0 = illimité)</label><input id="npv-gb" name="gb" type="number" step="0.5" min="0" value="10"></div>
@@ -263,5 +273,59 @@ function openNpvGrp(cid, curGid){
   document.getElementById('ng-gid').value = curGid || 0;
   document.getElementById('m-npv-grp').style.display = 'flex';
 }
+function loadNpvRelays(fresh){
+  var sel = document.getElementById('npv-relay-sel');
+  var hint = document.getElementById('npv-rk-hint');
+  var btn = document.getElementById('npv-rk-btn');
+  var srvEl = document.getElementById('npv-srv-sel');
+  if(!sel) return;
+  var sid = srvEl ? srvEl.value : '';
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Test…'; }
+  if(hint){ hint.style.color = 'var(--mut)'; hint.textContent = '⚡ Test en direct de tous les relais en cours…'; }
+  var q = '?fresh=' + (fresh ? '1' : '0') + (sid ? '&server_id=' + encodeURIComponent(sid) : '');
+  fetch('/api/relays/rank' + q, {credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      var list = (d && d.relays) || [];
+      sel.innerHTML = '';
+      if(!list.length){
+        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '⚡ Automatique (Relai par défaut)';
+        sel.appendChild(o0);
+        if(hint) hint.textContent = 'Aucun relai supplémentaire trouvé sur ce serveur.';
+        return;
+      }
+      list.forEach(function(x, i){
+        var o = document.createElement('option');
+        o.value = x.host;
+        var med = i === 0 && x.ok ? '🥇 ' : (i === 1 && x.ok ? '🥈 ' : (i === 2 && x.ok ? '🥉 ' : (x.ok ? '#' + (i+1) + ' ' : '🔴 ')));
+        var stat = x.ok ? (Math.round(x.ms) + ' ms' + (x.active !== null && x.active !== undefined ? ' · ' + x.active + ' actif(s)' : '') + (x.engine ? ' · ' + x.engine : '')) : 'HS / Timeout';
+        o.textContent = med + x.host + ' (' + stat + ')';
+        if(i === 0 && x.ok) o.selected = true;
+        sel.appendChild(o);
+      });
+      if(d.best_info && d.best_info.ok && hint){
+        hint.style.color = 'var(--ok)';
+        hint.textContent = '✅ Meilleur relai proposé : ' + d.best + ' (' + Math.round(d.best_info.ms) + ' ms'
+          + (d.best_info.active !== null && d.best_info.active !== undefined ? ' · ' + d.best_info.active + ' client(s) actif(s)' : '') + ')';
+      } else if(hint){
+        hint.style.color = 'var(--warn)';
+        hint.textContent = '⚠️ Aucun relai joignable au test — vérifiez vos relais dans Serveurs VPN.';
+      }
+    })
+    .catch(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      if(hint){ hint.style.color = 'var(--bad)'; hint.textContent = 'Erreur de test des relais.'; }
+    });
+}
+function openNewNpvBox(){
+  tg('add-npv-box');
+  var box = document.getElementById('add-npv-box');
+  if(box && !box.classList.contains('hide')) loadNpvRelays(true);
+}
+(function(){
+  var box = document.getElementById('add-npv-box');
+  if(box && !box.classList.contains('hide')) loadNpvRelays(true);
+})();
 </script>
 {% endblock %}

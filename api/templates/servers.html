@@ -211,6 +211,72 @@
   </form>
 </div>
 
+<div class="card" id="relay-rank-card" style="margin-bottom:16px">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
+    <div>
+      <h2 style="margin:0;display:flex;align-items:center;gap:8px">🏆 Classement des Relais en Direct <span id="rk-best-pill" class="badge b-ok" style="display:none;font-size:11px"></span></h2>
+      <div class="m" id="rk-meta" style="margin-top:3px">Test WebSocket 101 + /health en parallèle pour classer automatiquement vos relais du meilleur au moins bon.</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn sec" id="rk-btn-test" onclick="loadRelayRank(true)">⚡ Tester tous les relais</button>
+      {% set vless_list = rows|selectattr('protocol', 'equalto', 'vless')|list %}
+      {% if vless_list %}
+      <button type="button" class="btn sec" onclick="tg('bulk-relays-box')">➕ Ajouter relais (en masse)</button>
+      <form method="post" style="margin:0" data-confirm="Réordonner automatiquement le serveur avec le #1 meilleur relai en principal ?">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="apply_relay_order" value="1">
+        <input type="hidden" name="relay_server_id" value="{{ vless_list[0].id }}">
+        <button class="btn" title="Met le relai #1 en principal et trie tous les autres du plus rapide au plus lent">✨ Appliquer le classement</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if vless_list %}
+  <div id="bulk-relays-box" class="hide" style="margin-bottom:14px;padding:12px;border-radius:12px;background:rgba(139,92,246,.08);border:1px dashed rgba(167,139,250,.38)">
+    <form method="post" style="margin:0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="bulk_add_relays" value="1">
+      <div class="grid g2" style="margin-bottom:8px">
+        <div class="f" style="margin:0">
+          <label>Serveur VLESS cible</label>
+          <select name="relay_server_id">
+            {% for vs in vless_list %}<option value="{{ vs.id }}">{{ vs.name }} ({{ vs.relay_count or 0 }} relais)</option>{% endfor %}
+          </select>
+        </div>
+        <div class="f" style="margin:0">
+          <label>Astuce</label>
+          <div class="m" style="padding-top:8px">Collez vos 10 liens <span class="mono">*.ai.studio</span> d'un coup (1 par ligne). Doublons et <span class="mono">https://</span> nettoyés auto.</div>
+        </div>
+      </div>
+      <div class="f" style="margin-bottom:8px">
+        <textarea name="new_relays" rows="4" placeholder="devsvpn-relay-turbo-1.ai.studio&#10;devsvpn-relay-turbo-2.ai.studio&#10;devsvpn-relay-turbo-3.ai.studio" required></textarea>
+      </div>
+      <button class="btn">➕ Ajouter tous ces relais</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <div style="overflow-x:auto">
+    <table style="margin:0">
+      <thead>
+        <tr>
+          <th style="width:52px">Rang</th>
+          <th>Relai (Host)</th>
+          <th>Serveur</th>
+          <th>État WS</th>
+          <th>Latence</th>
+          <th>Moteur &amp; Charge (/health)</th>
+          <th style="text-align:right">Action</th>
+        </tr>
+      </thead>
+      <tbody id="rk-tbody">
+        <tr><td colspan="7" class="m" style="text-align:center;padding:16px">⏳ Test des relais en cours…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <div class="card" style="padding:0">
   <table>
     <thead><tr><th>Serveur</th><th>Hôte / Port</th><th>Mode</th><th>Connectés</th><th>État</th><th></th></tr></thead>
@@ -652,5 +718,64 @@ function probeSrv(id, btn){
     })
     .catch(function(){ btn.textContent = old; });
 }
+var _rkCsrf = {{ csrf_token()|tojson }};
+function _escH(s){ return String(s||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function loadRelayRank(fresh){
+  var tb = document.getElementById('rk-tbody');
+  var btn = document.getElementById('rk-btn-test');
+  var meta = document.getElementById('rk-meta');
+  var pill = document.getElementById('rk-best-pill');
+  if(!tb) return;
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Test en cours…'; }
+  tb.innerHTML = '<tr><td colspan="7" class="m" style="text-align:center;padding:16px">⚡ Test en parallèle de tous les relais (WS 101 + /health)…</td></tr>';
+  fetch('/api/relays/rank' + (fresh ? '?fresh=1' : ''), {credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(btn){ btn.disabled = false; btn.textContent = '⚡ Tester tous les relais'; }
+      var list = (d && d.relays) || [];
+      if(!list.length){
+        tb.innerHTML = '<tr><td colspan="7" class="m" style="text-align:center;padding:14px">Aucun relai VLESS configuré.</td></tr>';
+        return;
+      }
+      var okCnt = list.filter(function(x){ return x.ok; }).length;
+      if(meta) meta.textContent = okCnt + '/' + list.length + ' relai(s) actif(s) · ' + (d.cached ? 'cache récent' : 'test en direct à l\'instant') + ' · trié par latence + charge.';
+      if(pill && d.best){
+        pill.style.display = 'inline-flex';
+        pill.textContent = '🥇 #1 ' + d.best;
+      }
+      tb.innerHTML = list.map(function(x, i){
+        var medal = i === 0 && x.ok ? '🥇' : (i === 1 && x.ok ? '🥈' : (i === 2 && x.ok ? '🥉' : '#' + (i + 1)));
+        var stBadge = x.ok
+          ? '<span class="badge b-ok">✅ 101 OK</span>'
+          : '<span class="badge b-bad" title="' + _escH(x.err || 'Injoignable') + '">🔴 HS ' + (x.status || '') + '</span>';
+        var msColor = !x.ok ? 'var(--bad)' : (x.ms < 400 ? 'var(--ok)' : (x.ms < 850 ? 'var(--warn)' : 'var(--bad)'));
+        var msTxt = x.ok ? '<b class="mono" style="color:' + msColor + '">' + Math.round(x.ms) + ' ms</b>' : '<span class="m">Timeout</span>';
+        var engTxt = x.engine
+          ? '<span class="badge b-ok" style="font-size:10.5px">⚡ ' + _escH(x.engine) + '</span>' +
+            (x.active !== null && x.active !== undefined ? ' <span class="m mono">· ' + x.active + ' actif(s)</span>' : '') +
+            (x.rss_mb !== null && x.rss_mb !== undefined ? ' <span class="m mono">· ' + x.rss_mb + ' Mo</span>' : '')
+          : '<span class="m">v2 standard</span>';
+        var actBtn = '<form method="post" style="margin:0;display:inline" onsubmit="return confirm(\'Retirer le relai ' + _escH(x.host) + ' ?\')">'
+          + '<input type="hidden" name="_csrf" value="' + _escH(_rkCsrf) + '">'
+          + '<input type="hidden" name="relay_server_id" value="' + x.server_id + '">'
+          + '<input type="hidden" name="remove_relay_host" value="' + _escH(x.host) + '">'
+          + '<button class="ib red" style="padding:4px 8px;font-size:11.5px">Retirer</button></form>';
+        return '<tr>'
+          + '<td><b>' + medal + '</b></td>'
+          + '<td class="mono" style="font-size:12.5px"><b>' + _escH(x.host) + '</b>' + (x.is_primary ? ' <span class="pill" style="font-size:10px">Principal</span>' : '') + '</td>'
+          + '<td class="m">' + _escH(x.server_name) + '</td>'
+          + '<td>' + stBadge + '</td>'
+          + '<td>' + msTxt + '</td>'
+          + '<td>' + engTxt + '</td>'
+          + '<td style="text-align:right">' + actBtn + '</td>'
+          + '</tr>';
+      }).join('');
+    })
+    .catch(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '⚡ Tester tous les relais'; }
+      tb.innerHTML = '<tr><td colspan="7" class="err" style="text-align:center;padding:14px">Erreur lors du test des relais.</td></tr>';
+    });
+}
+loadRelayRank(false);
 </script>
 {% endblock %}

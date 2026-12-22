@@ -492,7 +492,7 @@ def _ensure_config_admin_col():
     try:
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
-                db().execute("SELECT admin_id, client_uuid FROM devs_vpn.configs LIMIT 0")
+                db().execute("SELECT admin_id, client_uuid, relay_host FROM devs_vpn.configs LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
             except Exception:
@@ -506,10 +506,13 @@ def _ensure_config_admin_col():
                 db().execute("ALTER TABLE configs ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
             if "client_uuid" not in cols:
                 db().execute("ALTER TABLE configs ADD COLUMN client_uuid TEXT NOT NULL DEFAULT ''")
+            if "relay_host" not in cols:
+                db().execute("ALTER TABLE configs ADD COLUMN relay_host TEXT NOT NULL DEFAULT ''")
             db().commit()
         else:
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS client_uuid TEXT NOT NULL DEFAULT ''")
+            db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS relay_host TEXT NOT NULL DEFAULT ''")
             db().commit()
         _CFG_ADMIN_COL_OK = True
         return None
@@ -530,7 +533,7 @@ def get_vps_sync_secret():
     return sec
 
 
-def build_npv_vless_uri(srv, client_uuid, cid=0, label=""):
+def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
     if not srv or not client_uuid:
         return ""
     proto = ((srv["protocol"] if "protocol" in srv.keys() else None) or "ssh").lower()
@@ -541,7 +544,13 @@ def build_npv_vless_uri(srv, client_uuid, cid=0, label=""):
     except Exception:
         vc = {}
     relays = _srv_relay_hosts(srv)
-    ws_host = relays[abs(int(cid or 0)) % len(relays)] if relays else (vc.get("host_hdr") or srv["sni"] or srv["host"])
+    forced_rh = _clean_relay_host(relay_host or "")
+    if forced_rh:
+        ws_host = forced_rh
+    elif relays:
+        ws_host = relays[abs(int(cid or 0)) % len(relays)]
+    else:
+        ws_host = vc.get("host_hdr") or srv["sni"] or srv["host"]
     ws_path = vc.get("path") or "/vless"
     sec = vc.get("security") or "tls"
     tr = vc.get("transport") or "ws"
@@ -970,6 +979,237 @@ def _srv_relay_hosts(s):
     return out
 
 
+def _probe_single_relay(host, path="/vless", timeout=3.2):
+    """Teste un relai WS+TLS en direct (/health + WebSocket Upgrade 101 vers le VPS)."""
+    h = _clean_relay_host(host)
+    p = (path or "/vless").strip()
+    if not p.startswith("/"):
+        p = "/" + p
+    res = {
+        "host": h,
+        "ok": False,
+        "status": 0,
+        "ms": 9999.0,
+        "engine": "",
+        "active": None,
+        "rss_mb": None,
+        "rx_mb": None,
+        "tx_mb": None,
+        "uptime_s": None,
+        "err": "",
+    }
+    if not h:
+        res["err"] = "host vide"
+        return res
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    # 1) /health (optionnel, rapide pour Turbo v3 / Go)
+    try:
+        raw_h = socket.create_connection((h, 443), timeout=min(2.2, timeout))
+        try:
+            sh = ctx.wrap_socket(raw_h, server_hostname=h)
+            sh.settimeout(min(2.2, timeout))
+            sh.sendall(f"GET /health HTTP/1.1\r\nHost: {h}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            chunks = []
+            while True:
+                c = sh.recv(2048)
+                if not c:
+                    break
+                chunks.append(c)
+                if sum(len(x) for x in chunks) > 8192:
+                    break
+            sh.close()
+            raw_resp = b"".join(chunks)
+            head_b, _, body_b = raw_resp.partition(b"\r\n\r\n")
+            if b" 200 " in head_b.split(b"\r\n", 1)[0]:
+                bt = body_b.decode("utf-8", "ignore").strip()
+                j_start = bt.find("{")
+                j_end = bt.rfind("}")
+                if j_start >= 0 and j_end > j_start:
+                    hj = json.loads(bt[j_start:j_end + 1])
+                    if isinstance(hj, dict) and hj.get("engine"):
+                        res["engine"] = str(hj.get("engine") or "")[:32]
+                        if hj.get("active") is not None:
+                            res["active"] = int(hj.get("active") or 0)
+                        if hj.get("rss_mb") is not None:
+                            res["rss_mb"] = round(float(hj.get("rss_mb") or 0), 1)
+                        elif hj.get("ram_mb") is not None:
+                            res["rss_mb"] = round(float(hj.get("ram_mb") or 0), 1)
+                        if hj.get("rx_mb") is not None:
+                            res["rx_mb"] = round(float(hj.get("rx_mb") or 0), 2)
+                        if hj.get("tx_mb") is not None:
+                            res["tx_mb"] = round(float(hj.get("tx_mb") or 0), 2)
+                        if hj.get("uptime_s") is not None:
+                            res["uptime_s"] = int(hj.get("uptime_s") or 0)
+        except Exception:
+            try:
+                raw_h.close()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # 2) Vrai test WebSocket Upgrade /vless -> 101 Switching Protocols (valide aussi le VPS 8081)
+    t0 = time.monotonic()
+    try:
+        raw = socket.create_connection((h, 443), timeout=timeout)
+        try:
+            s = ctx.wrap_socket(raw, server_hostname=h)
+            s.settimeout(timeout)
+            req = (
+                f"GET {p} HTTP/1.1\r\n"
+                f"Host: {h}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            s.sendall(req)
+            resp_b = s.recv(512)
+            ms = round((time.monotonic() - t0) * 1000.0, 1)
+            s.close()
+            first_line = resp_b.decode("latin1", "replace").splitlines()[0] if resp_b else ""
+            parts = first_line.split()
+            code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+            res["status"] = code
+            res["ms"] = ms
+            if code == 101:
+                res["ok"] = True
+            else:
+                res["err"] = first_line[:80] or "Aucune réponse WS"
+        except Exception as ex:
+            res["ms"] = round((time.monotonic() - t0) * 1000.0, 1)
+            res["err"] = str(ex)[:80]
+            try:
+                raw.close()
+            except Exception:
+                pass
+    except Exception as ex:
+        res["ms"] = round((time.monotonic() - t0) * 1000.0, 1)
+        res["err"] = str(ex)[:80]
+    return res
+
+
+def rank_all_relays(force=False, server_id=0):
+    """Teste en parallèle tous les relais VLESS actifs et retourne le classement du meilleur au moins bon."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    now_t = int(time.time())
+    if not force:
+        try:
+            cached_raw = get_setting("relay_ranking_cache", "")
+            if cached_raw:
+                cached = json.loads(cached_raw)
+                if isinstance(cached, dict) and (now_t - int(cached.get("checked_at") or 0)) < 20:
+                    items = cached.get("relays") or []
+                    if server_id:
+                        items = [x for x in items if int(x.get("server_id") or 0) == int(server_id)]
+                    best_item = next((x for x in items if x.get("ok")), (items[0] if items else None))
+                    return {
+                        "ok": True,
+                        "cached": True,
+                        "checked_at": int(cached.get("checked_at") or now_t),
+                        "best": best_item["host"] if best_item else "",
+                        "best_info": best_item,
+                        "relays": items,
+                    }
+        except Exception:
+            pass
+
+    srvs = query_all("SELECT id, name, country, protocol, vless_cfg, enabled FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY id ASC")
+    tasks = []
+    seen_pairs = set()
+    for s in srvs:
+        try:
+            vc = json.loads((s["vless_cfg"] or "") or "{}")
+        except Exception:
+            vc = {}
+        wpath = (vc.get("path") or "/vless") if isinstance(vc, dict) else "/vless"
+        hosts = _srv_relay_hosts(s)
+        for idx_h, rh in enumerate(hosts):
+            key = (int(s["id"]), rh.lower())
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            tasks.append((int(s["id"]), s["name"] or f"Serveur #{s['id']}", rh, wpath, idx_h == 0))
+
+    if not tasks:
+        return {"ok": True, "cached": False, "checked_at": now_t, "best": "", "best_info": None, "relays": []}
+
+    unique_probes = {}
+    for _, _, rh, wpath, _ in tasks:
+        k = (rh.lower(), wpath)
+        if k not in unique_probes:
+            unique_probes[k] = (rh, wpath)
+
+    probe_results = {}
+    with ThreadPoolExecutor(max_workers=min(16, max(1, len(unique_probes)))) as ex:
+        futs = {k: ex.submit(_probe_single_relay, rh, wpath, 3.2) for k, (rh, wpath) in unique_probes.items()}
+        for k, fut in futs.items():
+            try:
+                probe_results[k] = fut.result(timeout=6.0)
+            except Exception as ex_e:
+                probe_results[k] = {"host": unique_probes[k][0], "ok": False, "status": 0, "ms": 9999.0, "engine": "", "active": None, "rss_mb": None, "rx_mb": None, "tx_mb": None, "uptime_s": None, "err": str(ex_e)[:80]}
+
+    ranked = []
+    for sid, sname, rh, wpath, is_prim in tasks:
+        pr = dict(probe_results.get((rh.lower(), wpath)) or {})
+        pr["server_id"] = sid
+        pr["server_name"] = sname
+        pr["is_primary"] = is_prim
+        if pr.get("ok"):
+            ms = float(pr.get("ms") or 999.0)
+            act = pr.get("active")
+            eng = pr.get("engine") or ""
+            load_pen = (int(act) * 25.0) if act is not None else 30.0
+            eng_bonus = -15.0 if eng in ("node-turbo-v3", "go-native") else 0.0
+            pr["score"] = max(1.0, round(ms + load_pen + eng_bonus, 1))
+            pr["grade"] = "fast" if ms < 400 else ("medium" if ms < 850 else "slow")
+        else:
+            pr["score"] = 99999.0
+            pr["grade"] = "down"
+        ranked.append(pr)
+
+    ranked.sort(key=lambda x: (0 if x["ok"] else 1, x["score"], x["ms"], x["host"]))
+    for i, item in enumerate(ranked, 1):
+        item["rank"] = i
+
+    try:
+        set_setting("relay_ranking_cache", json.dumps({"checked_at": now_t, "relays": ranked}))
+        db().commit()
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+
+    out_items = [dict(x) for x in ranked if (not server_id or int(x["server_id"]) == int(server_id))]
+    for i, item in enumerate(out_items, 1):
+        item["rank"] = i
+    best_item = next((x for x in out_items if x.get("ok")), (out_items[0] if out_items else None))
+    return {
+        "ok": True,
+        "cached": False,
+        "checked_at": now_t,
+        "best": best_item["host"] if best_item else "",
+        "best_info": best_item,
+        "relays": out_items,
+    }
+
+
+@app.get("/api/relays/rank")
+def api_relays_rank():
+    if not session.get("a") and not session.get("reseller_id"):
+        return jsonify(ok=False, error="Authentification requise"), 401
+    force = request.args.get("fresh") in ("1", "true", "yes")
+    sid = parse_int(request.args.get("server_id"), 0)
+    data = rank_all_relays(force=force, server_id=sid)
+    return jsonify(data)
+
+
 def _parse_server_form(f):
     proto_raw = (f.get("protocol") or "ssh").strip().lower()
     proto = proto_raw if proto_raw in XRAY_PROTOCOLS else "ssh"
@@ -1060,13 +1300,17 @@ def _srv_ep(s, host_override=None):
     return ep
 
 
-def _srv_endpoints_for_client(s, seed=""):
-    """Déploie tous les relais d'un serveur en plaçant le relais assigné à cet utilisateur (seed) en #1."""
+def _srv_endpoints_for_client(s, seed="", preferred_relay=""):
+    """Déploie tous les relais d'un serveur en plaçant le relais assigné à cet utilisateur en #1."""
     if not s:
         return []
     proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
     if proto in XRAY_PROTOCOLS:
         relays = _srv_relay_hosts(s)
+        pref = _clean_relay_host(preferred_relay or "")
+        if pref and relays:
+            rest = [rh for rh in relays if rh.lower() != pref.lower()]
+            return [_srv_ep(s, host_override=rh) for rh in ([pref] + rest)]
         if len(relays) > 1:
             idx = zlib.crc32(str(seed or "0").encode("utf-8")) % len(relays)
             rotated = relays[idx:] + relays[:idx]
@@ -1110,7 +1354,7 @@ def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name=
     return [primary] + rest_sec + [srvs[0]]
 
 
-def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None, carrier="", group_name="", hwid=""):
+def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None, carrier="", group_name="", hwid="", preferred_relay=""):
     all_srvs = pick_best_servers(limit=50, ensure_fresh=False)
     srv_car = _clean_carrier((s["carrier"] if s and "carrier" in s.keys() else "") or "all", allow_empty=False)
     eff_car = _clean_carrier(carrier, allow_empty=True) or srv_car
@@ -1136,7 +1380,8 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
     expanded_eps = []
     seen_ep_keys = set()
     for srv_item in ordered_srvs:
-        for ep in _srv_endpoints_for_client(srv_item, seed=seed):
+        pref_r = preferred_relay if (s and srv_item["id"] == s["id"]) else ""
+        for ep in _srv_endpoints_for_client(srv_item, seed=seed, preferred_relay=pref_r):
             hh = str((ep.get("vless") or {}).get("host_hdr") or "").strip().lower()
             ek = (ep.get("protocol", "ssh"), str(ep.get("host") or "").strip().lower(), int(ep.get("port") or 22), str(ep.get("user") or "").strip(), hh)
             if ek not in seen_ep_keys:
@@ -1393,6 +1638,7 @@ def get_assigned_configs(hwid):
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                 group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
                 hwid=hwid,
+                preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
             ),
             hwid,
         )
@@ -1561,6 +1807,7 @@ def api_redeem():
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                 group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
                 hwid=hwid,
+                preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
             ),
             hwid,
         )
@@ -1716,6 +1963,7 @@ def api_sync():
                             carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                             group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
                             hwid=hwid,
+                            preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
                         ),
                         hwid,
                     )
@@ -2252,6 +2500,67 @@ def servers():
                 audit("Serveur supprimé", f"ID {sid}")
         elif f.get("check_all") and is_sup:
             maybe_auto_failover(force=True)
+        elif f.get("bulk_add_relays"):
+            sid = parse_int(f.get("relay_server_id"), 0)
+            row_s = query_one("SELECT * FROM servers WHERE id=%s", (sid,))
+            if row_s and (is_sup or int(row_s["admin_id"] or 0) == cur_aid):
+                try:
+                    vc = json.loads((row_s["vless_cfg"] or "") or "{}")
+                except Exception:
+                    vc = {}
+                if not isinstance(vc, dict):
+                    vc = {}
+                cur_prim = _clean_relay_host(vc.get("host_hdr") or "")
+                cur_ex = _parse_relay_hosts(cur_prim, "\n".join(vc.get("extra_hosts") or []))
+                raw_new = f.get("new_relays") or ""
+                added = []
+                for tok in re.split(r"[\r\n,;|\s]+", raw_new):
+                    h = _clean_relay_host(tok)
+                    if not h:
+                        continue
+                    if not cur_prim:
+                        cur_prim = h
+                        added.append(h)
+                    elif h != cur_prim and h not in cur_ex:
+                        cur_ex.append(h)
+                        added.append(h)
+                vc["host_hdr"] = cur_prim
+                vc["extra_hosts"] = cur_ex
+                db().execute("UPDATE servers SET vless_cfg=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (json.dumps(vc), sid))
+                set_setting("relay_ranking_cache", "")
+                if added:
+                    audit("Relais ajoutés", row_s["name"], f"+{len(added)} ({', '.join(added[:4])})")
+        elif f.get("remove_relay_host"):
+            sid = parse_int(f.get("relay_server_id"), 0)
+            rm_h = _clean_relay_host(f.get("remove_relay_host") or "")
+            row_s = query_one("SELECT * FROM servers WHERE id=%s", (sid,))
+            if row_s and rm_h and (is_sup or int(row_s["admin_id"] or 0) == cur_aid):
+                try:
+                    vc = json.loads((row_s["vless_cfg"] or "") or "{}")
+                except Exception:
+                    vc = {}
+                all_h = [x for x in _srv_relay_hosts(row_s) if x.lower() != rm_h.lower()]
+                if all_h:
+                    vc["host_hdr"] = all_h[0]
+                    vc["extra_hosts"] = all_h[1:]
+                    db().execute("UPDATE servers SET vless_cfg=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (json.dumps(vc), sid))
+                    set_setting("relay_ranking_cache", "")
+                    audit("Relais retiré", row_s["name"], rm_h)
+        elif f.get("apply_relay_order"):
+            sid = parse_int(f.get("relay_server_id"), 0)
+            row_s = query_one("SELECT * FROM servers WHERE id=%s", (sid,))
+            if row_s and (is_sup or int(row_s["admin_id"] or 0) == cur_aid):
+                rk = rank_all_relays(force=True, server_id=sid)
+                ordered = [x["host"] for x in (rk.get("relays") or []) if x.get("host")]
+                if ordered:
+                    try:
+                        vc = json.loads((row_s["vless_cfg"] or "") or "{}")
+                    except Exception:
+                        vc = {}
+                    vc["host_hdr"] = ordered[0]
+                    vc["extra_hosts"] = ordered[1:]
+                    db().execute("UPDATE servers SET vless_cfg=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (json.dumps(vc), sid))
+                    audit("Classement relais appliqué", row_s["name"], f"#1 {ordered[0]} ({len(ordered)} relais)")
         elif f.get("tog_failover"):
             sid = parse_int(f["tog_failover"], 0)
             if is_sup:
@@ -3157,6 +3466,13 @@ def configs():
             created_codes = []
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
+            picked_relay = _clean_relay_host(f.get("relay_host") or "")
+            if not picked_relay and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless":
+                try:
+                    rk_c = rank_all_relays(force=False, server_id=int(s["id"]))
+                    picked_relay = _clean_relay_host(rk_c.get("best") or "")
+                except Exception:
+                    picked_relay = ""
             include_mtn = bool(f.get("include_mtn"))
             s_car = _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False)
             mtn_srv = None
@@ -3173,13 +3489,13 @@ def configs():
                 label_i = (f"{base_lbl} · Orange" if (mtn_srv and base_lbl) else base_lbl)
                 eff_c_i = cfg_carrier or ("orange" if mtn_srv else "")
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,admin_id,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, _aid_c, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, _aid_c, tok_i, nbytes, nname),
                 )
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
-                v_uri_i = build_npv_vless_uri(s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}") if c_uuid_i else ""
+                v_uri_i = build_npv_vless_uri(s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}", relay_host=picked_relay) if c_uuid_i else ""
                 created_codes.append((code_i, tok_i, v_uri_i))
                 if mtn_srv:
                     code_m = gen_code9()
@@ -3249,7 +3565,7 @@ def configs():
         bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
         rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
         rd["effective_carrier"] = _clean_carrier(rd.get("carrier") or (s_obj["carrier"] if s_obj and "carrier" in s_obj.keys() else ""), allow_empty=True)
-        rd["npv_vless_uri"] = build_npv_vless_uri(s_obj, rd.get("client_uuid") or "", cid=rd["id"], label=rd.get("client") or rd.get("plan_name") or f"DevsVpn-NPV-{rd['id']}") if (s_obj and rd.get("client_uuid")) else ""
+        rd["npv_vless_uri"] = build_npv_vless_uri(s_obj, rd.get("client_uuid") or "", cid=rd["id"], label=rd.get("client") or rd.get("plan_name") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (s_obj and rd.get("client_uuid")) else ""
         rd["devsvpn_uri"] = (
             lock_v2(
                 cfg_payload(
@@ -3259,6 +3575,7 @@ def configs():
                     backup_s=bs_obj,
                     carrier=rd.get("carrier") or "",
                     group_name=rd.get("group_name") or "",
+                    preferred_relay=rd.get("relay_host") or "",
                 )
             )
             if s_obj
@@ -3289,6 +3606,7 @@ def export_devsvpn_file(cid):
             backup_s=bs_obj,
             carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
             group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
+            preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
         )
     )
     fname = re.sub(r"[^\w\-]", "_", (r["client"] or r["code9"] or f"config_{cid}")) + ".devsvpn"
@@ -3386,7 +3704,8 @@ def edit_config(cid):
     rem_m, rem_s = divmod(rem, 60)
     cur_srv_obj = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
     cu_ec = ((r["client_uuid"] if "client_uuid" in r.keys() else "") or "").strip()
-    npv_uri_ec = build_npv_vless_uri(cur_srv_obj, cu_ec, cid=r["id"], label=r["client"] or f"DevsVpn-NPV-{r['id']}") if (cu_ec and cur_srv_obj) else ""
+    rh_ec = ((r["relay_host"] if "relay_host" in r.keys() else "") or "").strip()
+    npv_uri_ec = build_npv_vless_uri(cur_srv_obj, cu_ec, cid=r["id"], label=r["client"] or f"DevsVpn-NPV-{r['id']}", relay_host=rh_ec) if (cu_ec and cur_srv_obj) else ""
     return render_template("edit_config.html", r=r, srv=srv, groups=group_list, rem=(rem_d, rem_h, rem_m, rem_s), npv_uri=npv_uri_ec, next_page=(request.args.get("next") or ""))
 
 
@@ -3668,7 +3987,7 @@ def groups():
                 continue
             nd = dict(nc)
             sobj_g = srv_map_g.get(nd.get("server_id"))
-            nd["npv_vless_uri"] = build_npv_vless_uri(sobj_g, nd["client_uuid"], cid=nd["id"], label=nd.get("client") or f"DevsVpn-NPV-{nd['id']}") if sobj_g else ""
+            nd["npv_vless_uri"] = build_npv_vless_uri(sobj_g, nd["client_uuid"], cid=nd["id"], label=nd.get("client") or f"DevsVpn-NPV-{nd['id']}", relay_host=nd.get("relay_host") or "") if sobj_g else ""
             nd["is_online"] = int(nd.get("online_ts") or 0) > int(time.time())
             group_npv_cfgs.append(nd)
     if is_sup:
@@ -3988,7 +4307,8 @@ def devices():
             sum_with_cfg += 1
         sum_used += u_n
         sobj_d = srv_map_dev.get(c["server_id"])
-        uri_d = build_npv_vless_uri(sobj_d, cu_d, cid=c["id"], label=c["client"] or f"DevsVpn-NPV-{c['id']}") if sobj_d else ""
+        rh_d = ((c["relay_host"] if "relay_host" in c.keys() else "") or "").strip()
+        uri_d = build_npv_vless_uri(sobj_d, cu_d, cid=c["id"], label=c["client"] or f"DevsVpn-NPV-{c['id']}", relay_host=rh_d) if sobj_d else ""
         rows.append({
             "hwid": f"NPV-{cu_d[:8].upper()}",
             "promo": "",
@@ -4217,19 +4537,26 @@ def npv_users():
                 tok_i = secrets.token_urlsafe(16)
                 cu_i = str(uuid.uuid4())
                 lbl_i = cname or (f"Groupe {grp['name']} · NPV" if grp else f"Client NPV")
+                picked_relay_n = _clean_relay_host(f.get("relay_host") or "")
+                if not picked_relay_n:
+                    try:
+                        rk_n = rank_all_relays(force=False, server_id=int(srv["id"]))
+                        picked_relay_n = _clean_relay_host(rk_n.get("best") or "")
+                    except Exception:
+                        picked_relay_n = ""
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,admin_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s)",
-                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, cur_aid, tok_i),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,relay_host,admin_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s,%s)",
+                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, picked_relay_n, cur_aid, tok_i),
                 )
                 if hwid_n:
                     device(hwid_n)
                 cr = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = cr["id"] if cr else 0
-                new_vless = build_npv_vless_uri(srv, cu_i, cid=cid_i, label=lbl_i)
+                new_vless = build_npv_vless_uri(srv, cu_i, cid=cid_i, label=lbl_i, relay_host=picked_relay_n)
                 new_client = lbl_i
                 new_code = code_i
-                audit("Utilisateur NPV créé", lbl_i, f"{gb:g} Go · {days}j {hours}h {minutes}m")
+                audit("Utilisateur NPV créé", lbl_i, f"{gb:g} Go · {days}j {hours}h {minutes}m" + (f" · {picked_relay_n}" if picked_relay_n else ""))
                 db().commit()
 
     ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:160]
@@ -4260,10 +4587,11 @@ def npv_users():
         rd["left_bytes"] = max(0, rd["quota_bytes"] - u_v) if rd["quota_bytes"] > 0 else 0
         rd["pct"] = min(100.0, 100.0 * u_v / rd["quota_bytes"]) if rd["quota_bytes"] > 0 else 0.0
         sobj = srv_map.get(rd.get("server_id"))
-        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, rd["client_uuid"], cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}") if sobj else ""
-        # Relais assigné
+        rh_stored = _clean_relay_host(rd.get("relay_host") or "")
+        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, rd["client_uuid"], cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rh_stored) if sobj else ""
+        # Relais assigné (cohérent avec le lien vless://)
         relays = _srv_relay_hosts(sobj) if sobj else []
-        rd["assigned_relay"] = relays[zlib.crc32(str(rd["id"]).encode("utf-8")) % len(relays)] if relays else (sobj["host"] if sobj else "")
+        rd["assigned_relay"] = rh_stored or (relays[abs(int(rd["id"])) % len(relays)] if relays else (sobj["host"] if sobj else ""))
         if rd["is_online"]:
             sum_online += 1
         if st == "actif":
@@ -5102,6 +5430,13 @@ def reseller_portal():
                     if mtn_srv_r and mtn_srv_r["id"] == srv["id"]:
                         mtn_srv_r = None
                 eff_car = "mtn" if carrier_mode == "mtn" else "orange"
+                picked_relay_r = _clean_relay_host(f.get("relay_host") or "")
+                if not picked_relay_r and ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless":
+                    try:
+                        rk_r = rank_all_relays(force=False, server_id=int(srv["id"]))
+                        picked_relay_r = _clean_relay_host(rk_r.get("best") or "")
+                    except Exception:
+                        picked_relay_r = ""
                 first_code = first_tok = first_vless = first_mtn = None
                 for idx in range(qty):
                     code_i = gen_code9()
@@ -5110,13 +5445,13 @@ def reseller_portal():
                     base_c = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or res["display_name"])
                     lbl_i = f"{base_c} · Orange" if (mtn_srv_r and base_c) else base_c
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, res_aid, res["id"], tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,admin_id,reseller_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, picked_relay_r, res_aid, res["id"], tok_i),
                     )
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0
-                    v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}") if c_uuid_i else ""
+                    v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}", relay_host=picked_relay_r) if c_uuid_i else ""
                     code_m = None
                     if mtn_srv_r:
                         code_m = gen_code9()
@@ -5150,7 +5485,7 @@ def reseller_portal():
         rd = dict(rr)
         cu = (rd.get("client_uuid") or "").strip()
         sobj = srv_map_r.get(rd.get("server_id"))
-        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}") if (cu and sobj) else ""
+        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
         rows.append(rd)
     now_t = int(time.time())
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
