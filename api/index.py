@@ -810,7 +810,12 @@ def pick_best_servers(limit=50, exclude_id=None, ensure_fresh=False):
     deduped = []
     seen_ep = set()
     for r in rows:
-        key = ((r["protocol"] if "protocol" in r.keys() else None) or "ssh", (r["host"] or "").strip().lower(), int(r["port"] or 22), (r["ssh_user"] or "").strip())
+        _r_hh = ""
+        try:
+            _r_hh = str((json.loads((r["vless_cfg"] if "vless_cfg" in r.keys() else "") or "{}") or {}).get("host_hdr") or "").strip().lower()
+        except Exception:
+            _r_hh = ""
+        key = ((r["protocol"] if "protocol" in r.keys() else None) or "ssh", (r["host"] or "").strip().lower(), int(r["port"] or 22), (r["ssh_user"] or "").strip(), _r_hh)
         if key in seen_ep:
             continue
         seen_ep.add(key)
@@ -876,6 +881,52 @@ def get_carrier_tabs():
     return tabs
 
 
+def _clean_relay_host(raw):
+    h = (raw or "").strip()
+    h = re.sub(r"^https?://", "", h, flags=re.IGNORECASE)
+    h = h.split("/", 1)[0].strip().lower()
+    return h
+
+
+def _parse_relay_hosts(primary_host, raw_extra):
+    prim = _clean_relay_host(primary_host)
+    seen = {prim} if prim else set()
+    extras = []
+    for tok in re.split(r"[\r\n,;|\s]+", raw_extra or ""):
+        h = _clean_relay_host(tok)
+        if h and h not in seen:
+            seen.add(h)
+            extras.append(h)
+    return extras
+
+
+def _srv_relay_hosts(s):
+    """Retourne tous les hosts relais configurés sur un serveur (principal + extra_hosts)."""
+    if not s:
+        return []
+    try:
+        vcfg = json.loads((s["vless_cfg"] if "vless_cfg" in s.keys() else "") or "{}")
+    except Exception:
+        vcfg = {}
+    if not isinstance(vcfg, dict):
+        return []
+    prim = _clean_relay_host(vcfg.get("host_hdr") or "")
+    out = []
+    seen = set()
+    if prim:
+        out.append(prim)
+        seen.add(prim)
+    raw_ex = vcfg.get("extra_hosts") or []
+    if isinstance(raw_ex, str):
+        raw_ex = re.split(r"[\r\n,;|\s]+", raw_ex)
+    for x in raw_ex:
+        h = _clean_relay_host(x)
+        if h and h not in seen:
+            seen.add(h)
+            out.append(h)
+    return out
+
+
 def _parse_server_form(f):
     proto_raw = (f.get("protocol") or "ssh").strip().lower()
     proto = proto_raw if proto_raw in XRAY_PROTOCOLS else "ssh"
@@ -898,13 +949,16 @@ def _parse_server_form(f):
         p_val = f.get("pass") or ""
     vcfg = ""
     if is_xray:
+        prim_host = _clean_relay_host(f.get("vless_host") or "")
+        extra_hosts = _parse_relay_hosts(prim_host, f.get("vless_relays") or "")
         vcfg = json.dumps({
             "uuid": u_val if proto in ("vless", "vmess") else (f.get("uuid") or "").strip(),
             "alterId": parse_int(f.get("vmess_alter_id"), 0, 0, 65535),
             "security": (f.get("vless_security") or "tls").strip().lower(),
             "transport": (f.get("vless_transport") or "tcp").strip().lower(),
             "path": (f.get("vless_path") or "").strip(),
-            "host_hdr": (f.get("vless_host") or "").strip(),
+            "host_hdr": prim_host,
+            "extra_hosts": extra_hosts,
             "encryption": (f.get("vless_enc") or ("auto" if proto == "vmess" else "none")).strip(),
             "flow": (f.get("vless_flow") or "").strip(),
             "fp": (f.get("vless_fp") or "").strip(),
@@ -931,7 +985,7 @@ def _parse_server_form(f):
     return proto, car, u_val, p_val, port, vcfg
 
 
-def _srv_ep(s):
+def _srv_ep(s, host_override=None):
     proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
     carrier = (s["carrier"] if "carrier" in s.keys() else None) or "all"
     ep = {
@@ -951,12 +1005,30 @@ def _srv_ep(s):
         except Exception:
             vcfg = {}
         if isinstance(vcfg, dict):
+            vcfg = dict(vcfg)
+            vcfg.pop("extra_hosts", None)
+            if host_override:
+                vcfg["host_hdr"] = host_override
             _tr = str(vcfg.get("transport") or "tcp").strip().lower()
             _sec = str(vcfg.get("security") or ("tls" if int(s["port"] or 0) == 443 else "none")).strip().lower()
             if _sec == "tls" and _tr in ("ws", "httpupgrade") and not str(vcfg.get("alpn") or "").strip():
                 vcfg["alpn"] = "http/1.1"
         ep["vless"] = vcfg
     return ep
+
+
+def _srv_endpoints_for_client(s, seed=""):
+    """Déploie tous les relais d'un serveur en plaçant le relais assigné à cet utilisateur (seed) en #1."""
+    if not s:
+        return []
+    proto = ((s["protocol"] if "protocol" in s.keys() else None) or "ssh").lower()
+    if proto in XRAY_PROTOCOLS:
+        relays = _srv_relay_hosts(s)
+        if len(relays) > 1:
+            idx = zlib.crc32(str(seed or "0").encode("utf-8")) % len(relays)
+            rotated = relays[idx:] + relays[:idx]
+            return [_srv_ep(s, host_override=rh) for rh in rotated]
+    return [_srv_ep(s)]
 
 
 def plan_priority_tier(gb=0, is_broadcast=False, plan_name=""):
@@ -995,36 +1067,39 @@ def pick_priority_servers_for_config(cid=0, gb=0, is_broadcast=False, plan_name=
     return [primary] + rest_sec + [srvs[0]]
 
 
-def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None, carrier="", group_name=""):
+def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_name="", backup_s=None, carrier="", group_name="", hwid=""):
     all_srvs = pick_best_servers(limit=50, ensure_fresh=False)
     srv_car = _clean_carrier((s["carrier"] if s and "carrier" in s.keys() else "") or "all", allow_empty=False)
     eff_car = _clean_carrier(carrier, allow_empty=True) or srv_car
-    ordered = []
-    seen = set()
-    seen_ep = set()
-    def _ep_key(srv):
-        return ((srv["host"] or "").strip().lower(), int(srv["port"] or 22), (srv["ssh_user"] or "").strip())
+    seed = f"{(hwid or '').strip().upper()}:{cid}" if hwid else str(cid or 0)
+    ordered_srvs = []
+    seen_ids = set()
     def _car_ok(cand):
         if eff_car == "all":
             return True
         cc = _clean_carrier((cand["carrier"] if "carrier" in cand.keys() else "") or "all", allow_empty=False)
         return cc in ("all", eff_car)
     if s:
-        ordered.append(s)
-        seen.add(s["id"])
-        seen_ep.add(_ep_key(s))
-    if backup_s and backup_s["id"] not in seen and _ep_key(backup_s) not in seen_ep and _car_ok(backup_s):
-        ordered.append(backup_s)
-        seen.add(backup_s["id"])
-        seen_ep.add(_ep_key(backup_s))
+        ordered_srvs.append(s)
+        seen_ids.add(s["id"])
+    if backup_s and backup_s["id"] not in seen_ids and _car_ok(backup_s):
+        ordered_srvs.append(backup_s)
+        seen_ids.add(backup_s["id"])
     for cand in all_srvs:
-        k = _ep_key(cand)
-        if cand["id"] not in seen and k not in seen_ep and _car_ok(cand):
-            ordered.append(cand)
-            seen.add(cand["id"])
-            seen_ep.add(k)
-    if backup_s is None and len(ordered) > 1:
-        backup_s = ordered[1]
+        if cand["id"] not in seen_ids and _car_ok(cand):
+            ordered_srvs.append(cand)
+            seen_ids.add(cand["id"])
+
+    expanded_eps = []
+    seen_ep_keys = set()
+    for srv_item in ordered_srvs:
+        for ep in _srv_endpoints_for_client(srv_item, seed=seed):
+            hh = str((ep.get("vless") or {}).get("host_hdr") or "").strip().lower()
+            ek = (ep.get("protocol", "ssh"), str(ep.get("host") or "").strip().lower(), int(ep.get("port") or 22), str(ep.get("user") or "").strip(), hh)
+            if ek not in seen_ep_keys:
+                seen_ep_keys.add(ek)
+                expanded_eps.append(ep)
+
     data = {
         "cid": cid,
         "name": (client or "").strip() or BRAND_NAME,
@@ -1043,10 +1118,10 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
         "up_mbps": up_mbps or 0,
         "plan": plan_name or "",
         "iat": iat,
-        "servers": [_srv_ep(x) for x in ordered],
+        "servers": expanded_eps,
     }
-    if backup_s and backup_s["id"] != s["id"] and _car_ok(backup_s):
-        data["backup"] = _srv_ep(backup_s)
+    if len(expanded_eps) > 1:
+        data["backup"] = expanded_eps[1]
     return data
 
 
@@ -1246,6 +1321,7 @@ def get_assigned_configs(hwid):
                 backup_s=bsrv,
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                 group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
+                hwid=hwid,
             ),
             hwid,
         )
@@ -1413,6 +1489,7 @@ def api_redeem():
                 backup_s=bsrv,
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                 group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
+                hwid=hwid,
             ),
             hwid,
         )
@@ -1567,6 +1644,7 @@ def api_sync():
                             backup_s=bsrv,
                             carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                             group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
+                            hwid=hwid,
                         ),
                         hwid,
                     )
@@ -2132,6 +2210,9 @@ def servers():
         rd["clients_count"] = tot_r
         rd["online_devs"] = srv_devs.get(sid_r, []) if is_owner else []
         rd["online_pct"] = min(100, round(100 * on_r / max(1, tot_r if tot_r > 0 else max_online)))
+        r_hosts = _srv_relay_hosts(r)
+        rd["relay_hosts"] = r_hosts
+        rd["relay_count"] = len(r_hosts)
         rows.append(rd)
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_srv = query_one("SELECT * FROM servers WHERE id=%s", (edit_id,)) if edit_id else None
@@ -2147,6 +2228,9 @@ def servers():
         edit_vless = json.loads((edit_srv["vless_cfg"] if edit_srv and "vless_cfg" in edit_srv.keys() else "") or "{}")
     except Exception:
         edit_vless = {}
+    if isinstance(edit_vless, dict):
+        ex_h = edit_vless.get("extra_hosts") or []
+        edit_vless["extra_hosts_text"] = "\n".join(ex_h) if isinstance(ex_h, list) else str(ex_h)
     return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless, e_readonly=e_readonly)
 
 

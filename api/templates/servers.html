@@ -108,7 +108,7 @@
           <option value="kcp" {{ 'selected' if cur_trans == 'kcp' else '' }}>kcp</option>
         </select>
       </div>
-      <div class="f stream-only" style="display:none"><label>Host (e.g. google.com)</label><input name="vless_host" value="{{ ev.get('host_hdr','') if ev else '' }}" placeholder="de-2.stunnel.cc"></div>
+      <div class="f stream-only" style="display:none"><label>Host principal (e.g. relais1.ai.studio)</label><input name="vless_host" value="{{ ev.get('host_hdr','') if ev else '' }}" placeholder="devs-dylanvpn.ai.studio"></div>
       <div class="f stream-only" style="display:none"><label>Path / ServiceName gRPC</label><input name="vless_path" value="{{ ev.get('path','') if ev else '' }}" placeholder="/ws"></div>
       <div class="f stream-only" style="display:none">
         <label>Security</label>
@@ -119,6 +119,12 @@
           <option value="none" {{ 'selected' if cur_sec == 'none' else '' }}>none</option>
         </select>
       </div>
+    </div>
+
+    <div class="f stream-only" style="display:none">
+      <label>🔀 Relais supplémentaires sur ce même serveur (1 domaine par ligne — répartition auto des clients)</label>
+      <textarea name="vless_relays" rows="4" placeholder="relais-2.ai.studio&#10;relais-3.ai.studio&#10;relais-4.ai.studio">{{ ev.get('extra_hosts_text','') if ev else '' }}</textarea>
+      <div class="hint">Tous les utilisateurs branchés sur ce serveur sont automatiquement répartis équitablement entre le Host principal et ces relais, avec bascule instantanée entre eux si l'un sature.</div>
     </div>
 
     <div class="f ssh-only"><label>Payload HTTP / WebSocket (optionnel)</label><input name="payload" value="{{ e.payload if e else '' }}" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]"></div>
@@ -222,7 +228,11 @@
           {% endif %}
           <br><span class="m">{{ s.country }}{% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</span>
         </td>
-        <td class="mono">{{ s.host }}:{{ s.port }}<br><span class="m">{{ s.ssh_user }}</span></td>
+        <td class="mono">
+          {{ s.host }}:{{ s.port }}
+          {% if (s.relay_count or 0) > 1 %}<span class="badge b-gold" style="padding:1px 7px;font-size:10px;margin-left:5px" title="{{ s.relay_hosts|join(', ') }}">🔀 {{ s.relay_count }} relais</span>{% endif %}
+          <br><span class="m">{{ s.ssh_user }}</span>
+        </td>
         <td>
           {% set sp = (s.protocol or 'ssh')|lower %}
           <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
