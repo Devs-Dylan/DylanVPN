@@ -157,7 +157,7 @@
         <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk('row-chk')" style="width:auto;margin:0"></td>
         <td>
           <b>{{ r.client or 'Client' }}</b>
-          {% if r.client_uuid %}<span class="badge" style="background:rgba(139,92,246,.22);color:#e9d5ff;padding:1px 7px;font-size:10.5px;margin-left:4px" title="UUID NPV dédié : {{ r.client_uuid }}">📱 NPV</span>{% endif %}
+          {% if r.client_uuid %}<span class="npv-badge" style="margin-left:5px" title="UUID NPV dédié : {{ r.client_uuid }}"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>{% endif %}
           {% if is_superadmin() and r.owner_admin_user %}<span class="badge {{ 'b-bad' if r.owner_admin_disabled else 'b-gold' }}" style="padding:1px 7px;font-size:10.5px;margin-left:4px" title="Créé par l'administrateur @{{ r.owner_admin_user }}">🛡️ @{{ r.owner_admin_user }}</span>{% endif %}
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}

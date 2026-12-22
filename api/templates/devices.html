@@ -31,6 +31,7 @@
 <div class="chips">
   <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
   <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne</button>
+  <button class="chip" data-f="npv" onclick="chip(this,'npv')">🛡️ NPV Tunnel</button>
   <button class="chip" data-f="actif" onclick="chip(this,'actif')">Avec config active</button>
   <button class="chip" data-f="sans" onclick="chip(this,'sans')">Sans config</button>
   <button class="chip" data-f="suspended" onclick="chip(this,'suspended')">Suspendus</button>
@@ -66,11 +67,16 @@
     <tbody>
       {% for d in rows %}
       {% set is_susp = d.suspend_until and d.suspend_until > now_s %}
-      <tr data-st="{{ 'banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans')) }}" data-on="{{ 1 if d.is_online else 0 }}">
-        <td><input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto;margin:0"></td>
+      <tr data-st="{{ 'npv' if d.is_npv_only else ('banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans'))) }}" data-on="{{ 1 if d.is_online else 0 }}" data-npv="{{ 1 if d.has_npv else 0 }}">
+        <td>{% if not d.is_npv_only %}<input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto;margin:0">{% endif %}</td>
         <td>
           <div>
-            <a href="{{ url_for('hwid_lookup', hw_param=d.hwid) }}" class="mono" style="font-weight:700;color:var(--txt);text-decoration:none" title="Voir la fiche 360° complète de cet appareil">{{ d.hwid }}</a>
+            {% if d.has_npv %}<span class="npv-badge" style="margin-right:5px" title="Utilisateur NPV Tunnel"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>{% endif %}
+            {% if d.is_npv_only %}
+              <a href="{{ url_for('edit_config', cid=d.npv_cid, next='npv') }}" class="mono" style="font-weight:700;color:#7dd3fc;text-decoration:none">{{ d.hwid }}</a>
+            {% else %}
+              <a href="{{ url_for('hwid_lookup', hw_param=d.hwid) }}" class="mono" style="font-weight:700;color:var(--txt);text-decoration:none" title="Voir la fiche 360° complète de cet appareil">{{ d.hwid }}</a>
+            {% endif %}
             {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">🟢 En ligne</span>{% endif %}
             {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
             {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until }}</span>{% endif %}
@@ -78,7 +84,7 @@
             {% if d.device_message %}<div class="m" style="color:#c4b5fd">💬 {{ d.device_message }}</div>{% endif %}
             <div class="m">
               {{ d.model or 'Appareil non identifié' }} ·
-              {% if d.last_seen %}Vu {{ d.last_seen }}{% else %}Créé {{ d.created }}{% endif %}
+              {% if d.last_seen %}{{ d.last_seen }}{% else %}Créé {{ d.created }}{% endif %}
             </div>
           </div>
         </td>
@@ -88,7 +94,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
               {% for c in d.active_cfgs[:3] %}
               <span class="pill" style="font-size:10.5px">
-                {% if c.is_broadcast %}🎁 {% elif c.is_group %}👥 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
+                {% if c.is_npv %}🛡️ NPV · {% endif %}{% if c.is_broadcast %}🎁 {% elif c.is_group %}👥 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
               </span>
               {% endfor %}
               {% if d.active_cfgs|length > 3 %}<span class="m">+{{ d.active_cfgs|length - 3 }}</span>{% endif %}
@@ -117,9 +123,16 @@
           {% endif %}
         </td>
         <td class="mono">
-          <button type="button" class="ib" data-c="{{ d.promo }}" onclick="cp(this)" title="Copier code promo">{{ d.promo }}</button>
+          {% if d.promo %}<button type="button" class="ib" data-c="{{ d.promo }}" onclick="cp(this)" title="Copier code promo">{{ d.promo }}</button>{% else %}<span class="m">—</span>{% endif %}
         </td>
         <td style="text-align:right">
+          {% if d.is_npv_only %}
+          <div class="act" style="justify-content:flex-end">
+            {% if d.npv_uri %}<button type="button" class="ib" style="border-color:rgba(56,189,248,.5);color:#7dd3fc" data-c="{{ d.npv_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+            <a class="ib" href="{{ url_for('edit_config', cid=d.npv_cid, next='npv') }}">Éditer</a>
+            <a class="ib" href="{{ url_for('npv_users') }}">Gérer NPV →</a>
+          </div>
+          {% else %}
           <div class="act" style="justify-content:flex-end">
             <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Ajouter des Go à sa config active (ou bonus)">🎁 +Go</button>
             <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Créer une nouvelle config pour cet appareil">+Config</a>
@@ -145,6 +158,7 @@
               </div>
             </div>
           </div>
+          {% endif %}
         </td>
       </tr>
       {% else %}

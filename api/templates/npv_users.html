@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% block title %}Utilisateurs NPV Tunnel · {{ BRAND_NAME }}{% endblock %}
+{% block content %}
+{% macro npv_logo() -%}<span class="npv-badge" title="Utilisateur NPV Tunnel"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>{%- endmacro %}
+
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1 style="display:flex;align-items:center;gap:10px">{{ npv_logo() }} Utilisateurs NPV Tunnel</h1>
+    <p class="sub" style="margin:4px 0 0">Gestion complète des clients NPV Tunnel : quotas, groupes, durée, pause, révocation et verrou global synchronisé avec votre VPS toutes les 20 s.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    {% if is_superadmin() %}
+    <form method="post" style="margin:0" data-confirm="{{ 'Débloquer TOUS les utilisateurs NPV Tunnel ? Ils pourront se reconnecter dans les 20 secondes.' if summary.global_blocked else 'BLOQUER TOUS les utilisateurs NPV Tunnel maintenant ? Le VPS coupera immédiatement tous les clients NPV (les utilisateurs Devs-Vpn ne sont pas touchés).' }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn {{ '' if summary.global_blocked else 'sec' }}" name="toggle_global_block" value="1"
+              style="{{ 'background:linear-gradient(135deg,#10b981,#059669);border-color:#10b981;color:#fff' if summary.global_blocked else 'border-color:rgba(239,68,68,.55);color:#fca5a5;background:rgba(239,68,68,.12)' }}">
+        {{ '🔓 Débloquer TOUS les NPV' if summary.global_blocked else '🔒 Bloquer TOUS les NPV' }}
+      </button>
+    </form>
+    {% else %}
+    <form method="post" style="margin:0" data-confirm="Mettre en pause tous vos utilisateurs NPV ?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn sec" name="bulk_npv_state" value="pause_all" style="border-color:rgba(239,68,68,.45);color:#fca5a5">⏸️ Bloquer mes NPV</button>
+    </form>
+    <form method="post" style="margin:0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn sec" name="bulk_npv_state" value="resume_all" style="border-color:rgba(16,185,129,.45);color:#86efac">▶️ Réactiver mes NPV</button>
+    </form>
+    {% endif %}
+    <button class="btn" onclick="tg('add-npv-box')">+ Nouvel utilisateur NPV</button>
+  </div>
+</div>
+
+{% if summary.global_blocked %}
+<div class="warn-box" style="border-color:rgba(239,68,68,.55);background:rgba(239,68,68,.14);color:#fecaca;margin-bottom:16px">
+  🔒 <b>BLOCAGE GLOBAL NPV ACTIF</b> — Tous les utilisateurs NPV Tunnel sont actuellement coupés sur le VPS (les utilisateurs de l'app <b>{{ BRAND_NAME }}</b> continuent de fonctionner normalement).
+</div>
+{% endif %}
+
+{% if ok_msg %}
+<div class="card" style="padding:12px 16px;border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);color:#bbf7d0;margin-bottom:16px">
+  ✅ {{ ok_msg }}
+</div>
+{% endif %}
+{% if err %}<div class="warn-box" style="margin-bottom:16px">{{ err }}</div>{% endif %}
+
+<!-- KPIs NPV -->
+<div class="grid g4" style="margin-bottom:16px">
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Utilisateurs NPV</div>
+    <div class="k-v" style="font-size:24px">{{ summary.total }}</div>
+    <div class="m">{{ summary.active }} actif(s) · {{ summary.paused }} en pause</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">En ligne (VPS live)</div>
+    <div class="k-v" style="font-size:24px;color:var(--ok)">{{ summary.online }}</div>
+    <div class="m">Synchro auto 20s</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Trafic NPV cumulé</div>
+    <div class="k-v" style="font-size:24px;color:var(--ac)">{{ summary.used|fmt }}</div>
+    <div class="m">{{ summary.blocked_or_exp }} expiré(s) / révoqué(s)</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Accès NPV global</div>
+    <div class="k-v" style="font-size:20px;color:{{ 'var(--bad)' if summary.global_blocked else 'var(--ok)' }}">{{ '🔒 BLOQUÉ' if summary.global_blocked else '🟢 AUTORISÉ' }}</div>
+    <div class="m">Gardien VPS Xray</div>
+  </div>
+</div>
+
+<!-- Nouveau client NPV -->
+<div class="card {{ '' if (new_vless or err) else 'hide' }}" id="add-npv-box">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
+    <h2 style="margin:0">{{ npv_logo() }} Créer un utilisateur NPV Tunnel</h2>
+    <div class="chips" style="margin:0">
+      {% for p in plans %}
+      <button type="button" class="chip" onclick="applyNpvPlan({{ p.gb }}, {{ p.duration_days or 0 }}, {{ p.duration_hours or 0 }}, {{ p.duration_minutes or 0 }}, {{ p.name|tojson }})">
+        {{ '%g'|format(p.gb) if p.gb else '∞' }} Go · {% if p.duration_days %}{{ p.duration_days }}j{% elif p.duration_hours %}{{ p.duration_hours }}h{% else %}{{ p.duration_minutes }}m{% endif %}
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="create_npv" value="1">
+    <input type="hidden" name="plan_name" id="npv-plan-name" value="">
+    <div class="grid g3">
+      <div class="f"><label>Nom du client NPV</label><input name="client" placeholder="Ex. Jean NPV" required></div>
+      <div class="f">
+        <label>Groupe (optionnel)</label>
+        <select name="group_id">
+          <option value="">-- Aucun groupe --</option>
+          {% for g in groups %}<option value="{{ g.id }}">👥 {{ g.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Serveur VLESS</label>
+        <select name="server_id">
+          {% for s in vless_srvs %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="grid g4">
+      <div class="f"><label>Quota (Go · 0 = illimité)</label><input id="npv-gb" name="gb" type="number" step="0.5" min="0" value="10"></div>
+      <div class="f"><label>Jours</label><input id="npv-days" name="days" type="number" min="0" value="3"></div>
+      <div class="f"><label>Heures</label><input id="npv-hours" name="hours" type="number" min="0" max="23" value="0"></div>
+      <div class="f"><label>Minutes</label><input id="npv-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
+    </div>
+    <div class="f"><label>HWID lié (optionnel · si le client a aussi l'app Devs-Vpn)</label><input name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase"></div>
+    <button class="btn full">Générer le lien NPV Tunnel (vless://)</button>
+  </form>
+
+  {% if new_vless %}
+  {% set wa_npv = "Accès NPV Tunnel · " ~ (new_client or 'Client') ~ "\nLien à importer dans NPV Tunnel :\n" ~ new_vless %}
+  <div style="margin-top:16px;padding:14px;border-radius:14px;border:1px solid rgba(56,189,248,.45);background:rgba(14,165,233,.1)">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <b style="color:#7dd3fc">✅ Lien NPV Tunnel généré pour {{ new_client }} (actif sur VPS dans &lt; 20 s)</b>
+      <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.4);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ wa_npv|urlencode }}">Partager WhatsApp</a>
+    </div>
+    <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client NPV, groupe, UUID, HWID ou relais…"></div>
+<div class="chips">
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous ({{ summary.total }})</button>
+  <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne ({{ summary.online }})</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Actifs ({{ summary.active }})</button>
+  <button class="chip" data-f="pause" onclick="chip(this,'pause')">En pause ({{ summary.paused }})</button>
+  <button class="chip" data-f="expire" onclick="chip(this,'expire')">Expirés / Quota</button>
+  <button class="chip" data-f="revoque" onclick="chip(this,'revoque')">Révoqués</button>
+</div>
+
+<form method="post" id="bulk-npv-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div id="bulk-bar" class="bulk-bar">
+    <span class="m"><b id="bulk-cnt">0</b> utilisateur(s) NPV sélectionné(s)</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ib" name="bulk_action" value="extend30">+30 jours</button>
+      <button class="ib" name="bulk_action" value="pause">Pause / Reprendre</button>
+      <button class="ib red" name="bulk_action" value="revoke" data-confirm="Révoquer les utilisateurs NPV sélectionnés ?">Révoquer</button>
+      <button class="ib red" name="bulk_action" value="delete" data-confirm="Supprimer définitivement les utilisateurs NPV sélectionnés ?">Supprimer</button>
+    </div>
+  </div>
+</form>
+
+<div class="card" style="padding:0;overflow:visible">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'npv-chk')" style="width:auto;margin:0"></th>
+        <th>Profil NPV / Groupe</th>
+        <th>Consommation &amp; Quota</th>
+        <th>Expiration</th>
+        <th>État</th>
+        <th style="text-align:right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      {% set st = r.eff_state %}
+      {% set f_st = 'expire' if st in ('expire','quota') else ('revoque' if st in ('revoque','admin_off','srvdel') else st) %}
+      {% set wa_row = "Accès NPV Tunnel · " ~ (r.client or 'Client') ~ "\n" ~ (r.npv_vless_uri or '') %}
+      <tr data-st="{{ f_st }}" data-on="{{ 1 if r.is_online else 0 }}">
+        <td><input type="checkbox" class="npv-chk" name="ids" value="{{ r.id }}" form="bulk-npv-form" onchange="syncBulk('npv-chk')" style="width:auto;margin:0"></td>
+        <td>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            {{ npv_logo() }}
+            <b>{{ r.client or ('Client NPV #' ~ r.id) }}</b>
+            {% if r.is_online %}<span class="badge b-ok" style="padding:1px 7px;font-size:10.5px">🟢 En ligne</span>{% endif %}
+            {% if r.group_name %}<span class="pill" style="background:rgba(108,92,231,.25);color:#c4b5fd">👥 {{ r.group_name }}</span>{% endif %}
+            {% if r.plan_name %}<span class="pill">{{ r.plan_name }}</span>{% endif %}
+          </div>
+          <div class="m mono" style="font-size:11.5px;margin-top:3px">
+            UUID {{ r.client_uuid[:13] }}…{% if r.hwid %} · <a href="{{ url_for('hwid_lookup', hw_param=r.hwid) }}" style="color:var(--ac);text-decoration:none">{{ r.hwid }}</a>{% endif %} · 🔀 {{ r.assigned_relay or r.server_name }}
+          </div>
+        </td>
+        <td style="min-width:170px">
+          {% if r.gb %}
+            <div><b>{{ (r.used or 0)|fmt }}</b> <span class="m">/ {{ '%g'|format(r.gb) }} Go</span></div>
+            <div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and r.pct < 2) else r.pct }}%"></i></div>
+            <div class="m">Restant : <b style="color:{{ 'var(--bad)' if r.left_bytes == 0 else 'var(--ok)' }}">{{ r.left_bytes|fmt_left(r.used or 0) }}</b></div>
+          {% else %}
+            <div><b>{{ (r.used or 0)|fmt }}</b> <span class="m">· Illimité</span></div>
+          {% endif %}
+        </td>
+        <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
+        <td>
+          {% if summary.global_blocked and st == 'actif' %}
+            <span class="badge b-bad">🔒 Bloqué (global)</span>
+          {% else %}
+            <span class="badge {{ {'actif':'b-ok','expire':'b-warn','quota':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">
+              {{ {'actif':'Actif','expire':'Expiré','quota':'Quota épuisé','pause':'En pause','revoque':'Révoqué','admin_off':'Admin off','srvdel':'Supprimé'}.get(st, st) }}
+            </span>
+          {% endif %}
+        </td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(56,189,248,.5);color:#7dd3fc" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+            <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ wa_row|urlencode }}">WA</a>
+            <form method="post" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gb_val"><button type="button" class="ib" name="set_gb" value="{{ r.id }}" onclick="openFormPrompt(this,'gb_val','Modifier le quota NPV','Nouveau quota en Go (ex: 15, 0 = illimité, ou +5 pour ajouter 5 Go) :','{{ '%g'|format(r.gb or 0) }}','text')">Quota</button></form>
+            <a class="ib" href="{{ url_for('edit_config', cid=r.id, next='npv') }}">Éditer</a>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days"><button type="button" name="ext" value="{{ r.id }}" onclick="openFormPrompt(this,'add_days','Prolonger la durée','Nombre de jours à ajouter :','7','number')">📅 Prolonger (+J)</button></form>
+                {% if groups %}
+                <button type="button" onclick="openNpvGrp({{ r.id }}, {{ r.group_id or 0 }})">👥 Changer de groupe</button>
+                {% endif %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="pau" value="{{ r.id }}">{{ '▶️ Reprendre' if st == 'pause' else '⏸️ Mettre en pause' }}</button></form>
+                <form method="post" data-confirm="Remettre la consommation de cet utilisateur NPV à 0 ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="reset" value="{{ r.id }}">🔄 Reset trafic</button></form>
+                <form method="post" data-confirm="Régénérer un nouvel UUID ? L'ancien lien vless:// sera coupé dans les 20 secondes."><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="regen_uuid" value="{{ r.id }}">🔁 Régénérer vless://</button></form>
+                <div class="dd-sep"></div>
+                <form method="post" data-confirm="Révoquer cet utilisateur NPV ? Il sera coupé sur le VPS en 20s."><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="rev" value="{{ r.id }}">🛑 Révoquer</button></form>
+                <form method="post" data-confirm="Supprimer définitivement cet utilisateur NPV ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucun utilisateur NPV Tunnel pour le moment. Cliquez sur « + Nouvel utilisateur NPV » pour en créer un.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="m-npv-grp" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:400px;width:100%;margin:0">
+    <h2>👥 Assigner un groupe</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="set_group" id="ng-cid">
+      <div class="f">
+        <label>Groupe cible</label>
+        <select name="gid" id="ng-gid">
+          <option value="0">-- Aucun groupe --</option>
+          {% for g in groups %}<option value="{{ g.id }}">👥 {{ g.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-npv-grp').style.display='none'">Annuler</button><button class="btn full">Enregistrer</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function applyNpvPlan(gb, d, h, m, name){
+  document.getElementById('npv-gb').value = gb;
+  document.getElementById('npv-days').value = d || 0;
+  document.getElementById('npv-hours').value = h || 0;
+  document.getElementById('npv-mins').value = m || 0;
+  document.getElementById('npv-plan-name').value = name || '';
+}
+function openNpvGrp(cid, curGid){
+  document.getElementById('ng-cid').value = cid;
+  document.getElementById('ng-gid').value = curGid || 0;
+  document.getElementById('m-npv-grp').style.display = 'flex';
+}
+</script>
+{% endblock %}

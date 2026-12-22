@@ -131,6 +131,22 @@
       color: #c4b5fd;
       border: 1px solid rgba(108, 92, 231, 0.35);
     }
+    .npv-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px 2px 5px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #e0f2fe;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(139, 92, 246, 0.36));
+      border: 1px solid rgba(56, 189, 248, 0.52);
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .npv-badge svg { width: 13px; height: 13px; flex-shrink: 0; }
     .user a { margin-left: auto; color: var(--mut); text-decoration: none; font-size: 13px; }
     .user a:hover { color: var(--bad); }
     .mw { flex: 1; margin-left: 264px; min-width: 0; }
@@ -432,6 +448,11 @@
       <a href="{{ url_for('orders') }}" class="{{ 'on' if request.endpoint == 'orders' }}"><span>💳</span><span>Commandes{% if _po %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _po }}</span>{% endif %}</span></a>
       {% endif %}
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
+      {% set _ns = npv_sidebar_stats() %}
+      <a href="{{ url_for('npv_users') }}" class="{{ 'on' if request.endpoint == 'npv_users' }}">
+        <span style="display:inline-flex;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="url(#npvG)" stroke="#38bdf8" stroke-width="1.6"/><text x="12" y="15" text-anchor="middle" fill="#fff" font-size="7.5" font-weight="900" font-family="system-ui">N</text><defs><linearGradient id="npvG" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#0ea5e9"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs></svg></span>
+        <span>Utilisateurs NPV{% if _ns.blocked %} <span class="badge b-bad" style="padding:1px 6px;font-size:9.5px;margin-left:4px">BLOQUÉ</span>{% elif _ns.total %} <span class="badge {{ 'b-ok' if _ns.online else 'b-gold' }}" style="padding:1px 6px;font-size:9.5px;margin-left:4px">{{ _ns.online }}/{{ _ns.total }}</span>{% endif %}</span>
+      </a>
       <a href="{{ url_for('codes') }}" class="{{ 'on' if request.endpoint == 'codes' }}"><span>⚡</span><span>Recharges Data</span></a>
       <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
       <a href="{{ url_for('groups') }}" class="{{ 'on' if request.endpoint == 'groups' }}"><span>👥</span><span>Groupes</span></a>
@@ -530,7 +551,7 @@ function chip(b,s){CS=s;document.querySelectorAll('.chip').forEach(function(c){c
 function af(){
   var q=(document.getElementById('q')||{value:''}).value.toLowerCase();
   document.querySelectorAll('tr[data-st]').forEach(function(r){
-    var ok=(CS=='all'||(CS=='online'?r.dataset.on=='1':r.dataset.st==CS))&&r.textContent.toLowerCase().indexOf(q)>-1;
+    var ok=(CS=='all'||(CS=='online'?r.dataset.on=='1':(CS=='npv'?r.dataset.npv=='1':r.dataset.st==CS)))&&r.textContent.toLowerCase().indexOf(q)>-1;
     r.style.display=ok?'':'none';
   });
 }

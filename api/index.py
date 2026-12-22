@@ -1280,11 +1280,39 @@ def get_site_config():
         }
 
 
+def is_npv_global_blocked():
+    try:
+        return get_setting("npv_global_blocked", "0") == "1"
+    except Exception:
+        return False
+
+
+def npv_sidebar_stats():
+    try:
+        blocked = is_npv_global_blocked()
+        rows = query_all("SELECT id, admin_id, reseller_id, server_id, state, revoked, expires, gb, used, online_ts FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+        if not is_superadmin():
+            rows = [r for r in rows if can_admin_access_cfg(r)]
+        now_t = int(time.time())
+        active = 0
+        online = 0
+        for r in rows:
+            if cstatus(r) == "actif":
+                active += 1
+                if int(r["online_ts"] or 0) > now_t:
+                    online += 1
+        return {"total": len(rows), "active": active, "online": online, "blocked": blocked}
+    except Exception:
+        return {"total": 0, "active": 0, "online": 0, "blocked": False}
+
+
 app.jinja_env.globals.update(
     csrf_token=csrf_token,
     cstatus=cstatus,
     pending_orders_count=pending_orders_count,
     pending_ads_count=pending_ads_count,
+    is_npv_global_blocked=is_npv_global_blocked,
+    npv_sidebar_stats=npv_sidebar_stats,
     site_cfg=get_site_config,
     carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
@@ -1764,10 +1792,15 @@ def api_vps_npv_sync():
                 seen_uuids.add(mu)
                 active_users.append({"id": mu, "email": f"master_{srv['id']}@devsvpn", "master": True})
 
-    # 2. Autoriser uniquement les clients NPV actifs et non épuisés
+    # 2. Autoriser uniquement les clients NPV actifs et non épuisés (sauf si blocage global NPV actif)
+    npv_blocked = is_npv_global_blocked()
     for r in npv_rows:
         cu = (r["client_uuid"] or "").strip().lower()
         if not cu:
+            continue
+        if npv_blocked:
+            if (r["online_ts"] or 0) > 0:
+                db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (r["id"],))
             continue
         st = cstatus(r)
         gb_v = float(r["gb"] or 0)
@@ -1783,7 +1816,7 @@ def api_vps_npv_sync():
             if (r["online_ts"] or 0) > 0:
                 db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (r["id"],))
     db().commit()
-    return jsonify(ok=True, active_users=active_users, count=len(active_users), synced_bytes=total_added)
+    return jsonify(ok=True, active_users=active_users, count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked)
 
 
 @app.get("/api/ads/active")
@@ -3294,14 +3327,25 @@ def edit_config(cid):
         bs_id = bs["id"] if (bs and bs["id"] != srv_id) else None
         bs_name = bs["name"] if (bs and bs["id"] != srv_id) else ""
         car_new = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
+        npv_act = (f.get("npv_action") or "keep").strip().lower()
+        cur_uuid = (r["client_uuid"] if "client_uuid" in r.keys() else "") or ""
+        if npv_act == "enable":
+            new_uuid = cur_uuid or str(uuid.uuid4())
+        elif npv_act == "regen":
+            new_uuid = str(uuid.uuid4())
+        elif npv_act == "disable":
+            new_uuid = ""
+        else:
+            new_uuid = cur_uuid
         db().execute(
             "UPDATE configs SET client=%s,hwid=%s,server_id=%s,server_name=%s,backup_server_id=%s,backup_server_name=%s,"
-            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,carrier=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, car_new, exp_s, cid),
+            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,carrier=%s,client_uuid=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, car_new, new_uuid, exp_s, cid),
         )
-        audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}")
+        audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}{' · NPV' if new_uuid else ''}")
         db().commit()
-        return redirect(url_for("configs"))
+        nxt = (f.get("next") or request.args.get("next") or "").strip()
+        return redirect(url_for("npv_users") if nxt == "npv" else url_for("configs"))
 
     all_srv_ec = query_all("SELECT id,name,country,admin_id FROM servers WHERE enabled=TRUE")
     if is_superadmin():
@@ -3318,7 +3362,10 @@ def edit_config(cid):
     rem_d, rem = divmod(rem_sec, 86400)
     rem_h, rem = divmod(rem, 3600)
     rem_m, rem_s = divmod(rem, 60)
-    return render_template("edit_config.html", r=r, srv=srv, groups=group_list, rem=(rem_d, rem_h, rem_m, rem_s))
+    cur_srv_obj = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+    cu_ec = ((r["client_uuid"] if "client_uuid" in r.keys() else "") or "").strip()
+    npv_uri_ec = build_npv_vless_uri(cur_srv_obj, cu_ec, cid=r["id"], label=r["client"] or f"DevsVpn-NPV-{r['id']}") if (cu_ec and cur_srv_obj) else ""
+    return render_template("edit_config.html", r=r, srv=srv, groups=group_list, rem=(rem_d, rem_h, rem_m, rem_s), npv_uri=npv_uri_ec, next_page=(request.args.get("next") or ""))
 
 
 @app.get("/configs/export.csv")
@@ -3583,18 +3630,31 @@ def groups():
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_grp = query_one("SELECT * FROM groups WHERE id=%s", (edit_id,)) if (edit_id and _owns_group(edit_id)) else None
     members = []
+    group_npv_cfgs = []
     if edit_grp:
         members = query_all(
             "SELECT m.hwid, m.added_at, d.note, d.banned FROM group_members m "
             "LEFT JOIN devices d ON d.hwid=m.hwid WHERE m.group_id=%s ORDER BY m.added_at DESC",
             (edit_grp["id"],),
         )
+        srv_map_g = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+        for nc in query_all(
+            "SELECT * FROM configs WHERE group_id=%s AND client_uuid IS NOT NULL AND client_uuid != '' ORDER BY id DESC",
+            (edit_grp["id"],),
+        ):
+            if not can_admin_access_cfg(nc):
+                continue
+            nd = dict(nc)
+            sobj_g = srv_map_g.get(nd.get("server_id"))
+            nd["npv_vless_uri"] = build_npv_vless_uri(sobj_g, nd["client_uuid"], cid=nd["id"], label=nd.get("client") or f"DevsVpn-NPV-{nd['id']}") if sobj_g else ""
+            nd["is_online"] = int(nd.get("online_ts") or 0) > int(time.time())
+            group_npv_cfgs.append(nd)
     if is_sup:
         all_devs = query_all("SELECT hwid, note FROM devices ORDER BY created DESC LIMIT 300")
     else:
         my_hw = admin_scope(cur_aid)["hwids"]
         all_devs = [d for d in query_all("SELECT hwid, note FROM devices ORDER BY created DESC LIMIT 300") if (d["hwid"] or "").upper() in my_hw]
-    return render_template("groups.html", rows=rows, e=edit_grp, members=members, all_devs=all_devs, err=err)
+    return render_template("groups.html", rows=rows, e=edit_grp, members=members, group_npv_cfgs=group_npv_cfgs, all_devs=all_devs, err=err)
 
 
 @app.route("/devices", methods=["GET", "POST"])
@@ -3784,6 +3844,7 @@ def devices():
                     "used": int(c["used"] or 0),
                     "is_broadcast": False,
                     "is_group": False,
+                    "is_npv": bool((c["client_uuid"] if "client_uuid" in c.keys() else "") or ""),
                 })
 
         for gid_m in gm_map.get(hw_up, []):
@@ -3798,6 +3859,7 @@ def devices():
                         "used": u_c,
                         "is_broadcast": False,
                         "is_group": True,
+                        "is_npv": bool((c["client_uuid"] if "client_uuid" in c.keys() else "") or ""),
                     })
 
         for x in cd_map.get(hw, []):
@@ -3812,6 +3874,7 @@ def devices():
                     "used": u_c,
                     "is_broadcast": bool(c["is_broadcast"]),
                     "is_group": bool(c["group_id"] if "group_id" in c.keys() else False),
+                    "is_npv": bool((c["client_uuid"] if "client_uuid" in c.keys() else "") or ""),
                 })
 
         for c in bcast_cfgs:
@@ -3876,6 +3939,69 @@ def devices():
             "is_online": oinfo["online"],
             "model": oinfo["model"],
             "last_seen": oinfo["last_seen"],
+            "has_npv": any(ac.get("is_npv") for ac in active_cfgs),
+            "is_npv_only": False,
+            "npv_cid": 0,
+            "npv_uri": "",
+        })
+
+    # Inclure aussi les profils NPV Tunnel autonomes (sans HWID Android/PC) avec leur badge NPV
+    srv_map_dev = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    for c in all_cfgs:
+        cu_d = ((c["client_uuid"] if "client_uuid" in c.keys() else "") or "").strip()
+        if not cu_d or (c["hwid"] or "").strip():
+            continue
+        st_n = cstatus(c)
+        if st_n in ("revoque", "srvdel"):
+            continue
+        gb_n = float(c["gb"] or 0)
+        u_n = int(c["used"] or 0)
+        q_tot = int(gb_n * 1024**3) if gb_n > 0 else 0
+        q_left = max(0, q_tot - u_n) if q_tot > 0 else 0
+        pct_n = min(100.0, 100.0 * u_n / q_tot) if q_tot > 0 else 0.0
+        is_on_n = int(c["online_ts"] or 0) > now_ts and st_n == "actif" and not is_npv_global_blocked()
+        if is_on_n:
+            sum_online += 1
+        if st_n in ("actif", "pause"):
+            sum_with_cfg += 1
+        sum_used += u_n
+        sobj_d = srv_map_dev.get(c["server_id"])
+        uri_d = build_npv_vless_uri(sobj_d, cu_d, cid=c["id"], label=c["client"] or f"DevsVpn-NPV-{c['id']}") if sobj_d else ""
+        rows.append({
+            "hwid": f"NPV-{cu_d[:8].upper()}",
+            "promo": "",
+            "bonus_total": 0,
+            "bonus_left": 0,
+            "quota_total": q_tot,
+            "quota_left": q_left,
+            "unlimited": gb_n <= 0,
+            "used": u_n,
+            "lifetime_used": u_n,
+            "pct": pct_n,
+            "nb": 1 if st_n in ("actif", "pause") else 0,
+            "active_cfgs": [{
+                "id": c["id"],
+                "label": c["client"] or c["plan_name"] or c["server_name"] or f"NPV #{c['id']}",
+                "gb": gb_n,
+                "used": u_n,
+                "is_broadcast": False,
+                "is_group": bool(c["group_id"] if "group_id" in c.keys() else False),
+                "group_name": (c["group_name"] if "group_name" in c.keys() else "") or "",
+                "is_npv": True,
+            }],
+            "created": c["created"],
+            "banned": False,
+            "suspend_until": "",
+            "device_message": "",
+            "note": c["client"] or f"Client NPV #{c['id']}",
+            "is_online": is_on_n,
+            "model": f"App NPV Tunnel · {c['server_name'] or 'VLESS'}",
+            "last_seen": "En ligne (VPS)" if is_on_n else "",
+            "has_npv": True,
+            "is_npv_only": True,
+            "npv_cid": c["id"],
+            "npv_uri": uri_d,
+            "npv_state": st_n,
         })
 
     rows.sort(key=lambda r: (1 if r["is_online"] else 0, r["created"] or ""), reverse=True)
@@ -3886,6 +4012,264 @@ def devices():
         "used": sum_used,
     }
     return render_template("devices.html", rows=rows, summary=summary, now_s=now_sec())
+
+
+@app.route("/npv", methods=["GET", "POST"])
+@admin
+def npv_users():
+    """Centre de gestion complet des utilisateurs NPV Tunnel (quotas, groupes, révocation, blocage global)."""
+    _ensure_config_admin_col()
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
+    err = ok_msg = new_vless = new_client = new_code = None
+
+    def _can_npv(cid_c):
+        rc = query_one("SELECT * FROM configs WHERE id=%s", (cid_c,))
+        return bool(rc and can_admin_access_cfg(rc))
+
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("toggle_global_block") and is_sup:
+            cur_b = is_npv_global_blocked()
+            new_v = "0" if cur_b else "1"
+            set_setting("npv_global_blocked", new_v)
+            if new_v == "1":
+                db().execute("UPDATE configs SET online_ts=0 WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+            audit("Blocage global NPV", "BLOQUÉ" if new_v == "1" else "DÉBLOQUÉ")
+            db().commit()
+            return redirect(url_for("npv_users", msg=("Tous les utilisateurs NPV sont maintenant BLOQUÉS (coupure VPS < 20s)." if new_v == "1" else "Utilisateurs NPV débloqués (reconnexion auto < 20s).")))
+
+        if f.get("bulk_npv_state") in ("pause_all", "resume_all"):
+            want_pause = f["bulk_npv_state"] == "pause_all"
+            cand = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != '' AND revoked=FALSE AND state NOT IN ('revoque','srvdel')")
+            cnt_chg = 0
+            for rc in cand:
+                if not can_admin_access_cfg(rc):
+                    continue
+                if want_pause and rc["state"] == "actif":
+                    db().execute("UPDATE configs SET state='pause', online_ts=0 WHERE id=%s", (rc["id"],))
+                    cnt_chg += 1
+                elif (not want_pause) and rc["state"] == "pause":
+                    db().execute("UPDATE configs SET state='actif' WHERE id=%s", (rc["id"],))
+                    cnt_chg += 1
+            audit("Action masse NPV", f"{'Pause' if want_pause else 'Reprise'} ({cnt_chg})")
+            db().commit()
+            return redirect(url_for("npv_users", msg=f"{cnt_chg} utilisateur(s) NPV {'mis en pause' if want_pause else 'réactivé(s)'}."))
+
+        if f.get("bulk_action"):
+            bact = f["bulk_action"]
+            ids = [parse_int(x, 0) for x in f.getlist("ids")]
+            ids = [i for i in ids if i > 0 and _can_npv(i)]
+            if ids:
+                if bact == "revoke":
+                    for i in ids:
+                        db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (i,))
+                elif bact == "pause":
+                    for i in ids:
+                        db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')", (i,))
+                elif bact == "extend30":
+                    for i in ids:
+                        r0 = query_one("SELECT expires FROM configs WHERE id=%s", (i,))
+                        if r0:
+                            base_ts = max(int(time.time()), ts_of(r0["expires"]))
+                            exp_n = datetime.fromtimestamp(base_ts + 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                            db().execute("UPDATE configs SET expires=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (exp_n, i))
+                elif bact == "delete":
+                    for i in ids:
+                        db().execute("DELETE FROM config_devices WHERE config_id=%s", (i,))
+                        db().execute("DELETE FROM config_online WHERE config_id=%s", (i,))
+                        db().execute("DELETE FROM configs WHERE id=%s", (i,))
+                audit("Action groupée NPV", f"{bact} ({len(ids)})")
+                db().commit()
+            return redirect(url_for("npv_users", msg=f"Action appliquée sur {len(ids)} utilisateur(s) NPV."))
+
+        if f.get("set_gb"):
+            cid = parse_int(f["set_gb"], 0)
+            if _can_npv(cid):
+                raw_g = (f.get("gb_val") or "").strip()
+                if raw_g.startswith("+"):
+                    add_g = max(0.0, parse_float(raw_g[1:], 0.0))
+                    db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (add_g, cid))
+                    audit("NPV +Go", f"ID {cid}", f"+{add_g:g} Go")
+                    msg_g = f"+{add_g:g} Go ajoutés."
+                else:
+                    new_g = max(0.0, parse_float(raw_g, 0.0))
+                    db().execute("UPDATE configs SET gb=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (new_g, cid))
+                    audit("NPV quota modifié", f"ID {cid}", f"{new_g:g} Go")
+                    msg_g = f"Quota défini à {new_g:g} Go." if new_g > 0 else "Quota défini sur Illimité."
+                db().commit()
+                return redirect(url_for("npv_users", msg=msg_g))
+
+        if f.get("ext"):
+            cid = parse_int(f["ext"], 0)
+            add_d = parse_int(f.get("add_days"), 7, 1, 3650)
+            if _can_npv(cid):
+                r0 = query_one("SELECT expires FROM configs WHERE id=%s", (cid,))
+                base_ts = max(int(time.time()), ts_of(r0["expires"]) if r0 else 0)
+                exp_n = datetime.fromtimestamp(base_ts + add_d * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                db().execute("UPDATE configs SET expires=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (exp_n, cid))
+                audit("NPV prolongé", f"ID {cid}", f"+{add_d}j")
+                db().commit()
+                return redirect(url_for("npv_users", msg=f"+{add_d} jours ajoutés."))
+
+        if f.get("set_group"):
+            cid = parse_int(f["set_group"], 0)
+            gid = parse_int(f.get("gid"), 0)
+            if _can_npv(cid):
+                grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
+                db().execute("UPDATE configs SET group_id=%s, group_name=%s, rev=COALESCE(rev,1)+1 WHERE id=%s", (grp["id"] if grp else None, grp["name"] if grp else "", cid))
+                audit("NPV groupe modifié", f"ID {cid}", grp["name"] if grp else "Aucun")
+                db().commit()
+                return redirect(url_for("npv_users", msg=f"Groupe mis à jour ({grp['name'] if grp else 'Aucun'})."))
+
+        if f.get("pau"):
+            cid = parse_int(f["pau"], 0)
+            if _can_npv(cid):
+                db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')", (cid,))
+                audit("NPV pause/reprise", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="État mis à jour (synchro VPS < 20s)."))
+
+        if f.get("reset"):
+            cid = parse_int(f["reset"], 0)
+            if _can_npv(cid):
+                db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
+                db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
+                audit("NPV trafic réinitialisé", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="Consommation remise à 0."))
+
+        if f.get("regen_uuid"):
+            cid = parse_int(f["regen_uuid"], 0)
+            if _can_npv(cid):
+                nu = str(uuid.uuid4())
+                db().execute("UPDATE configs SET client_uuid=%s, online_ts=0, rev=COALESCE(rev,1)+1 WHERE id=%s", (nu, cid))
+                audit("NPV UUID régénéré", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="Nouveau lien vless:// généré (ancien lien coupé < 20s)."))
+
+        if f.get("rev"):
+            cid = parse_int(f["rev"], 0)
+            if _can_npv(cid):
+                db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
+                audit("NPV révoqué", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="Utilisateur NPV révoqué (coupure VPS < 20s)."))
+
+        if f.get("del"):
+            cid = parse_int(f["del"], 0)
+            if _can_npv(cid):
+                db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
+                db().execute("DELETE FROM config_online WHERE config_id=%s", (cid,))
+                db().execute("DELETE FROM configs WHERE id=%s", (cid,))
+                audit("NPV supprimé", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="Utilisateur NPV supprimé."))
+
+        if f.get("create_npv"):
+            cname = (f.get("client") or "").strip()[:60]
+            hwid_n = (f.get("hwid") or "").strip().upper()
+            gb = max(0.0, parse_float(f.get("gb"), 10.0))
+            days = parse_int(f.get("days"), 0, 0, 3650)
+            hours = parse_int(f.get("hours"), 0, 0, 23)
+            minutes = parse_int(f.get("minutes"), 0, 0, 59)
+            plan_lbl = (f.get("plan_name") or "").strip()[:60]
+            gid = parse_int(f.get("group_id"), 0)
+            grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
+            srv_id_in = parse_int(f.get("server_id"), 0)
+            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE", (srv_id_in,)) if srv_id_in else None
+            if not srv:
+                all_v = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
+                srv = all_v[0] if all_v else None
+            if hwid_n and not HWID_RE.match(hwid_n):
+                err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
+            elif not srv:
+                err = "Aucun serveur VLESS actif disponible."
+            elif days == 0 and hours == 0 and minutes == 0:
+                err = "Indiquez une durée (Jours, Heures ou Minutes)."
+            else:
+                exp_s = calc_expires(days, hours, minutes, 0)
+                code_i = gen_code9()
+                tok_i = secrets.token_urlsafe(16)
+                cu_i = str(uuid.uuid4())
+                lbl_i = cname or (f"Groupe {grp['name']} · NPV" if grp else f"Client NPV")
+                db().execute(
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,admin_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s)",
+                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, cur_aid, tok_i),
+                )
+                if hwid_n:
+                    device(hwid_n)
+                cr = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+                cid_i = cr["id"] if cr else 0
+                new_vless = build_npv_vless_uri(srv, cu_i, cid=cid_i, label=lbl_i)
+                new_client = lbl_i
+                new_code = code_i
+                audit("Utilisateur NPV créé", lbl_i, f"{gb:g} Go · {days}j {hours}h {minutes}m")
+                db().commit()
+
+    ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:160]
+    now_t = int(time.time())
+    global_blocked = is_npv_global_blocked()
+    srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    vless_srvs = [s for s in srv_map.values() if s["enabled"] and (s["protocol"] or "").lower() == "vless"]
+    if not is_sup:
+        allow_s = allowed_server_ids_for_admin(cur_aid)
+        vless_srvs = [s for s in vless_srvs if int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == cur_aid or int(s["id"]) in allow_s]
+
+    raw_npv = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != '' ORDER BY id DESC LIMIT 400")
+    rows = []
+    sum_online = sum_active = sum_paused = sum_revoked = 0
+    sum_used = 0
+    for r in raw_npv:
+        if not can_admin_access_cfg(r):
+            continue
+        rd = dict(r)
+        st = cstatus(r)
+        gb_v = float(rd.get("gb") or 0)
+        u_v = int(rd.get("used") or 0)
+        if gb_v > 0 and u_v >= int(gb_v * 1024**3) and st == "actif":
+            st = "quota"
+        rd["eff_state"] = st
+        rd["is_online"] = int(rd.get("online_ts") or 0) > now_t and st == "actif" and not global_blocked
+        rd["quota_bytes"] = int(gb_v * 1024**3) if gb_v > 0 else 0
+        rd["left_bytes"] = max(0, rd["quota_bytes"] - u_v) if rd["quota_bytes"] > 0 else 0
+        rd["pct"] = min(100.0, 100.0 * u_v / rd["quota_bytes"]) if rd["quota_bytes"] > 0 else 0.0
+        sobj = srv_map.get(rd.get("server_id"))
+        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, rd["client_uuid"], cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}") if sobj else ""
+        # Relais assigné
+        relays = _srv_relay_hosts(sobj) if sobj else []
+        rd["assigned_relay"] = relays[zlib.crc32(str(rd["id"]).encode("utf-8")) % len(relays)] if relays else (sobj["host"] if sobj else "")
+        if rd["is_online"]:
+            sum_online += 1
+        if st == "actif":
+            sum_active += 1
+        elif st == "pause":
+            sum_paused += 1
+        elif st in ("revoque", "expire", "quota", "admin_off", "srvdel"):
+            sum_revoked += 1
+        sum_used += u_v
+        rows.append(rd)
+
+    rows.sort(key=lambda x: (1 if x["is_online"] else 0, x["id"]), reverse=True)
+    groups_list = query_all("SELECT id, name FROM groups ORDER BY id DESC") if is_sup else query_all("SELECT id, name FROM groups WHERE admin_id=%s ORDER BY id DESC", (cur_aid,))
+    plans_list = query_all("SELECT id, name, price, gb, duration_days, duration_hours, duration_minutes FROM plans WHERE enabled=TRUE ORDER BY id ASC")
+    summary = {
+        "total": len(rows),
+        "online": sum_online,
+        "active": sum_active,
+        "paused": sum_paused,
+        "blocked_or_exp": sum_revoked,
+        "used": sum_used,
+        "global_blocked": global_blocked,
+    }
+    return render_template(
+        "npv_users.html",
+        rows=rows, summary=summary, groups=groups_list, plans=plans_list, vless_srvs=vless_srvs,
+        err=err, ok_msg=ok_msg, new_vless=new_vless, new_client=new_client, new_code=new_code, base=base_url(),
+    )
 
 
 @app.get("/hwid")

@@ -72,6 +72,33 @@
       </label>
     </div>
 
+    <div class="card" style="background:rgba(14,165,233,.08);border-color:rgba(56,189,248,.38);margin:10px 0 16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h2 style="margin:0;display:flex;align-items:center;gap:8px">
+          <span class="npv-badge"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>
+          Mode NPV Tunnel (UUID dédié VPS)
+        </h2>
+        {% if r.client_uuid %}<span class="badge b-ok">Actif</span>{% else %}<span class="badge" style="background:rgba(148,163,184,.16);color:var(--mut)">Désactivé</span>{% endif %}
+      </div>
+      {% if npv_uri %}
+      <div class="res" style="margin-bottom:10px"><span class="mono" style="font-size:11.5px;word-break:break-all">{{ npv_uri }}</span><button type="button" class="ib" data-c="{{ npv_uri }}" onclick="cp(this)">Copier vless://</button></div>
+      {% endif %}
+      <div class="f" style="margin:0">
+        <label>Action NPV Tunnel</label>
+        <select name="npv_action">
+          {% if r.client_uuid %}
+          <option value="keep" selected>Conserver l'UUID NPV actuel ({{ r.client_uuid[:13] }}…)</option>
+          <option value="regen">🔁 Régénérer un nouvel UUID (coupe l'ancien lien vless://)</option>
+          <option value="disable">❌ Désactiver le Mode NPV Tunnel sur cette config</option>
+          {% else %}
+          <option value="keep" selected>Garder en mode app Devs-Vpn standard</option>
+          <option value="enable">✅ Activer le Mode NPV Tunnel (génère un UUID + lien vless://)</option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+    {% if next_page %}<input type="hidden" name="next" value="{{ next_page }}">{% endif %}
+
     <div class="card" style="background:var(--card2);margin:10px 0 16px">
       <h2 style="margin-bottom:8px">Durée du compte (Expiration actuelle : <span class="mono">{{ r.expires or 'Illimitée' }}</span>)</h2>
       <p class="m" style="margin:0 0 12px">Temps restant actuel : <b>{{ rem[0] }}j {{ rem[1] }}h {{ rem[2] }}m {{ rem[3] }}s</b></p>

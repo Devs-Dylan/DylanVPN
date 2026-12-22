@@ -77,6 +77,36 @@
       {% endfor %}
     </tbody>
   </table>
+
+  {% if group_npv_cfgs %}
+  <h2 style="margin:18px 0 10px;display:flex;align-items:center;gap:8px">
+    <span class="npv-badge"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>
+    Utilisateurs NPV dans ce groupe ({{ group_npv_cfgs|length }})
+  </h2>
+  <table>
+    <thead><tr><th>Profil NPV</th><th>Quota</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for nc in group_npv_cfgs %}
+      {% set nst = cstatus(nc) %}
+      <tr>
+        <td>
+          <span class="npv-badge" style="margin-right:5px"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>
+          <b>{{ nc.client or ('NPV #' ~ nc.id) }}</b>
+          {% if nc.is_online %}<span class="badge b-ok" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟢 En ligne</span>{% endif %}
+        </td>
+        <td class="mono">{{ (nc.used or 0)|fmt }} / {{ ('%g'|format(nc.gb) ~ ' Go') if nc.gb else 'Illimité' }}</td>
+        <td><span class="badge {{ 'b-ok' if nst == 'actif' else 'b-warn' }}">{{ nst|capitalize }}</span></td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            {% if nc.npv_vless_uri %}<button type="button" class="ib" data-c="{{ nc.npv_vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+            <a class="ib" href="{{ url_for('edit_config', cid=nc.id, next='npv') }}">Éditer</a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 {% endif %}
 
