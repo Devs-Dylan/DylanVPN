@@ -4618,6 +4618,20 @@ def reseller_portal():
                     audit("Revendeur ajout Go", res["username"], f"ID {cid} +{g_add} Go (coût {cost_gb:.1f} Go)")
                     db().commit()
                     return redirect(url_for("reseller_portal", msg=f"+{g_add:g} Go ajoutés au client."))
+        if f.get("set_hwid"):
+            cid = parse_int(f["set_hwid"], 0)
+            nh = (f.get("new_hwid") or "").strip().upper()
+            cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur:
+                if nh and not HWID_RE.match(nh):
+                    err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
+                else:
+                    db().execute("UPDATE configs SET hwid=%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (nh, cid, res["id"]))
+                    if nh:
+                        device(nh)
+                    audit("Revendeur HWID modifié", res["username"], f"ID {cid} → {nh or 'Libre'}")
+                    db().commit()
+                    return redirect(url_for("reseller_portal", msg=f"HWID mis à jour ({nh or 'Libre'})."))
         if f.get("reset_dev"):
             cid = parse_int(f["reset_dev"], 0)
             cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
@@ -4629,65 +4643,90 @@ def reseller_portal():
                 return redirect(url_for("reseller_portal", msg="Appareils réinitialisés. Le client peut se reconnecter."))
         if not err and "gb" in f:
             cname = (f.get("client") or "").strip()[:60]
+            hwid_r = (f.get("hwid") or "").strip().upper()
             gb = max(0.5, parse_float(f.get("gb"), 10.0))
-            days = max(1, parse_int(f.get("days"), 30, 1, 365))
-            nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
+            days = parse_int(f.get("days"), 0, 0, 365)
+            hours = parse_int(f.get("hours"), 0, 0, 23)
+            minutes = parse_int(f.get("minutes"), 0, 0, 59)
+            if days == 0 and hours == 0 and minutes == 0:
+                days = 3
+            nusers = 1 if hwid_r else max(1, parse_int(f.get("users"), 1, 1, 10))
+            qty = 1 if hwid_r else max(1, parse_int(f.get("qty"), 1, 1, 20))
+            plan_lbl = (f.get("plan_name") or "").strip()[:60]
+            carrier_mode = (f.get("carrier_mode") or "orange").strip().lower()
             qmode = "individual"
-            npv_mode = bool(f.get("npv_mode"))
-            include_mtn = bool(f.get("include_mtn"))
+            npv_mode = bool(f.get("npv_mode")) and carrier_mode != "mtn"
+            include_mtn = bool(f.get("include_mtn")) and carrier_mode != "mtn" and not npv_mode
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = gb * nusers if qmode == "individual" else gb
+            cost_gb = gb * nusers * qty
             all_best = pick_best_servers(limit=10, ensure_fresh=True)
-            orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
-            pick_pool = orange_srvs or all_best
+            if carrier_mode == "mtn":
+                pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
+            else:
+                orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
+                pick_pool = orange_srvs or all_best
             srv = pick_pool[0] if pick_pool else None
             bsrv = pick_pool[1] if len(pick_pool) > 1 else None
-            if not srv:
-                err = "Aucun serveur actif disponible. Contactez l'administrateur."
-            elif cur_cnt >= int(res["max_codes"] or 100):
-                err = "Limite maximale de codes atteinte pour votre compte."
-            elif cost_gb > rem_gb:
+            if hwid_r and not HWID_RE.match(hwid_r):
+                err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
+            elif not srv:
+                err = "Aucun serveur actif disponible pour cet opérateur. Contactez l'administrateur."
+            elif cur_cnt + qty > int(res["max_codes"] or 100):
+                err = f"Limite maximale de codes atteinte ({cur_cnt}/{res['max_codes'] or 100})."
+            elif cost_gb > rem_gb + 1e-6:
                 err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
             else:
-                code_i = gen_code9()
-                tok_i = secrets.token_urlsafe(16)
-                c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
-                exp_s = calc_expires(days, 0, 0, 0)
+                exp_s = calc_expires(days, hours, minutes, 0)
                 res_aid = int((res["admin_id"] if "admin_id" in res.keys() else 0) or 0)
-                lbl_base = cname or res["display_name"]
-                db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, lbl_base, code_i, nusers, qmode, "orange", c_uuid_i, res_aid, res["id"], tok_i),
-                )
-                created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
-                cid_new = created_r["id"] if created_r else 0
-                if c_uuid_i:
-                    new_vless = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_base or f"DevsVpn-NPV-{cid_new}")
-                if include_mtn and not npv_mode:
+                mtn_srv_r = None
+                if include_mtn:
                     mtn_srv_r = query_one(
                         "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
                         "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
                     )
-                    if mtn_srv_r and mtn_srv_r["id"] != srv["id"]:
+                    if mtn_srv_r and mtn_srv_r["id"] == srv["id"]:
+                        mtn_srv_r = None
+                eff_car = "mtn" if carrier_mode == "mtn" else "orange"
+                first_code = first_tok = first_vless = first_mtn = None
+                for idx in range(qty):
+                    code_i = gen_code9()
+                    tok_i = secrets.token_urlsafe(16)
+                    c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
+                    base_c = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or res["display_name"])
+                    lbl_i = f"{base_c} · Orange" if (mtn_srv_r and base_c) else base_c
+                    db().execute(
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, res_aid, res["id"], tok_i),
+                    )
+                    created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+                    cid_new = created_r["id"] if created_r else 0
+                    v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}") if c_uuid_i else ""
+                    code_m = None
+                    if mtn_srv_r:
                         code_m = gen_code9()
                         tok_m = secrets.token_urlsafe(16)
                         db().execute(
-                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
-                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s,%s)",
-                            ("", mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, gb, f"{lbl_base} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
+                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
+                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s,%s)",
+                            (hwid_r, mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, gb, plan_lbl, f"{base_c} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
                         )
-                        new_mtn_code = code_m
+                    if idx == 0:
+                        first_code, first_tok, first_vless, first_mtn = code_i, tok_i, v_uri or None, code_m
+                if hwid_r:
+                    device(hwid_r)
                 db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
-                audit("Vente revendeur", res["username"], f"{cname or code_i}{' [NPV]' if npv_mode else ''} · {gb} Go · {days}j")
+                audit("Vente revendeur", res["username"], f"{qty}x {cname or first_code}{' [NPV]' if npv_mode else ''}{' · ' + hwid_r if hwid_r else ''} · {gb} Go · {days}j {hours}h {minutes}m")
                 db().commit()
                 res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
-                new_code = code_i
-                new_link = base_url() + "c/" + tok_i
-                new_client = lbl_base
+                new_code = first_code
+                new_link = base_url() + "c/" + first_tok
+                new_vless = first_vless
+                new_mtn_code = first_mtn
+                new_client = cname or res["display_name"]
                 new_gb = gb
-                new_days = days
+                new_days = f"{days}j" + (f" {hours}h" if hours else "") + (f" {minutes}m" if minutes else "")
 
     ok_msg = (request.args.get("msg") or "").strip()[:120]
     raw_rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
@@ -4758,9 +4797,10 @@ def reseller_portal():
     pct_online = min(100.0, (online_cnt / active_cnt * 100.0)) if active_cnt > 0 else 0.0
     used_clients_gb = total_clients_used / 1073741824.0
     pct_real_used = min(100.0, (used_clients_gb / used_gb * 100.0)) if used_gb > 0 else 0.0
+    plans_r = query_all("SELECT id, name, price, gb, duration_days, duration_hours, duration_minutes FROM plans WHERE enabled=TRUE AND gb > 0 ORDER BY id ASC")
     return render_template(
         "reseller_portal.html",
-        res=res, rows=rows, rem_gb=rem_gb, credit_gb=credit_gb, used_gb=used_gb,
+        res=res, rows=rows, plans=plans_r, rem_gb=rem_gb, credit_gb=credit_gb, used_gb=used_gb,
         pct_credit=pct_credit, pct_credit_used=pct_credit_used, pct_codes=pct_codes,
         pct_online=pct_online, pct_real_used=pct_real_used, used_clients_gb=used_clients_gb,
         active_cnt=active_cnt, paused_cnt=paused_cnt, expired_cnt=expired_cnt,

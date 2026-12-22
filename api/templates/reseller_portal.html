@@ -137,45 +137,61 @@
   <div class="rp-mid">
     <div class="card" id="rp-gen" style="margin:0">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0">⚡ Vendre / Générer un code</h2>
+        <h2 style="margin:0">⚡ Créer une config client</h2>
         <div class="rp-presets" style="margin:0">
-          <button type="button" class="rp-chip on" onclick="preset(10,3,this)">10 Go·3j</button>
-          <button type="button" class="rp-chip" onclick="preset(15,7,this)">15 Go·7j</button>
-          <button type="button" class="rp-chip" onclick="preset(20,10,this)">20 Go·10j</button>
-          <button type="button" class="rp-chip" onclick="preset(35,30,this)">35 Go·30j</button>
+          {% for p in plans %}
+          <button type="button" class="rp-chip {{ 'on' if loop.first else '' }}"
+                  onclick="presetPlan({{ p.gb }}, {{ p.duration_days or 0 }}, {{ p.duration_hours or 0 }}, {{ p.duration_minutes or 0 }}, {{ p.name|tojson }}, this)">{{ '%g'|format(p.gb) }} Go · {% if p.duration_days %}{{ p.duration_days }}j{% elif p.duration_hours %}{{ p.duration_hours }}h{% else %}{{ p.duration_minutes }}m{% endif %}</button>
+          {% else %}
+          <button type="button" class="rp-chip on" onclick="presetPlan(10,3,0,0,'Forfait 10 Go',this)">10 Go·3j</button>
+          <button type="button" class="rp-chip" onclick="presetPlan(15,7,0,0,'Forfait 15 Go',this)">15 Go·7j</button>
+          <button type="button" class="rp-chip" onclick="presetPlan(35,30,0,0,'Forfait 35 Go',this)">35 Go·30j</button>
+          {% endfor %}
         </div>
       </div>
       <form method="post">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-        <div class="grid g3">
-          <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
-          <div class="f"><label>Quota (Go)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
-          <div class="f"><label>Durée (jours)</label><input id="rp-days" name="days" type="number" min="1" max="365" value="3" required></div>
-        </div>
+        <input type="hidden" name="plan_name" id="rp-plan-name" value="">
         <div class="grid g2">
-          <div class="f"><label>Appareils max</label><input id="rp-users" name="users" type="number" min="1" max="10" value="1" oninput="calcCost()"></div>
+          <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
+          <div class="f"><label>HWID du client (optionnel · envoi auto dans l'app)</label><input id="rp-hwid" name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase" oninput="calcCost()"></div>
+        </div>
+        <div class="grid g3">
+          <div class="f"><label>Quota (Go · débité de votre solde)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
           <div class="f">
-            <label>Mode de quota</label>
-            <select id="rp-qmode" name="quota_mode" onchange="calcCost()">
-              <option value="individual" selected>Individuel (par appareil)</option>
+            <label>Opérateur / Type</label>
+            <select id="rp-carrier" name="carrier_mode" onchange="toggleMtnOpt()">
+              <option value="orange">🟠 Orange (VLESS · 7 relais)</option>
+              <option value="mtn">🟡 MTN uniquement (SSH-WS)</option>
             </select>
           </div>
+          <div class="f"><label>Appareils max / Quantité</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <input id="rp-users" name="users" type="number" min="1" max="10" value="1" title="Appareils max" oninput="calcCost()">
+              <input id="rp-qty" name="qty" type="number" min="1" max="20" value="1" title="Quantité de codes" oninput="calcCost()">
+            </div>
+          </div>
         </div>
-        <div class="f" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
+        <div class="grid g3">
+          <div class="f"><label>Jours</label><input id="rp-days" name="days" type="number" min="0" max="365" value="3"></div>
+          <div class="f"><label>Heures</label><input id="rp-hours" name="hours" type="number" min="0" max="23" value="0"></div>
+          <div class="f"><label>Minutes</label><input id="rp-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
+        </div>
+        <div class="f" id="rp-opts-box" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
-            <input type="checkbox" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
-            🟡 Inclure Bonus MTN automatiquement (pour app Devs-Vpn)
+            <input type="checkbox" id="rp-mtn" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
+            🟡 Inclure Bonus MTN automatiquement (envoyé aussi sur le HWID)
           </label>
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
-            <input type="checkbox" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
-            📱 Mode NPV Tunnel (génère un lien <span class="mono">vless://</span> contrôlé automatiquement par le VPS)
+            <input type="checkbox" id="rp-npv" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
+            📱 Mode NPV Tunnel (génère un lien <span class="mono">vless://</span> contrôlé par le VPS)
           </label>
         </div>
         <div class="rp-cost" id="rp-cost-box">
           <span>Coût débité : <b id="rp-cost-val" class="mono">10.0 Go</b></span>
           <span class="m" id="rp-after-val">Solde après vente : <b class="mono">{{ '%.1f'|format([rem_gb - 10, 0]|max) }} Go</b></span>
         </div>
-        <button class="btn full">Générer le code client</button>
+        <button class="btn full">Générer la configuration client</button>
       </form>
       {% if err %}<p class="err" style="margin-top:10px">{{ err }}</p>{% endif %}
     </div>
@@ -202,7 +218,7 @@
 
   <!-- Nouveau code généré -->
   {% if new_code %}
-  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or 30) ~ " jours\n• Code Orange : " ~ (new_code|fcode) ~ (("\n• Code Bonus MTN : " ~ (new_mtn_code|fcode)) if new_mtn_code else "") ~ (("\n• Lien NPV Tunnel :\n" ~ new_vless) if new_vless else "") ~ "\n• Lien portail : " ~ new_link %}
+  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or '3j') ~ "\n• Code Orange : " ~ (new_code|fcode) ~ (("\n• Code Bonus MTN : " ~ (new_mtn_code|fcode)) if new_mtn_code else "") ~ (("\n• Lien NPV Tunnel :\n" ~ new_vless) if new_vless else "") ~ "\n• Lien portail : " ~ new_link %}
   <div class="card" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(15,23,42,.9))">
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
       <h2 style="color:var(--ok);margin:0">✅ Code client généré avec succès</h2>
@@ -237,22 +253,22 @@
           <button type="button" class="rp-chip" data-f="revoque" onclick="setFilter('revoque',this)">Révoqués ({{ revoked_cnt }})</button>
         </div>
       </div>
-      <input type="search" class="rp-search" id="rp-search" placeholder="🔍 Rechercher un client ou un code…" oninput="applyFilters()">
+      <input type="search" class="rp-search" id="rp-search" placeholder="🔍 Rechercher un client, HWID ou code…" oninput="applyFilters()">
     </div>
     <div class="rp-table-wrap">
       <table id="rp-table">
-        <thead><tr><th>Client / Code</th><th>Consommation</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+        <thead><tr><th>Client / Code / HWID</th><th>Consommation</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody>
           {% for r in rows %}
           {% set st = cstatus(r) %}
           {% set f_st = 'revoque' if st in ('revoque','admin_off','srvdel') else st %}
-          {% set share_txt = "Accès " ~ sc.site_brand ~ " · " ~ (r.client or 'Client') ~ "\nCode : " ~ (r.code9|fcode if r.code9 else '') ~ (("\nLien : " ~ base ~ "c/" ~ r.link_token) if r.link_token else "") %}
-          <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or ''))|lower }}">
+          {% set share_txt = "Accès " ~ sc.site_brand ~ " · " ~ (r.client or 'Client') ~ "\nCode : " ~ (r.code9|fcode if r.code9 else '') ~ (("\nLien NPV :\n" ~ r.npv_vless_uri) if r.npv_vless_uri else "") ~ (("\nLien : " ~ base ~ "c/" ~ r.link_token) if r.link_token else "") %}
+          <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or '') ~ ' ' ~ (r.hwid or ''))|lower }}">
             <td>
               <b>{{ r.client or 'Client' }}</b>
               {% if r.client_uuid %}<span class="badge" style="background:rgba(139,92,246,.22);color:#e9d5ff;padding:1px 7px;font-size:10.5px;margin-left:4px">📱 NPV</span>{% endif %}
               {% if (r.carrier or '') == 'mtn' %}<span class="badge b-mtn" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟡 MTN</span>{% endif %}
-              <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }} · max {{ r.max_users or 1 }} app. · indiv.</div>
+              <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }}{% if r.hwid %} · <b>{{ r.hwid }}</b>{% else %} · max {{ r.max_users or 1 }} app.{% endif %}</div>
             </td>
             <td style="min-width:155px">
               <span>{{ (r.used or 0)|fmt }} / {{ '%g'|format(r.gb or 0) }} Go</span>
@@ -267,10 +283,11 @@
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
                 {% if st not in ('revoque','srvdel') %}
+                <form method="post" onsubmit="return askHwid(this, {{ (r.hwid or '')|tojson }})"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="new_hwid" value=""><button class="ib" name="set_hwid" value="{{ r.id }}">HWID</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}">{{ 'Reprendre' if st == 'pause' else 'Pause' }}</button></form>
-                <form method="post" onsubmit="return askDays(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days" value="30"><button class="ib" name="ext" value="{{ r.id }}">+30j</button></form>
+                <form method="post" onsubmit="return askDays(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days" value="30"><button class="ib" name="ext" value="{{ r.id }}">+J</button></form>
                 <form method="post" onsubmit="return askGb(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv" value="5"><button class="ib" name="addgb" value="{{ r.id }}">+Go</button></form>
-                <form method="post" data-confirm="Réinitialiser l'appareil lié à ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset_dev" value="{{ r.id }}">Reset app.</button></form>
+                <form method="post" data-confirm="Réinitialiser l'appareil lié à ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="reset_dev" value="{{ r.id }}">Reset</button></form>
                 <form method="post" data-confirm="Révoquer définitivement ce code ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="rev" value="{{ r.id }}">Révoquer</button></form>
                 {% endif %}
               </div>
@@ -336,11 +353,20 @@
     }).join("");
     el.innerHTML = '<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
   }
+  function toggleMtnOpt(){
+    const isMtn = (document.getElementById("rp-carrier").value === "mtn");
+    document.getElementById("rp-opts-box").style.display = isMtn ? "none" : "flex";
+  }
   function calcCost(){
     const gb = Math.max(0, parseFloat(document.getElementById("rp-gb").value || "0"));
-    const users = Math.max(1, parseInt(document.getElementById("rp-users").value || "1", 10));
-    const qmode = document.getElementById("rp-qmode").value;
-    const cost = qmode === "individual" ? gb * users : gb;
+    const hwid = (document.getElementById("rp-hwid").value || "").trim();
+    const uEl = document.getElementById("rp-users");
+    const qEl = document.getElementById("rp-qty");
+    const users = hwid ? 1 : Math.max(1, parseInt(uEl.value || "1", 10));
+    const qty = hwid ? 1 : Math.max(1, parseInt(qEl.value || "1", 10));
+    uEl.disabled = !!hwid;
+    qEl.disabled = !!hwid;
+    const cost = gb * users * qty;
     const after = REM_GB - cost;
     const box = document.getElementById("rp-cost-box");
     document.getElementById("rp-cost-val").textContent = cost.toFixed(1) + " Go";
@@ -352,12 +378,21 @@
       document.getElementById("rp-after-val").innerHTML = "Solde après vente : <b class='mono'>" + after.toFixed(1) + " Go</b>";
     }
   }
-  function preset(gb, days, btn){
+  function presetPlan(gb, days, hours, mins, name, btn){
     document.getElementById("rp-gb").value = gb;
-    document.getElementById("rp-days").value = days;
+    document.getElementById("rp-days").value = days || 0;
+    document.getElementById("rp-hours").value = hours || 0;
+    document.getElementById("rp-mins").value = mins || 0;
+    document.getElementById("rp-plan-name").value = name || "";
     document.querySelectorAll(".rp-presets .rp-chip").forEach(b => b.classList.remove("on"));
     if(btn) btn.classList.add("on");
     calcCost();
+  }
+  function askHwid(form, cur){
+    const v = prompt("HWID du client (laisser vide pour libérer) :", cur || "");
+    if(v === null) return false;
+    form.querySelector('input[name="new_hwid"]').value = v.trim().toUpperCase();
+    return true;
   }
   function setFilter(f, btn){
     curFilter = f;
