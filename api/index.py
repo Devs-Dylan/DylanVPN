@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS configs (
   group_id INTEGER,
   group_name TEXT NOT NULL DEFAULT '',
   carrier TEXT NOT NULL DEFAULT '',
+  admin_id INTEGER NOT NULL DEFAULT 0,
   reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
 );
@@ -473,10 +474,104 @@ def _ensure_reseller_admin_col():
         return f"{type(ex).__name__}: {ex}"
 
 
+def _ensure_config_admin_col():
+    global _CFG_ADMIN_COL_OK
+    if globals().get("_CFG_ADMIN_COL_OK"):
+        return None
+    try:
+        if not DATABASE_URL.startswith("sqlite:///"):
+            try:
+                db().execute("SELECT admin_id FROM devs_vpn.configs LIMIT 0")
+                _CFG_ADMIN_COL_OK = True
+                return None
+            except Exception:
+                try:
+                    db().rollback()
+                except Exception:
+                    pass
+        if DATABASE_URL.startswith("sqlite:///"):
+            cols = [r["name"] for r in query_all("PRAGMA table_info(configs)")]
+            if "admin_id" not in cols:
+                db().execute("ALTER TABLE configs ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
+                db().commit()
+        else:
+            db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
+            db().commit()
+        _CFG_ADMIN_COL_OK = True
+        return None
+    except Exception as ex:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        return f"{type(ex).__name__}: {ex}"
+
+
 def current_admin_id():
     if is_superadmin():
         return 0
     return int(session.get("a_id") or 0)
+
+
+def disabled_admin_ids():
+    """Retourne les IDs des administrateurs secondaires désactivés (mis en cache sur la requête)."""
+    cached = getattr(g, "_disabled_admin_ids", None)
+    if cached is not None:
+        return cached
+    try:
+        rows = query_all("SELECT id FROM admins WHERE enabled=FALSE")
+        res = {int(r["id"]) for r in rows}
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        res = set()
+    g._disabled_admin_ids = res
+    return res
+
+
+def reseller_admin_map():
+    """Retourne {reseller_id: admin_id} (mis en cache sur la requête)."""
+    cached = getattr(g, "_reseller_admin_map", None)
+    if cached is not None:
+        return cached
+    try:
+        rows = query_all("SELECT id, admin_id FROM resellers")
+        res = {int(r["id"]): int((r["admin_id"] if "admin_id" in r.keys() else 0) or 0) for r in rows}
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        res = {}
+    g._reseller_admin_map = res
+    return res
+
+
+def config_owner_admin_id(r):
+    """Retourne l'admin_id propriétaire d'une config (direct ou via son revendeur)."""
+    if not r:
+        return 0
+    aid = int((r["admin_id"] if "admin_id" in r.keys() else 0) or 0)
+    if aid > 0:
+        return aid
+    rid = int((r["reseller_id"] if "reseller_id" in r.keys() else 0) or 0)
+    if rid > 0:
+        return reseller_admin_map().get(rid, 0)
+    return 0
+
+
+def is_cfg_admin_disabled(r):
+    """True si la config a été désactivée parce que son administrateur est désactivé."""
+    if not r:
+        return False
+    if (r["state"] if "state" in r.keys() else "") == "admin_off":
+        return True
+    owner_aid = config_owner_admin_id(r)
+    if owner_aid > 0 and owner_aid in disabled_admin_ids():
+        return True
+    return False
 
 
 def allowed_server_ids_for_admin(aid):
@@ -500,6 +595,11 @@ def admin(f):
     def w(*a, **k):
         if not session.get("a"):
             return redirect(url_for("login"))
+        if not is_superadmin() and not session.get("impersonated_by"):
+            aid = int(session.get("a_id") or 0)
+            if aid > 0 and aid in disabled_admin_ids():
+                session.clear()
+                return redirect(url_for("login"))
         return f(*a, **k)
     return w
 
@@ -588,6 +688,8 @@ def cfg_used_for(r, hwid=None):
 def cstatus(r):
     if r["revoked"] or r["state"] == "revoque":
         return "revoque"
+    if is_cfg_admin_disabled(r):
+        return "admin_off"
     if r["state"] == "srvdel":
         return "srvdel"
     if r["state"] == "pause":
@@ -1205,6 +1307,8 @@ def api_redeem():
         st = cstatus(r)
         if st == "revoque":
             return jsonify(ok=False, error="Fichier révoqué"), 403
+        if st == "admin_off":
+            return jsonify(ok=False, error="Configuration désactivée (compte administrateur suspendu)"), 403
         if st == "srvdel":
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
         if st == "expire":
@@ -1346,6 +1450,7 @@ def api_sync():
     states, codes, quotas, messages, revs = {}, {}, {}, {}, {}
     known_revs = j.get("revs") or {}
     quota_exceeded_active = False
+    active_blocked_reason = ""
     for c in cids:
         r = get_cfg(c, hwid)
         st = cstatus(r) if r else "deleted"
@@ -1363,9 +1468,25 @@ def api_sync():
                 "used_bytes": u_val,
                 "unlimited": g_val <= 0,
             }
-        states[str(c)] = st
+        # Pour les clients VPN déjà installés, "admin_off" est exposé en "revoque" afin de bloquer immédiatement la connexion
+        client_st = "revoque" if st == "admin_off" else st
+        states[str(c)] = client_st
         if st == "srvdel":
             messages[str(c)] = SRV_MSG
+        elif st == "admin_off":
+            messages[str(c)] = "Configuration désactivée (administrateur suspendu)"
+        if c == cid and cid > 0 and st in ("admin_off", "revoque", "srvdel", "deleted", "expire"):
+            force_disc = True
+            if st == "admin_off":
+                active_blocked_reason = "Configuration désactivée (compte administrateur suspendu)"
+            elif st == "revoque":
+                active_blocked_reason = "Configuration révoquée"
+            elif st == "expire":
+                active_blocked_reason = "Configuration expirée"
+            elif st == "srvdel":
+                active_blocked_reason = SRV_MSG
+            else:
+                active_blocked_reason = "Configuration supprimée"
         if r and st in ("actif", "pause"):
             srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
             if srv:
@@ -1396,7 +1517,7 @@ def api_sync():
     return jsonify(
         ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
         revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
-        error=("Quota épuisé" if quota_exceeded_active else ""),
+        error=(active_blocked_reason or ("Quota épuisé" if quota_exceeded_active else "")),
         socials=get_socials(),
         ads=get_active_ads(), ad_plans=get_ad_plans(),
         announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
@@ -1594,7 +1715,8 @@ def collect_stats():
         srvs = [s for s in all_srvs if int(s["id"]) in my_own_sids or int(s["id"]) in allowed_sids]
         cf = [
             r for r in all_cf
-            if (r["reseller_id"] and int(r["reseller_id"]) in my_res_ids)
+            if int((r["admin_id"] if "admin_id" in r.keys() else 0) or 0) == cur_aid
+            or (r["reseller_id"] and int(r["reseller_id"]) in my_res_ids)
             or (r["server_id"] and int(r["server_id"]) in my_own_sids)
         ]
         res_cnt = len(my_res_ids)
@@ -2436,6 +2558,27 @@ def plans():
 @app.route("/configs", methods=["GET", "POST"])
 @admin
 def configs():
+    _ensure_admins_table()
+    _ensure_config_admin_col()
+    _is_sup_c = is_superadmin()
+    _aid_c = current_admin_id()
+    _my_res_ids_c = set() if _is_sup_c else {int(x["id"]) for x in query_all("SELECT id FROM resellers WHERE admin_id=%s", (_aid_c,))}
+    _my_srv_ids_c = set() if _is_sup_c else {int(x["id"]) for x in query_all("SELECT id FROM servers WHERE admin_id=%s", (_aid_c,))}
+
+    def _can_manage_cfg(cid_check):
+        if _is_sup_c:
+            return True
+        rc = query_one("SELECT admin_id, reseller_id, server_id FROM configs WHERE id=%s", (cid_check,))
+        if not rc:
+            return False
+        if int((rc["admin_id"] if "admin_id" in rc.keys() else 0) or 0) == _aid_c:
+            return True
+        if rc["reseller_id"] and int(rc["reseller_id"]) in _my_res_ids_c:
+            return True
+        if rc["server_id"] and int(rc["server_id"]) in _my_srv_ids_c:
+            return True
+        return False
+
     new = err = newlink = None
     if request.method == "POST":
         if not verify_csrf():
@@ -2443,7 +2586,7 @@ def configs():
         f = request.form
         if f.get("bulk_action"):
             bact = f.get("bulk_action")
-            ids = [parse_int(x, 0) for x in f.getlist("ids") if parse_int(x, 0) > 0]
+            ids = [parse_int(x, 0) for x in f.getlist("ids") if parse_int(x, 0) > 0 and _can_manage_cfg(parse_int(x, 0))]
             if ids:
                 now_ts = int(time.time())
                 for cid in ids:
@@ -2456,7 +2599,7 @@ def configs():
                     elif bact == "revoke":
                         db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
                     elif bact == "pause":
-                        db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE", (cid,))
+                        db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel','admin_off')", (cid,))
                     elif bact == "delete":
                         db().execute("DELETE FROM configs WHERE id=%s", (cid,))
                 audit("Action groupée", bact, f"{len(ids)} code(s)")
@@ -2464,37 +2607,40 @@ def configs():
             return redirect(url_for("configs"))
         if f.get("rev"):
             cid = parse_int(f["rev"], 0)
-            db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
-            audit("Code révoqué", f"ID {cid}")
-            db().commit()
+            if _can_manage_cfg(cid):
+                db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s", (cid,))
+                audit("Code révoqué", f"ID {cid}")
+                db().commit()
             return redirect(url_for("configs"))
         if f.get("pau"):
             cid = parse_int(f["pau"], 0)
-            db().execute(
-                "UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 "
-                "WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')", (cid,),
-            )
-            audit("Pause/Reprise", f"ID {cid}")
-            db().commit()
+            if _can_manage_cfg(cid):
+                db().execute(
+                    "UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 "
+                    "WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel','admin_off')", (cid,),
+                )
+                audit("Pause/Reprise", f"ID {cid}")
+                db().commit()
             return redirect(url_for("configs"))
         if f.get("addgb"):
             cid = parse_int(f["addgb"], 0)
             g_add = parse_float(f.get("gbv"), 0.0)
-            if g_add > 0:
+            if g_add > 0 and _can_manage_cfg(cid):
                 db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s WHERE id=%s", (g_add, cid))
                 audit("Quota ajouté", f"ID {cid}", f"+{g_add} Go")
                 db().commit()
             return redirect(url_for("configs"))
         if f.get("reset"):
             cid = parse_int(f["reset"], 0)
-            db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
-            db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
-            audit("Trafic réinitialisé", f"ID {cid}")
-            db().commit()
+            if _can_manage_cfg(cid):
+                db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
+                db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
+                audit("Trafic réinitialisé", f"ID {cid}")
+                db().commit()
             return redirect(url_for("configs"))
         if f.get("ext"):
             cid = parse_int(f["ext"], 0)
-            cur = query_one("SELECT expires FROM configs WHERE id=%s", (cid,))
+            cur = query_one("SELECT expires FROM configs WHERE id=%s", (cid,)) if _can_manage_cfg(cid) else None
             if cur:
                 base_ts = max(int(time.time()), ts_of(cur["expires"]))
                 new_exp = datetime.fromtimestamp(base_ts + 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -2504,36 +2650,44 @@ def configs():
             return redirect(url_for("configs"))
         if f.get("del"):
             cid = parse_int(f["del"], 0)
-            db().execute("DELETE FROM configs WHERE id=%s", (cid,))
-            audit("Client supprimé", f"ID {cid}")
-            db().commit()
+            if _can_manage_cfg(cid):
+                db().execute("DELETE FROM configs WHERE id=%s", (cid,))
+                audit("Client supprimé", f"ID {cid}")
+                db().commit()
             return redirect(url_for("configs"))
         if f.get("clean_expired"):
-            all_cf = query_all("SELECT id,revoked,state,expires FROM configs")
-            exp_ids = [r["id"] for r in all_cf if cstatus(r) == "expire"]
+            all_cf = query_all("SELECT id,revoked,state,expires,admin_id,reseller_id,server_id FROM configs")
+            exp_ids = [r["id"] for r in all_cf if cstatus(r) == "expire" and (_is_sup_c or _can_manage_cfg(r["id"]))]
             for eid in exp_ids:
                 db().execute("DELETE FROM configs WHERE id=%s", (eid,))
             audit("Nettoyage expirés", f"{len(exp_ids)} supprimé(s)")
             db().commit()
             return redirect(url_for("configs"))
         if f.get("reset_all"):
-            db().execute("UPDATE configs SET used=0")
-            db().execute("UPDATE config_devices SET used=0")
-            audit("Reset trafic global", "Tous les clients")
+            if _is_sup_c:
+                db().execute("UPDATE configs SET used=0")
+                db().execute("UPDATE config_devices SET used=0")
+            else:
+                all_cf = query_all("SELECT id FROM configs")
+                for rc in all_cf:
+                    if _can_manage_cfg(rc["id"]):
+                        db().execute("UPDATE configs SET used=0 WHERE id=%s", (rc["id"],))
+                        db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (rc["id"],))
+            audit("Reset trafic global", "Tous les clients" if _is_sup_c else f"Admin #{_aid_c}")
             db().commit()
             return redirect(url_for("configs"))
         if f.get("clone"):
             cid = parse_int(f["clone"], 0)
-            src = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+            src = query_one("SELECT * FROM configs WHERE id=%s", (cid,)) if _can_manage_cfg(cid) else None
             if src:
                 c_code = gen_code9()
                 c_tok = secrets.token_urlsafe(16)
                 c_name = f"{src['client']} (copie)" if src["client"] else "Copie"
                 qmode_s = src["quota_mode"] if "quota_mode" in src.keys() and src["quota_mode"] else "common"
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    ("", src["server_id"], src["server_name"], now_sec(), src["expires"], src["gb"], src["down_mbps"], src["up_mbps"], src["plan_name"], c_name, c_code, src["max_users"], qmode_s, c_tok, src["npvs"], src["npvs_name"]),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", src["server_id"], src["server_name"], now_sec(), src["expires"], src["gb"], src["down_mbps"], src["up_mbps"], src["plan_name"], c_name, c_code, src["max_users"], qmode_s, _aid_c, c_tok, src["npvs"], src["npvs_name"]),
                 )
                 audit("Compte dupliqué", c_name, c_code)
                 db().commit()
@@ -2625,9 +2779,9 @@ def configs():
                 tok_i = secrets.token_urlsafe(16)
                 label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, cfg_carrier, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, cfg_carrier, _aid_c, tok_i, nbytes, nname),
                 )
                 created_codes.append((code_i, tok_i))
             if hwid:
@@ -2653,6 +2807,15 @@ def configs():
     )
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
     group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g ORDER BY g.id DESC")
+    adm_map = {}
+    try:
+        for ar in query_all("SELECT id, username, display_name, enabled FROM admins"):
+            adm_map[int(ar["id"])] = dict(ar)
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
     raw_rows = query_all(
         "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.config_id=c.id AND o.online_ts>%s) AS non "
@@ -2661,7 +2824,15 @@ def configs():
     )
     rows = []
     for r in raw_rows:
+        owner_aid = config_owner_admin_id(r)
+        if not _is_sup_c:
+            if owner_aid != _aid_c and not (r["server_id"] and int(r["server_id"]) in _my_srv_ids_c):
+                continue
         rd = dict(r)
+        rd["owner_admin_id"] = owner_aid
+        adm_info = adm_map.get(owner_aid)
+        rd["owner_admin_user"] = (adm_info["username"] if adm_info else "") if owner_aid > 0 else ""
+        rd["owner_admin_disabled"] = bool(owner_aid > 0 and adm_info and not adm_info["enabled"])
         s_obj = srv_map.get(rd["server_id"])
         bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
         rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
@@ -3261,6 +3432,7 @@ CLIENT_STATUS = {
     "expire": ("Expiré", "b-gold"),
     "pause": ("En pause", "b-gold"),
     "revoque": ("Révoqué", "b-bad"),
+    "admin_off": ("Suspendu (Admin désactivé)", "b-bad"),
     "srvdel": ("Serveur supprimé", "b-bad"),
 }
 
@@ -3414,7 +3586,12 @@ def client_page(token):
     pct = min(100, 100 * (r["used"] or 0) / (gb * 1073741824)) if gb else 0
     devs = f"{n}/{max(1, r['max_users'] or 1)}" if is_shared(r) else "1/1 (verrouillé)"
     can_dl = bool(r["npvs"]) and st == "actif"
-    msg = "Ce fichier n'est plus actif. Contactez l'administrateur." if st in ("revoque", "srvdel", "expire") else ""
+    if st == "admin_off":
+        msg = "Ce fichier est désactivé car le compte administrateur est suspendu."
+    elif st in ("revoque", "srvdel", "expire"):
+        msg = "Ce fichier n'est plus actif. Contactez l'administrateur."
+    else:
+        msg = ""
     return render_template(
         "client_portal.html",
         name=(r["client"] or "").strip() or BRAND_NAME,
@@ -3501,7 +3678,8 @@ def reseller_required(f):
         if not rid:
             return redirect(url_for("reseller_login"))
         r = query_one("SELECT * FROM resellers WHERE id=%s AND enabled=TRUE", (rid,))
-        if not r:
+        parent_aid = int((r["admin_id"] if r and "admin_id" in r.keys() else 0) or 0)
+        if not r or (parent_aid > 0 and parent_aid in disabled_admin_ids()):
             session.pop("reseller_id", None)
             return redirect(url_for("reseller_login"))
         g.reseller = r
@@ -3643,11 +3821,15 @@ def reseller_login():
             u = (request.form.get("u") or "").strip().lower()
             pw = request.form.get("p") or ""
             r = query_one("SELECT * FROM resellers WHERE username=%s AND enabled=TRUE", (u,))
-            if r and _verify_pw(pw, r["password_hash"]):
+            parent_aid = int((r["admin_id"] if r and "admin_id" in r.keys() else 0) or 0)
+            if r and parent_aid > 0 and parent_aid in disabled_admin_ids():
+                err = "Compte revendeur suspendu (administrateur désactivé)."
+            elif r and _verify_pw(pw, r["password_hash"]):
                 session.permanent = bool(request.form.get("remember"))
                 session["reseller_id"] = r["id"]
                 return redirect(url_for("reseller_portal"))
-            err = "Identifiants revendeur invalides ou compte désactivé."
+            else:
+                err = "Identifiants revendeur invalides ou compte désactivé."
     return render_template("reseller_login.html", err=err)
 
 
@@ -3739,10 +3921,11 @@ def reseller_portal():
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
                 exp_s = calc_expires(days, 0, 0, 0)
+                res_aid = int((res["admin_id"] if "admin_id" in res.keys() else 0) or 0)
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,reseller_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res["id"], tok_i),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,admin_id,reseller_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res_aid, res["id"], tok_i),
                 )
                 db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
                 audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")
@@ -3846,15 +4029,42 @@ def admins_mgmt():
                 f = request.form
                 if f.get("del"):
                     aid = parse_int(f["del"], 0)
+                    _ensure_config_admin_col()
+                    db().execute(
+                        "UPDATE configs SET state='admin_off', revoked=TRUE, rev=COALESCE(rev,1)+1, online_ts=0 "
+                        "WHERE admin_id=%s OR reseller_id IN (SELECT id FROM resellers WHERE admin_id=%s)",
+                        (aid, aid),
+                    )
                     db().execute("DELETE FROM admin_servers WHERE admin_id=%s", (aid,))
                     db().execute("DELETE FROM admins WHERE id=%s", (aid,))
-                    audit("Admin supprimé", f"ID {aid}")
+                    audit("Admin supprimé", f"ID {aid}", "Configs associées désactivées")
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
                 if f.get("tog"):
                     aid = parse_int(f["tog"], 0)
+                    _ensure_config_admin_col()
                     db().execute("UPDATE admins SET enabled=NOT enabled WHERE id=%s", (aid,))
-                    audit("Admin statut modifié", f"ID {aid}")
+                    row_a = query_one("SELECT enabled, username FROM admins WHERE id=%s", (aid,))
+                    if row_a and not row_a["enabled"]:
+                        cur_upd = db().execute(
+                            "UPDATE configs SET state='admin_off', rev=COALESCE(rev,1)+1, online_ts=0 "
+                            "WHERE (admin_id=%s OR reseller_id IN (SELECT id FROM resellers WHERE admin_id=%s)) "
+                            "AND revoked=FALSE AND state='actif'",
+                            (aid, aid),
+                        )
+                        n_aff = getattr(cur_upd, "rowcount", 0) or 0
+                        audit("Admin désactivé", row_a["username"], f"{n_aff} config(s) désactivée(s) auto")
+                    elif row_a and row_a["enabled"]:
+                        cur_upd = db().execute(
+                            "UPDATE configs SET state='actif', rev=COALESCE(rev,1)+1 "
+                            "WHERE (admin_id=%s OR reseller_id IN (SELECT id FROM resellers WHERE admin_id=%s)) "
+                            "AND revoked=FALSE AND state='admin_off'",
+                            (aid, aid),
+                        )
+                        n_aff = getattr(cur_upd, "rowcount", 0) or 0
+                        audit("Admin réactivé", row_a["username"], f"{n_aff} config(s) réactivée(s) auto")
+                    else:
+                        audit("Admin statut modifié", f"ID {aid}")
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
                 if f.get("aid"):
@@ -3911,11 +4121,20 @@ def admins_mgmt():
             err = f"Erreur base de données : {type(ex).__name__}: {ex}"
     global_srvs = []
     srv_counts = {}
+    cfg_counts = {}
     edit_allowed = set()
     try:
+        _ensure_config_admin_col()
         global_srvs = query_all("SELECT id, name, country, protocol FROM servers WHERE COALESCE(admin_id,0)=0 ORDER BY id ASC")
         for x in query_all("SELECT admin_id, COUNT(*) AS c FROM admin_servers GROUP BY admin_id"):
             srv_counts[int(x["admin_id"])] = int(x["c"])
+        for x in query_all(
+            "SELECT COALESCE(NULLIF(c.admin_id,0), r.admin_id, 0) AS owner_aid, COUNT(*) AS c "
+            "FROM configs c LEFT JOIN resellers r ON r.id = c.reseller_id "
+            "WHERE COALESCE(NULLIF(c.admin_id,0), r.admin_id, 0) > 0 "
+            "GROUP BY COALESCE(NULLIF(c.admin_id,0), r.admin_id, 0)"
+        ):
+            cfg_counts[int(x["owner_aid"])] = int(x["c"])
         if edit_adm:
             edit_allowed = allowed_server_ids_for_admin(edit_adm["id"])
     except Exception:
@@ -3926,7 +4145,7 @@ def admins_mgmt():
     return render_template(
         "admins.html",
         rows=rows, err=err, e=edit_adm, login_url=base_url() + "login",
-        global_srvs=global_srvs, srv_counts=srv_counts, edit_allowed=edit_allowed,
+        global_srvs=global_srvs, srv_counts=srv_counts, cfg_counts=cfg_counts, edit_allowed=edit_allowed,
     )
 
 
@@ -4107,9 +4326,9 @@ def orders():
                     dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,%s)",
-                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,admin_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,%s,%s)",
+                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, current_admin_id(), tok_i),
                     )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = cfg_created["id"] if cfg_created else None

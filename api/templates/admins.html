@@ -4,7 +4,7 @@
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px">
   <div>
     <h1>Administrateurs</h1>
-    <p class="sub" style="margin:0">Créez plusieurs comptes admin. Ils ont la même interface que vous, sans accès à cette page, et vous pouvez inspecter leur espace à tout moment.</p>
+    <p class="sub" style="margin:0">Créez plusieurs comptes admin. Désactiver un admin suspend automatiquement toutes les configurations qu'il a créées (et les réactive si vous le réactivez).</p>
   </div>
   <span class="badge b-ok">Super Admin : {{ ADMIN_USER }}</span>
 </div>
@@ -90,7 +90,7 @@
             <b>{{ r.display_name or r.username }}</b>
             <div class="m mono">@{{ r.username }} · créé le {{ r.created or '—' }}</div>
           </td>
-          <td class="m">{{ r.note or '—' }}<div class="m" style="color:var(--ac);margin-top:2px">🖥️ {{ srv_counts.get(r.id, 0) }} serveur(s) global(aux)</div></td>
+          <td class="m">{{ r.note or '—' }}<div class="m" style="color:var(--ac);margin-top:2px">🖥️ {{ srv_counts.get(r.id, 0) }} serveur(s) global(aux) · 🔑 {{ cfg_counts.get(r.id, 0) }} config(s)</div></td>
           <td class="m mono">{{ r.last_login or 'Jamais' }}</td>
           <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
           <td style="text-align:right">

@@ -221,7 +221,7 @@
         <tbody>
           {% for r in rows %}
           {% set st = cstatus(r) %}
-          {% set f_st = 'revoque' if st in ('revoque','srvdel') else st %}
+          {% set f_st = 'revoque' if st in ('revoque','admin_off','srvdel') else st %}
           {% set share_txt = "Accès " ~ sc.site_brand ~ " · " ~ (r.client or 'Client') ~ "\nCode : " ~ (r.code9|fcode if r.code9 else '') ~ (("\nLien : " ~ base ~ "c/" ~ r.link_token) if r.link_token else "") %}
           <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or ''))|lower }}">
             <td>
@@ -233,7 +233,7 @@
               {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
             </td>
             <td class="mono" style="font-size:12.5px;white-space:nowrap">{{ r.expires or 'Illimitée' }}</td>
-            <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
+            <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">
                 {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}

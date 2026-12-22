@@ -141,7 +141,7 @@
         <td><b>{{ r.client or 'Client' }}</b></td>
         <td class="m mono">{{ r.hwid or 'Partagé' }}</td>
         <td>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</td>
-        <td>{% set s = cstatus(r) %}<span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[s] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[s] }}</span></td>
+        <td>{% set s = cstatus(r) %}<span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(s,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(s, s) }}</span></td>
         <td><div class="act">{% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Copier</button>{% endif %}</div></td>
       </tr>
       {% else %}

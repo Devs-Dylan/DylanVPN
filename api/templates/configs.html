@@ -146,6 +146,7 @@
         <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk('row-chk')" style="width:auto;margin:0"></td>
         <td>
           <b>{{ r.client or 'Client' }}</b>
+          {% if is_superadmin() and r.owner_admin_user %}<span class="badge {{ 'b-bad' if r.owner_admin_disabled else 'b-gold' }}" style="padding:1px 7px;font-size:10.5px;margin-left:4px" title="Créé par l'administrateur @{{ r.owner_admin_user }}">🛡️ @{{ r.owner_admin_user }}</span>{% endif %}
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
           {% if r.effective_carrier == 'orange' %}<span class="badge b-orange" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟠 Orange</span>
@@ -168,7 +169,7 @@
           {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
         </td>
         <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
-        <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','srvdel':'b-bad'}[st] }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','srvdel':'Supprimé'}[st] }}</span></td>
+        <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
