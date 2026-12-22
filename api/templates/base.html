@@ -424,6 +424,7 @@
     <nav>
       <div class="grp">Supervision</div>
       <a href="{{ url_for('home') }}" class="{{ 'on' if request.endpoint == 'home' }}"><span>📊</span><span>Tableau de bord</span></a>
+      <a href="{{ url_for('hwid_lookup') }}" class="{{ 'on' if request.endpoint == 'hwid_lookup' }}"><span>🔍</span><span>Recherche HWID</span></a>
       <div class="grp">Gestion VPN</div>
       <a href="{{ url_for('plans') }}" class="{{ 'on' if request.endpoint == 'plans' }}"><span>💎</span><span>Forfaits</span></a>
       {% if is_superadmin() %}
@@ -477,7 +478,10 @@
       <div class="dtop-left">
         <a href="{{ url_for('devices') }}?f=online" class="live-pill"><span class="live-dot"></span><span id="top-online">En ligne</span></a>
       </div>
-      <div class="dtop-right">
+      <div class="dtop-right" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <form method="get" action="{{ url_for('hwid_lookup') }}" style="margin:0;display:flex;align-items:center;gap:6px">
+          <input name="q" placeholder="🔍 HWID / Client..." style="width:190px;padding:6px 11px;font-size:12.5px;border-radius:10px" aria-label="Rechercher un HWID">
+        </form>
         <a href="{{ url_for('resellers') }}" class="btn sec" style="padding:7px 12px;font-size:12.5px">🤝 Revendeurs</a>
         <a href="{{ url_for('configs') }}" class="btn" style="padding:7px 14px;font-size:12.5px">+ Nouveau code</a>
       </div>

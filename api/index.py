@@ -3743,6 +3743,235 @@ def devices():
     return render_template("devices.html", rows=rows, summary=summary, now_s=now_sec())
 
 
+@app.get("/hwid")
+@app.get("/hwid/<path:hw_param>")
+@admin
+def hwid_lookup(hw_param=""):
+    """Recherche 360° sur un HWID (ou par nom client / note / promo / préfixe HWID)."""
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
+    raw_q = (hw_param or request.args.get("q") or "").strip()
+    q_up = raw_q.upper()
+    q_low = raw_q.lower()
+    nowts = int(time.time())
+
+    scope = None if is_sup else admin_scope(cur_aid)
+    all_devs = query_all('SELECT hwid, promo, total, "left" AS left_b, used_bytes, created, banned, suspend_until, device_message, note FROM devices ORDER BY created DESC LIMIT 500')
+    if not is_sup:
+        all_devs = [d for d in all_devs if (d["hwid"] or "").upper() in scope["hwids"]]
+
+    matches = []
+    target_dev = None
+    if raw_q:
+        # 1. Exact HWID match first
+        for d in all_devs:
+            if (d["hwid"] or "").upper() == q_up:
+                target_dev = dict(d)
+                break
+        if not target_dev:
+            # 2. Match by partial HWID, note, promo, model (config_online), or config client name
+            hw_models = {}
+            for o in query_all("SELECT hwid, model, online_ts, last_seen FROM config_online ORDER BY last_seen DESC"):
+                h_u = (o["hwid"] or "").upper()
+                if h_u and h_u not in hw_models:
+                    hw_models[h_u] = (o["model"] or "", (o["online_ts"] or 0) > nowts, o["last_seen"] or "")
+            cfg_hw_hit = set()
+            for c_r in query_all("SELECT id, hwid, client, code9 FROM configs"):
+                if not is_sup and int(c_r["id"]) not in scope["cfg_ids"]:
+                    continue
+                if q_low in (c_r["client"] or "").lower() or q_up in (c_r["code9"] or "").upper():
+                    if c_r["hwid"]:
+                        cfg_hw_hit.add(c_r["hwid"].upper())
+            for d in all_devs:
+                h_u = (d["hwid"] or "").upper()
+                mdl, is_on, lseen = hw_models.get(h_u, ("", False, ""))
+                if (
+                    q_up in h_u
+                    or q_up in (d["promo"] or "").upper()
+                    or q_low in (d["note"] or "").lower()
+                    or q_low in mdl.lower()
+                    or h_u in cfg_hw_hit
+                ):
+                    dm = dict(d)
+                    dm["model"] = mdl
+                    dm["is_online"] = is_on
+                    dm["last_seen"] = lseen
+                    matches.append(dm)
+            if len(matches) == 1:
+                target_dev = matches[0]
+                matches = []
+
+    profile = None
+    if target_dev:
+        hw = target_dev["hwid"]
+        hw_up = hw.upper()
+        srv_map = {s["id"]: dict(s) for s in query_all("SELECT id, name, country, protocol, carrier, host, port FROM servers")}
+
+        # Groups containing this HWID
+        if is_sup:
+            grp_rows = query_all(
+                "SELECT g.id, g.name, g.note, gm.added_at FROM group_members gm "
+                "JOIN groups g ON g.id = gm.group_id WHERE UPPER(gm.hwid)=%s ORDER BY gm.added_at DESC",
+                (hw_up,),
+            )
+        else:
+            grp_rows = query_all(
+                "SELECT g.id, g.name, g.note, gm.added_at FROM group_members gm "
+                "JOIN groups g ON g.id = gm.group_id WHERE UPPER(gm.hwid)=%s AND g.admin_id=%s ORDER BY gm.added_at DESC",
+                (hw_up, cur_aid),
+            )
+        grp_ids = {int(g_r["id"]) for g_r in grp_rows}
+
+        # Config devices (shared)
+        cd_rows = {int(x["config_id"]): dict(x) for x in query_all("SELECT config_id, hwid, created, device_type, used FROM config_devices WHERE UPPER(hwid)=%s", (hw_up,))}
+
+        # Online sessions for this HWID
+        on_rows_raw = query_all(
+            "SELECT o.config_id, o.model, o.online_ts, o.last_seen, c.client, c.server_name "
+            "FROM config_online o LEFT JOIN configs c ON c.id = o.config_id "
+            "WHERE UPPER(o.hwid)=%s ORDER BY o.online_ts DESC, o.last_seen DESC",
+            (hw_up,),
+        )
+        sessions = []
+        model_best = ""
+        last_seen_best = ""
+        is_online_now = False
+        for o in on_rows_raw:
+            if not is_sup and int(o["config_id"] or 0) not in scope["cfg_ids"]:
+                continue
+            on_now = (o["online_ts"] or 0) > nowts
+            if on_now:
+                is_online_now = True
+            if not model_best and o["model"]:
+                model_best = o["model"]
+            if not last_seen_best and o["last_seen"]:
+                last_seen_best = o["last_seen"]
+            sessions.append({
+                "config_id": o["config_id"],
+                "client": o["client"] or f"Config #{o['config_id']}",
+                "server_name": o["server_name"] or "",
+                "model": o["model"] or "Appareil",
+                "online": on_now,
+                "last_seen": o["last_seen"] or "",
+            })
+
+        # All configs touching this HWID (dedicated, group, shared, broadcast)
+        all_cfgs = query_all("SELECT * FROM configs ORDER BY id DESC")
+        dev_cfgs = []
+        carriers_active = []
+        seen_car = set()
+        for c in all_cfgs:
+            if not is_sup and int(c["id"]) not in scope["cfg_ids"]:
+                continue
+            cid_c = int(c["id"])
+            c_gid = int(c["group_id"]) if ("group_id" in c.keys() and c["group_id"]) else 0
+            source = None
+            if (c["hwid"] or "").upper() == hw_up:
+                source = "Dédiée"
+            elif c_gid and c_gid in grp_ids:
+                source = f"👥 Groupe {c['group_name'] or ('#' + str(c_gid))}"
+            elif cid_c in cd_rows:
+                source = "Partagée"
+            elif c["is_broadcast"]:
+                source = "🎁 Pour tous"
+            if not source:
+                continue
+            st = cstatus(c)
+            s_obj = srv_map.get(c["server_id"])
+            eff_car = _clean_carrier(
+                (c["carrier"] if "carrier" in c.keys() else "") or (s_obj.get("carrier", "") if s_obj else ""),
+                allow_empty=True,
+            )
+            if st in ("actif", "pause"):
+                ck = eff_car or "all"
+                if ck not in seen_car:
+                    seen_car.add(ck)
+                    carriers_active.append(ck)
+            u_c = int(cd_rows[cid_c]["used"] or 0) if (cid_c in cd_rows and c["quota_mode"] == "individual") else int(c["used"] or 0)
+            gb_c = float(c["gb"] or 0)
+            tot_c = int(gb_c * 1024**3) if gb_c > 0 else 0
+            left_c = max(0, tot_c - u_c) if tot_c > 0 else 0
+            dev_cfgs.append({
+                "id": cid_c,
+                "client": c["client"] or c["plan_name"] or f"Config #{cid_c}",
+                "plan_name": c["plan_name"] or "",
+                "code9": c["code9"] or "",
+                "source": source,
+                "server_name": (s_obj["name"] if s_obj else c["server_name"]) or "—",
+                "protocol": (s_obj["protocol"] if s_obj else "") or "",
+                "carrier": eff_car,
+                "gb": gb_c,
+                "used": u_c,
+                "left": left_c,
+                "quota_mode": c["quota_mode"] or "common",
+                "expires": c["expires"] or "Illimitée",
+                "created": c["created"] or "",
+                "state": st,
+            })
+
+        active_cfgs = [x for x in dev_cfgs if x["state"] in ("actif", "pause")]
+        unlimited = any(x["gb"] <= 0 for x in active_cfgs)
+        quota_total = sum(int(x["gb"] * 1024**3) for x in active_cfgs if x["gb"] > 0)
+        active_used = sum(int(x["used"] or 0) for x in active_cfgs)
+        quota_left = max(0, quota_total - active_used) if (not unlimited and quota_total > 0) else 0
+        pct = min(100.0, 100.0 * active_used / quota_total) if (not unlimited and quota_total > 0) else 0.0
+
+        # Topup codes for this HWID
+        if is_sup:
+            topup_codes = [dict(x) for x in query_all("SELECT * FROM codes WHERE UPPER(hwid)=%s ORDER BY created DESC LIMIT 50", (hw_up,))]
+        else:
+            topup_codes = [dict(x) for x in query_all("SELECT * FROM codes WHERE UPPER(hwid)=%s AND admin_id=%s ORDER BY created DESC LIMIT 50", (hw_up, cur_aid))]
+
+        # Orders & Ads (Super Admin only)
+        dev_orders = []
+        dev_ads = []
+        if is_sup:
+            try:
+                dev_orders = [dict(x) for x in query_all("SELECT id, plan_name, amount, payment_method, sender_phone, status, admin_note, created, reviewed_at FROM orders WHERE UPPER(hwid)=%s ORDER BY id DESC LIMIT 30", (hw_up,))]
+            except Exception:
+                try: db().rollback()
+                except Exception: pass
+            try:
+                dev_ads = [dict(x) for x in query_all("SELECT id, title, duration_days, payment_method, status, views, clicks, expires_at, created FROM ads WHERE UPPER(hwid)=%s ORDER BY id DESC LIMIT 20", (hw_up,))]
+            except Exception:
+                try: db().rollback()
+                except Exception: pass
+
+        # Audit logs mentioning this HWID
+        if is_sup:
+            aud_rows = query_all("SELECT action, target, detail, created FROM audit_logs WHERE UPPER(target) LIKE %s OR UPPER(detail) LIKE %s ORDER BY id DESC LIMIT 25", (f"%{hw_up}%", f"%{hw_up}%"))
+        else:
+            aud_rows = query_all("SELECT action, target, detail, created FROM audit_logs WHERE admin_id=%s AND (UPPER(target) LIKE %s OR UPPER(detail) LIKE %s) ORDER BY id DESC LIMIT 25", (cur_aid, f"%{hw_up}%", f"%{hw_up}%"))
+
+        profile = {
+            "device": target_dev,
+            "hwid": hw,
+            "is_online": is_online_now,
+            "model": model_best or "Appareil non identifié",
+            "last_seen": last_seen_best,
+            "is_suspended": bool(target_dev.get("suspend_until") and target_dev["suspend_until"] > now_sec()),
+            "configs": dev_cfgs,
+            "active_count": len(active_cfgs),
+            "carriers_active": carriers_active,
+            "unlimited": unlimited,
+            "quota_total": quota_total,
+            "active_used": active_used,
+            "quota_left": quota_left,
+            "pct": pct,
+            "lifetime_used": int(target_dev.get("used_bytes") or 0),
+            "bonus_total": int(target_dev.get("total") or 0),
+            "bonus_left": int(target_dev.get("left_b") or 0),
+            "groups": [dict(g_r) for g_r in grp_rows],
+            "sessions": sessions,
+            "codes": topup_codes,
+            "orders": dev_orders,
+            "ads": dev_ads,
+            "audits": [dict(a_r) for a_r in aud_rows],
+        }
+
+    return render_template("hwid_lookup.html", q=raw_q, profile=profile, matches=matches, now_s=now_sec())
+
+
 # ---------------------------------------------------------------------------
 # Portail Client & Téléchargement APK
 # ---------------------------------------------------------------------------

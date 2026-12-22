@@ -70,7 +70,7 @@
         <td><input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto;margin:0"></td>
         <td>
           <div>
-            <b class="mono">{{ d.hwid }}</b>
+            <a href="{{ url_for('hwid_lookup', hw_param=d.hwid) }}" class="mono" style="font-weight:700;color:var(--txt);text-decoration:none" title="Voir la fiche 360° complète de cet appareil">{{ d.hwid }}</a>
             {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">🟢 En ligne</span>{% endif %}
             {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
             {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until }}</span>{% endif %}
