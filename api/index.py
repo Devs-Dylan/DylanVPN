@@ -793,6 +793,32 @@ def cfg_used_for(r, hwid=None):
     return int(r["used"] or 0)
 
 
+_LAST_EXPIRE_PURGE_TS = 0
+
+
+def purge_expired_configs(force=False):
+    """Supprime automatiquement toute configuration dont la date d'expiration est dépassée."""
+    global _LAST_EXPIRE_PURGE_TS
+    now_t = int(time.time())
+    if not force and (now_t - _LAST_EXPIRE_PURGE_TS) < 30:
+        return 0
+    _LAST_EXPIRE_PURGE_TS = now_t
+    try:
+        rows = query_all("SELECT id, expires FROM configs WHERE expires IS NOT NULL AND expires != ''")
+        exp_ids = [r["id"] for r in rows if (ts_of(r["expires"]) > 0 and ts_of(r["expires"]) < now_t)]
+        if not exp_ids:
+            return 0
+        for eid in exp_ids:
+            db().execute("DELETE FROM config_devices WHERE config_id=%s", (eid,))
+            db().execute("DELETE FROM config_online WHERE config_id=%s", (eid,))
+            db().execute("DELETE FROM configs WHERE id=%s", (eid,))
+        audit("Auto-suppression expirés", f"{len(exp_ids)} config(s) expirée(s) supprimée(s)")
+        db().commit()
+        return len(exp_ids)
+    except Exception:
+        return 0
+
+
 def cstatus(r):
     if r["revoked"] or r["state"] == "revoque":
         return "revoque"
@@ -1592,6 +1618,7 @@ def api_redeem():
 
 @app.post("/api/sync")
 def api_sync():
+    purge_expired_configs()
     j = request.get_json(silent=True) or {}
     hwid = (j.get("hwid") or "").upper()
     if not HWID_RE.match(hwid):
@@ -1746,6 +1773,7 @@ def api_vps_npv_sync():
     got = (request.headers.get("X-VPS-Secret") or "").strip()
     if not got or not secrets.compare_digest(got, expected):
         return jsonify(ok=False, error="Unauthorized"), 403
+    purge_expired_configs()
     j = request.get_json(silent=True) or {}
     usage = j.get("usage") or {}
     online_list = [str(x).strip().lower() for x in (j.get("online") or []) if str(x).strip()]
@@ -2196,6 +2224,7 @@ def logout():
 @app.route("/")
 @admin
 def home():
+    purge_expired_configs()
     st = collect_stats()
     is_sup = is_superadmin()
     my_cids = None if is_sup else admin_scope(current_admin_id())["cfg_ids"]
@@ -2919,6 +2948,7 @@ def plans():
 def configs():
     _ensure_admins_table()
     _ensure_config_admin_col()
+    purge_expired_configs()
     _is_sup_c = is_superadmin()
     _aid_c = current_admin_id()
     _my_res_ids_c = set() if _is_sup_c else {int(x["id"]) for x in query_all("SELECT id FROM resellers WHERE admin_id=%s", (_aid_c,))}
@@ -3660,6 +3690,7 @@ def groups():
 @app.route("/devices", methods=["GET", "POST"])
 @admin
 def devices():
+    purge_expired_configs()
     is_sup = is_superadmin()
     cur_aid = current_admin_id()
     if request.method == "POST":
@@ -4019,6 +4050,7 @@ def devices():
 def npv_users():
     """Centre de gestion complet des utilisateurs NPV Tunnel (quotas, groupes, révocation, blocage global)."""
     _ensure_config_admin_col()
+    purge_expired_configs()
     is_sup = is_superadmin()
     cur_aid = current_admin_id()
     err = ok_msg = new_vless = new_client = new_code = None
@@ -4954,6 +4986,7 @@ def reseller_logout():
 @app.route("/reseller", methods=["GET", "POST"])
 @reseller_required
 def reseller_portal():
+    purge_expired_configs()
     res = g.reseller
     err = ok_msg = new_code = new_link = new_vless = new_mtn_code = new_client = new_gb = new_days = None
     if request.method == "POST":
