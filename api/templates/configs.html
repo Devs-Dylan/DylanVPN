@@ -95,8 +95,16 @@
       <div class="f"><label>Secondes</label><input id="in-secs" name="seconds" type="number" min="0" max="59" value="0"></div>
     </div>
 
-    <div class="f">
-      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+    <div class="f" style="display:flex;flex-direction:column;gap:8px">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+        <input type="checkbox" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
+        🟡 Inclure automatiquement le fichier Bonus MTN (DevsVpn-MTN1) avec ce forfait
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+        <input type="checkbox" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
+        📱 Mode NPV Tunnel (génère un UUID unique + lien <span class="mono">vless://</span> contrôlé automatiquement par le VPS)
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
         <input type="checkbox" name="is_broadcast" value="1" style="width:auto;margin:0">
         🎁 Config globale / Cadeau pour tous (se synchronise automatiquement chez tous les utilisateurs)
       </label>
@@ -110,6 +118,10 @@
   <div class="res"><span class="mono" style="font-size:18px">{{ new|fcode }}</span><button type="button" class="ib" data-c="{{ new }}" onclick="cp(this)">Copier</button></div>
   <p class="m" style="margin:12px 0 6px">Portail client :</p>
   <div class="res"><span class="mono">{{ newlink }}</span><button type="button" class="ib" data-c="{{ newlink }}" onclick="cp(this)">Copier</button></div>
+  {% if new_vless %}
+  <p class="m" style="margin:12px 0 6px">📱 Lien NPV Tunnel (<span class="mono">vless://</span> — UUID dédié contrôlé par le VPS) :</p>
+  <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
+  {% endif %}
   {% endif %}
 </div>
 
@@ -146,6 +158,7 @@
         <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk('row-chk')" style="width:auto;margin:0"></td>
         <td>
           <b>{{ r.client or 'Client' }}</b>
+          {% if r.client_uuid %}<span class="badge" style="background:rgba(139,92,246,.22);color:#e9d5ff;padding:1px 7px;font-size:10.5px;margin-left:4px" title="UUID NPV dédié : {{ r.client_uuid }}">📱 NPV</span>{% endif %}
           {% if is_superadmin() and r.owner_admin_user %}<span class="badge {{ 'b-bad' if r.owner_admin_disabled else 'b-gold' }}" style="padding:1px 7px;font-size:10.5px;margin-left:4px" title="Créé par l'administrateur @{{ r.owner_admin_user }}">🛡️ @{{ r.owner_admin_user }}</span>{% endif %}
           {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
           {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
@@ -172,6 +185,7 @@
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
+            {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)" title="Copier le lien vless:// NPV Tunnel">vless://</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
             <div class="dd">

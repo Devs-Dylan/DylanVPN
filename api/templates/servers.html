@@ -326,6 +326,17 @@
     </div>
   </form>
 </div>
+{% if is_superadmin() and vps_sync_secret %}
+<div class="card">
+  <h2>🤖 Gardien VPS NPV Tunnel (contrôle quota / expiration sur le VPS)</h2>
+  <p class="m" style="margin-top:-6px">Ce secret relie votre VPS Xray (<span class="mono">/api/vps/npv-sync</span>) au Panel pour autoriser uniquement les UUIDs NPV actifs, compter leurs Go en direct et couper automatiquement ceux qui expirent ou dépassent leur quota.</p>
+  <div class="res" style="margin-bottom:8px">
+    <span class="mono" style="font-size:12.5px">VPS_SYNC_SECRET={{ vps_sync_secret }}</span>
+    <button type="button" class="ib" data-c="{{ vps_sync_secret }}" onclick="cp(this)">Copier la clé</button>
+  </div>
+  <div class="m">Commande sur le VPS : <code class="mono">VPS_SYNC_SECRET="{{ vps_sync_secret }}" PANEL_URL="{{ panel_base }}" bash install-npv-sync.sh</code></div>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}
 

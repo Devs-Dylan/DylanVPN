@@ -12,9 +12,11 @@ import socket
 import sqlite3
 import ssl
 import time
+import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from urllib.parse import quote as url_quote
 
 import psycopg
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
@@ -129,6 +131,7 @@ CREATE TABLE IF NOT EXISTS configs (
   group_id INTEGER,
   group_name TEXT NOT NULL DEFAULT '',
   carrier TEXT NOT NULL DEFAULT '',
+  client_uuid TEXT NOT NULL DEFAULT '',
   admin_id INTEGER NOT NULL DEFAULT 0,
   reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
   link_token TEXT UNIQUE, npvs BLOB, npvs_name TEXT NOT NULL DEFAULT ''
@@ -489,7 +492,7 @@ def _ensure_config_admin_col():
     try:
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
-                db().execute("SELECT admin_id FROM devs_vpn.configs LIMIT 0")
+                db().execute("SELECT admin_id, client_uuid FROM devs_vpn.configs LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
             except Exception:
@@ -501,9 +504,12 @@ def _ensure_config_admin_col():
             cols = [r["name"] for r in query_all("PRAGMA table_info(configs)")]
             if "admin_id" not in cols:
                 db().execute("ALTER TABLE configs ADD COLUMN admin_id INTEGER NOT NULL DEFAULT 0")
-                db().commit()
+            if "client_uuid" not in cols:
+                db().execute("ALTER TABLE configs ADD COLUMN client_uuid TEXT NOT NULL DEFAULT ''")
+            db().commit()
         else:
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
+            db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS client_uuid TEXT NOT NULL DEFAULT ''")
             db().commit()
         _CFG_ADMIN_COL_OK = True
         return None
@@ -513,6 +519,42 @@ def _ensure_config_admin_col():
         except Exception:
             pass
         return f"{type(ex).__name__}: {ex}"
+
+
+def get_vps_sync_secret():
+    sec = (get_setting("vps_sync_secret", "") or "").strip()
+    if not sec:
+        sec = secrets.token_hex(24)
+        set_setting("vps_sync_secret", sec)
+        db().commit()
+    return sec
+
+
+def build_npv_vless_uri(srv, client_uuid, cid=0, label=""):
+    if not srv or not client_uuid:
+        return ""
+    proto = ((srv["protocol"] if "protocol" in srv.keys() else None) or "ssh").lower()
+    if proto != "vless":
+        return ""
+    try:
+        vc = json.loads((srv["vless_cfg"] if "vless_cfg" in srv.keys() else "") or "{}")
+    except Exception:
+        vc = {}
+    relays = _srv_relay_hosts(srv)
+    ws_host = relays[abs(int(cid or 0)) % len(relays)] if relays else (vc.get("host_hdr") or srv["sni"] or srv["host"])
+    ws_path = vc.get("path") or "/vless"
+    sec = vc.get("security") or "tls"
+    tr = vc.get("transport") or "ws"
+    sni = (srv["sni"] or ws_host or srv["host"]).strip()
+    fp = vc.get("fp") or "chrome"
+    alpn = vc.get("alpn") or "http/1.1"
+    tag = url_quote((label or f"DevsVpn-NPV-{cid}").strip())
+    return (
+        f"vless://{client_uuid}@{srv['host']}:{srv['port']}"
+        f"?encryption=none&security={url_quote(sec)}&sni={url_quote(sni)}"
+        f"&fp={url_quote(fp)}&alpn={url_quote(alpn)}&allowInsecure=1"
+        f"&type={url_quote(tr)}&host={url_quote(ws_host)}&path={url_quote(ws_path)}#{tag}"
+    )
 
 
 def current_admin_id():
@@ -1668,6 +1710,82 @@ def api_sync():
     )
 
 
+@app.post("/api/vps/npv-sync")
+def api_vps_npv_sync():
+    """Synchronisation bidirectionnelle avec le gardien Xray sur le VPS (contrôle des clients NPV Tunnel)."""
+    _ensure_config_admin_col()
+    expected = get_vps_sync_secret()
+    got = (request.headers.get("X-VPS-Secret") or "").strip()
+    if not got or not secrets.compare_digest(got, expected):
+        return jsonify(ok=False, error="Unauthorized"), 403
+    j = request.get_json(silent=True) or {}
+    usage = j.get("usage") or {}
+    online_list = [str(x).strip().lower() for x in (j.get("online") or []) if str(x).strip()]
+    online_set = set(online_list)
+    now_ts = int(time.time())
+    now_utc = datetime.now(timezone.utc)
+    day_s = now_utc.strftime("%Y-%m-%d")
+    hr = now_utc.hour
+    bucket = f"{day_s} {hr:02d}"
+
+    total_added = 0
+    if isinstance(usage, dict):
+        for raw_u, raw_b in usage.items():
+            u_str = str(raw_u or "").strip().lower()
+            delta = parse_int(raw_b, default=0, min_val=0, max_val=20 * 1024**3)
+            if not u_str or delta <= 0:
+                continue
+            row = query_one("SELECT id FROM configs WHERE LOWER(client_uuid)=%s LIMIT 1", (u_str,))
+            if row:
+                db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (delta, row["id"]))
+                total_added += delta
+    if total_added > 0:
+        db().execute(
+            "INSERT INTO traffic_logs(bucket,day,hour,bytes_used,sync_count) VALUES(%s,%s,%s,%s,1) "
+            "ON CONFLICT(bucket) DO UPDATE SET bytes_used=traffic_logs.bytes_used+EXCLUDED.bytes_used, "
+            "sync_count=traffic_logs.sync_count+1",
+            (bucket, day_s, hr, total_added),
+        )
+
+    npv_rows = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+    active_users = []
+    seen_uuids = set()
+    # 1. Toujours conserver les UUIDs principaux des serveurs VLESS actifs (pour l'app Devs-Vpn)
+    for srv in query_all("SELECT id, name, ssh_user, protocol, vless_cfg FROM servers WHERE enabled=TRUE"):
+        if ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless":
+            mu = ""
+            try:
+                mu = str((json.loads(srv["vless_cfg"] or "{}") or {}).get("uuid") or "").strip().lower()
+            except Exception:
+                mu = ""
+            if not mu:
+                mu = (srv["ssh_user"] or "").strip().lower()
+            if mu and mu not in seen_uuids:
+                seen_uuids.add(mu)
+                active_users.append({"id": mu, "email": f"master_{srv['id']}@devsvpn", "master": True})
+
+    # 2. Autoriser uniquement les clients NPV actifs et non épuisés
+    for r in npv_rows:
+        cu = (r["client_uuid"] or "").strip().lower()
+        if not cu:
+            continue
+        st = cstatus(r)
+        gb_v = float(r["gb"] or 0)
+        u_v = int(r["used"] or 0)
+        exhausted = gb_v > 0 and u_v >= int(gb_v * 1024**3)
+        if st == "actif" and not exhausted:
+            if cu in online_set:
+                db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (now_ts + 90, r["id"]))
+            if cu not in seen_uuids:
+                seen_uuids.add(cu)
+                active_users.append({"id": cu, "email": f"npv_{r['id']}@{cu[:8]}", "cid": r["id"], "master": False})
+        else:
+            if (r["online_ts"] or 0) > 0:
+                db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (r["id"],))
+    db().commit()
+    return jsonify(ok=True, active_users=active_users, count=len(active_users), synced_bytes=total_added)
+
+
 @app.get("/api/ads/active")
 def api_ads_active():
     return jsonify(ok=True, ads=get_active_ads(), ad_plans=get_ad_plans(), payment=get_payment_settings())
@@ -2232,7 +2350,8 @@ def servers():
     if isinstance(edit_vless, dict):
         ex_h = edit_vless.get("extra_hosts") or []
         edit_vless["extra_hosts_text"] = "\n".join(ex_h) if isinstance(ex_h, list) else str(ex_h)
-    return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless, e_readonly=e_readonly)
+    vps_sec = get_vps_sync_secret() if is_sup else ""
+    return render_template("servers.html", rows=rows, e=edit_srv, ev=edit_vless, e_readonly=e_readonly, vps_sync_secret=vps_sec, panel_base=base_url().rstrip("/"))
 
 
 def migrate_active_configs(src_id, dst):
@@ -2786,7 +2905,7 @@ def configs():
             return True
         return False
 
-    new = err = newlink = None
+    new = err = newlink = new_vless = None
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
@@ -2984,23 +3103,50 @@ def configs():
                 is_bcast = False
             created_codes = []
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
+            npv_mode = bool(f.get("npv_mode"))
+            include_mtn = bool(f.get("include_mtn"))
+            s_car = _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False)
+            mtn_srv = None
+            if include_mtn and s_car != "mtn" and cfg_carrier != "mtn":
+                mtn_srv = query_one(
+                    "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
+                    "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                )
             for idx in range(qty):
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
-                label_i = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
+                c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
+                base_lbl = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
+                label_i = (f"{base_lbl} · Orange" if (mtn_srv and base_lbl) else base_lbl)
+                eff_c_i = cfg_carrier or ("orange" if mtn_srv else "")
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,admin_id,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, cfg_carrier, _aid_c, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, _aid_c, tok_i, nbytes, nname),
                 )
-                created_codes.append((code_i, tok_i))
+                created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+                cid_i = created_row["id"] if created_row else 0
+                v_uri_i = build_npv_vless_uri(s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}") if c_uuid_i else ""
+                created_codes.append((code_i, tok_i, v_uri_i))
+                if mtn_srv:
+                    code_m = gen_code9()
+                    tok_m = secrets.token_urlsafe(16)
+                    lbl_m = f"{base_lbl} · MTN" if base_lbl else "Bonus MTN"
+                    db().execute(
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,admin_id,link_token) "
+                        "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s)",
+                        (hwid, mtn_srv["id"], mtn_srv["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, lbl_m, code_m, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, _aid_c, tok_m),
+                    )
             if hwid:
                 device(hwid)
             new = created_codes[0][0]
             newlink = base_url() + "c/" + created_codes[0][1]
+            new_vless = created_codes[0][2] or None
             b_lbl = f" + {bs['name']}" if bs else ""
+            m_lbl = " + Bonus MTN" if mtn_srv else ""
+            n_lbl = " [NPV]" if npv_mode else ""
             g_lbl = f"👥 {group_name} · " if group_name else ("🎁 " if is_bcast else "")
-            audit("Code(s) généré(s)", f"{g_lbl}{qty}x {cname or new}", f"{s['name']}{b_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
+            audit("Code(s) généré(s)", f"{g_lbl}{qty}x {cname or new}{n_lbl}", f"{s['name']}{b_lbl}{m_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
@@ -3050,6 +3196,7 @@ def configs():
         bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
         rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
         rd["effective_carrier"] = _clean_carrier(rd.get("carrier") or (s_obj["carrier"] if s_obj and "carrier" in s_obj.keys() else ""), allow_empty=True)
+        rd["npv_vless_uri"] = build_npv_vless_uri(s_obj, rd.get("client_uuid") or "", cid=rd["id"], label=rd.get("client") or rd.get("plan_name") or f"DevsVpn-NPV-{rd['id']}") if (s_obj and rd.get("client_uuid")) else ""
         rd["devsvpn_uri"] = (
             lock_v2(
                 cfg_payload(
@@ -3067,7 +3214,7 @@ def configs():
         rows.append(rd)
     return render_template(
         "configs.html", srv=srv, plans=plan_list, groups=group_list, rows=rows, new=new, err=err,
-        nowts=int(time.time()), newlink=newlink, base=base_url(),
+        nowts=int(time.time()), newlink=newlink, new_vless=new_vless, base=base_url(),
     )
 
 
@@ -4909,10 +5056,20 @@ def orders():
                     dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,admin_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,%s,%s)",
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,'orange',%s,%s)",
                         (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, current_admin_id(), tok_i),
                     )
+                    mtn_ord_srv = query_one(
+                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
+                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                    )
+                    if mtn_ord_srv and mtn_ord_srv["id"] != s["id"]:
+                        db().execute(
+                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
+                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,1,'common',FALSE,'mtn',%s,%s)",
+                            (ord_row["hwid"], mtn_ord_srv["id"], mtn_ord_srv["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, f"{client_lbl} · MTN", gen_code9(), current_admin_id(), secrets.token_urlsafe(16)),
+                        )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = cfg_created["id"] if cfg_created else None
                     note_ok = (f.get("note") or "").strip()[:200] or f"Forfait {plan_name} activé !"
