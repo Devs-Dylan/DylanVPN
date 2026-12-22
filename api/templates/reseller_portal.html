@@ -139,10 +139,10 @@
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
         <h2 style="margin:0">⚡ Vendre / Générer un code</h2>
         <div class="rp-presets" style="margin:0">
-          <button type="button" class="rp-chip" onclick="preset(5,7,this)">5 Go·7j</button>
-          <button type="button" class="rp-chip on" onclick="preset(10,30,this)">10 Go·30j</button>
-          <button type="button" class="rp-chip" onclick="preset(25,30,this)">25 Go·30j</button>
-          <button type="button" class="rp-chip" onclick="preset(50,30,this)">50 Go·30j</button>
+          <button type="button" class="rp-chip on" onclick="preset(10,3,this)">10 Go·3j</button>
+          <button type="button" class="rp-chip" onclick="preset(15,7,this)">15 Go·7j</button>
+          <button type="button" class="rp-chip" onclick="preset(20,10,this)">20 Go·10j</button>
+          <button type="button" class="rp-chip" onclick="preset(35,30,this)">35 Go·30j</button>
         </div>
       </div>
       <form method="post">
@@ -150,7 +150,7 @@
         <div class="grid g3">
           <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
           <div class="f"><label>Quota (Go)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
-          <div class="f"><label>Durée (jours)</label><input id="rp-days" name="days" type="number" min="1" max="365" value="30" required></div>
+          <div class="f"><label>Durée (jours)</label><input id="rp-days" name="days" type="number" min="1" max="365" value="3" required></div>
         </div>
         <div class="grid g2">
           <div class="f"><label>Appareils max</label><input id="rp-users" name="users" type="number" min="1" max="10" value="1" oninput="calcCost()"></div>
@@ -160,6 +160,16 @@
               <option value="individual" selected>Individuel (par appareil)</option>
             </select>
           </div>
+        </div>
+        <div class="f" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
+            <input type="checkbox" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
+            🟡 Inclure Bonus MTN automatiquement (pour app Devs-Vpn)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
+            <input type="checkbox" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
+            📱 Mode NPV Tunnel (génère un lien <span class="mono">vless://</span> contrôlé automatiquement par le VPS)
+          </label>
         </div>
         <div class="rp-cost" id="rp-cost-box">
           <span>Coût débité : <b id="rp-cost-val" class="mono">10.0 Go</b></span>
@@ -192,7 +202,7 @@
 
   <!-- Nouveau code généré -->
   {% if new_code %}
-  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or 30) ~ " jours\n• Code : " ~ (new_code|fcode) ~ "\n• Lien : " ~ new_link %}
+  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or 30) ~ " jours\n• Code Orange : " ~ (new_code|fcode) ~ (("\n• Code Bonus MTN : " ~ (new_mtn_code|fcode)) if new_mtn_code else "") ~ (("\n• Lien NPV Tunnel :\n" ~ new_vless) if new_vless else "") ~ "\n• Lien portail : " ~ new_link %}
   <div class="card" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(15,23,42,.9))">
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
       <h2 style="color:var(--ok);margin:0">✅ Code client généré avec succès</h2>
@@ -205,6 +215,12 @@
       <div><p class="m" style="margin:0 0 6px">Code d'activation :</p><div class="res"><span class="mono" style="font-size:18px">{{ new_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div></div>
       <div><p class="m" style="margin:0 0 6px">Lien portail client :</p><div class="res"><span class="mono">{{ new_link }}</span><button type="button" class="ib" data-c="{{ new_link }}" onclick="cp(this)">Copier</button></div></div>
     </div>
+    {% if new_mtn_code %}
+    <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">🟡 Code Bonus MTN :</p><div class="res"><span class="mono" style="font-size:16px">{{ new_mtn_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_mtn_code }}" onclick="cp(this)">Copier MTN</button></div></div>
+    {% endif %}
+    {% if new_vless %}
+    <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">📱 Lien NPV Tunnel (<span class="mono">vless://</span>) :</p><div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div></div>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -234,7 +250,9 @@
           <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or ''))|lower }}">
             <td>
               <b>{{ r.client or 'Client' }}</b>
-              <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }} · max {{ r.max_users or 1 }} app.{% if (r.quota_mode or 'common') == 'individual' %} · indiv.{% endif %}</div>
+              {% if r.client_uuid %}<span class="badge" style="background:rgba(139,92,246,.22);color:#e9d5ff;padding:1px 7px;font-size:10.5px;margin-left:4px">📱 NPV</span>{% endif %}
+              {% if (r.carrier or '') == 'mtn' %}<span class="badge b-mtn" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟡 MTN</span>{% endif %}
+              <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }} · max {{ r.max_users or 1 }} app. · indiv.</div>
             </td>
             <td style="min-width:155px">
               <span>{{ (r.used or 0)|fmt }} / {{ '%g'|format(r.gb or 0) }} Go</span>
@@ -244,6 +262,7 @@
             <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">
+                {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
                 {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>

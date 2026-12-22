@@ -4571,7 +4571,7 @@ def reseller_logout():
 @reseller_required
 def reseller_portal():
     res = g.reseller
-    err = ok_msg = new_code = new_link = new_client = new_gb = new_days = None
+    err = ok_msg = new_code = new_link = new_vless = new_mtn_code = new_client = new_gb = new_days = None
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
@@ -4633,12 +4633,16 @@ def reseller_portal():
             days = max(1, parse_int(f.get("days"), 30, 1, 365))
             nusers = max(1, parse_int(f.get("users"), 1, 1, 10))
             qmode = "individual"
+            npv_mode = bool(f.get("npv_mode"))
+            include_mtn = bool(f.get("include_mtn"))
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = gb * nusers if qmode == "individual" else gb
-            top2 = pick_best_servers(limit=2, ensure_fresh=True)
-            srv = top2[0] if top2 else None
-            bsrv = top2[1] if len(top2) > 1 else None
+            all_best = pick_best_servers(limit=10, ensure_fresh=True)
+            orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
+            pick_pool = orange_srvs or all_best
+            srv = pick_pool[0] if pick_pool else None
+            bsrv = pick_pool[1] if len(pick_pool) > 1 else None
             if not srv:
                 err = "Aucun serveur actif disponible. Contactez l'administrateur."
             elif cur_cnt >= int(res["max_codes"] or 100):
@@ -4648,25 +4652,53 @@ def reseller_portal():
             else:
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
+                c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
                 exp_s = calc_expires(days, 0, 0, 0)
                 res_aid = int((res["admin_id"] if "admin_id" in res.keys() else 0) or 0)
+                lbl_base = cname or res["display_name"]
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,admin_id,reseller_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, cname or res["display_name"], code_i, nusers, qmode, res_aid, res["id"], tok_i),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    ("", srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, lbl_base, code_i, nusers, qmode, "orange", c_uuid_i, res_aid, res["id"], tok_i),
                 )
+                created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+                cid_new = created_r["id"] if created_r else 0
+                if c_uuid_i:
+                    new_vless = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_base or f"DevsVpn-NPV-{cid_new}")
+                if include_mtn and not npv_mode:
+                    mtn_srv_r = query_one(
+                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
+                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                    )
+                    if mtn_srv_r and mtn_srv_r["id"] != srv["id"]:
+                        code_m = gen_code9()
+                        tok_m = secrets.token_urlsafe(16)
+                        db().execute(
+                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
+                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s,%s)",
+                            ("", mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, gb, f"{lbl_base} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
+                        )
+                        new_mtn_code = code_m
                 db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
-                audit("Vente revendeur", res["username"], f"{cname or code_i} · {gb} Go · {days}j")
+                audit("Vente revendeur", res["username"], f"{cname or code_i}{' [NPV]' if npv_mode else ''} · {gb} Go · {days}j")
                 db().commit()
                 res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
                 new_code = code_i
                 new_link = base_url() + "c/" + tok_i
-                new_client = cname or res["display_name"]
+                new_client = lbl_base
                 new_gb = gb
                 new_days = days
 
     ok_msg = (request.args.get("msg") or "").strip()[:120]
-    rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
+    raw_rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
+    srv_map_r = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    rows = []
+    for rr in raw_rows:
+        rd = dict(rr)
+        cu = (rd.get("client_uuid") or "").strip()
+        sobj = srv_map_r.get(rd.get("server_id"))
+        rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}") if (cu and sobj) else ""
+        rows.append(rd)
     now_t = int(time.time())
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
     total_clients_used = 0.0
@@ -4735,7 +4767,7 @@ def reseller_portal():
         revoked_cnt=revoked_cnt, online_cnt=online_cnt,
         total_clients_used=total_clients_used,
         daily_sales=daily_sales, top_clients=top_clients, low_clients=low_clients,
-        err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link,
+        err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link, new_vless=new_vless, new_mtn_code=new_mtn_code,
         new_client=new_client, new_gb=new_gb, new_days=new_days, base=base_url(),
     )
 
