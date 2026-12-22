@@ -42,6 +42,15 @@
 </style>
 
 <div class="rp-wrap">
+  {% if session.get('reseller_impersonated_by') %}
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;margin-bottom:16px;border-radius:14px;background:linear-gradient(90deg,rgba(139,92,246,.22),rgba(192,132,252,.16));border:1px solid rgba(167,139,250,.48);font-size:13px">
+    <span>👁 Mode Super Admin — Vous consultez l'espace du revendeur <b>{{ res.display_name or res.username }}</b> (<span class="mono">@{{ res.username }}</span>).</span>
+    <form method="post" action="{{ url_for('resellers_exit_view') }}" style="margin:0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="ib" style="background:rgba(139,92,246,.28);border-color:rgba(167,139,250,.6);color:#f5f3ff">← Revenir Super Admin</button>
+    </form>
+  </div>
+  {% endif %}
   <!-- En-tête style admin -->
   <div class="rp-head">
     <div style="display:flex;align-items:center;gap:14px">

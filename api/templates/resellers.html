@@ -79,6 +79,12 @@
         <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
+            {% if is_superadmin() %}
+            <form method="post" action="{{ url_for('resellers_view', rid=r.id) }}" style="margin:0">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" title="Entrer dans l'espace de ce revendeur">👁 Voir son espace</button>
+            </form>
+            {% endif %}
             <form method="post">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="gbv">
