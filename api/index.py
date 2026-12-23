@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -155,6 +156,8 @@ CREATE TABLE IF NOT EXISTS config_devices (
   config_id INTEGER NOT NULL, hwid TEXT NOT NULL, created TEXT NOT NULL,
   device_type TEXT NOT NULL DEFAULT 'unknown',
   used INTEGER NOT NULL DEFAULT 0,
+  blob_base_used INTEGER NOT NULL DEFAULT 0,
+  blob_rev INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (config_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS codes (
@@ -524,6 +527,7 @@ def _ensure_config_admin_col():
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
                 db().execute("SELECT admin_id, client_uuid, relay_host, npv_id FROM devs_vpn.configs LIMIT 0")
+                db().execute("SELECT blob_base_used, blob_rev FROM devs_vpn.config_devices LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
             except Exception:
@@ -541,12 +545,19 @@ def _ensure_config_admin_col():
                 db().execute("ALTER TABLE configs ADD COLUMN relay_host TEXT NOT NULL DEFAULT ''")
             if "npv_id" not in cols:
                 db().execute("ALTER TABLE configs ADD COLUMN npv_id TEXT NOT NULL DEFAULT ''")
+            cd_cols = [r["name"] for r in query_all("PRAGMA table_info(config_devices)")]
+            if "blob_base_used" not in cd_cols:
+                db().execute("ALTER TABLE config_devices ADD COLUMN blob_base_used INTEGER NOT NULL DEFAULT 0")
+            if "blob_rev" not in cd_cols:
+                db().execute("ALTER TABLE config_devices ADD COLUMN blob_rev INTEGER NOT NULL DEFAULT 0")
             db().commit()
         else:
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS client_uuid TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS relay_host TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS npv_id TEXT NOT NULL DEFAULT ''")
+            db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_base_used BIGINT NOT NULL DEFAULT 0")
+            db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_rev INTEGER NOT NULL DEFAULT 0")
             db().commit()
         _CFG_ADMIN_COL_OK = True
         return None
@@ -826,14 +837,127 @@ def dj(d):
 
 
 def cfg_used_for(r, hwid=None):
-    """Retourne la consommation applicable selon quota_mode ('common' ou 'individual')."""
+    """Retourne la consommation applicable selon quota_mode ('common' ou 'individual').
+    Durci : pour une config personnelle verrouillée sur 1 HWID, prend max(configs.used, config_devices.used)
+    afin qu'aucune désynchronisation ne puisse offrir de data gratuite.
+    """
     if not r:
         return 0
     qmode = (r.get("quota_mode") or "common") if isinstance(r, dict) else (r["quota_mode"] if "quota_mode" in r.keys() else "common")
-    if qmode == "individual" and hwid:
-        row = query_one("SELECT used FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
-        return int(row["used"] or 0) if row else 0
-    return int(r["used"] or 0)
+    cfg_u = max(0, int(r["used"] or 0))
+    hw = (hwid or "").strip().upper()
+    if qmode == "individual" and hw:
+        row = query_one("SELECT used FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hw))
+        dev_u = max(0, int(row["used"] or 0)) if row else 0
+        r_hw = ((r.get("hwid") if isinstance(r, dict) else r["hwid"]) or "").strip().upper()
+        r_gid = r.get("group_id") if isinstance(r, dict) else (r["group_id"] if "group_id" in r.keys() else None)
+        r_bc = r.get("is_broadcast") if isinstance(r, dict) else (r["is_broadcast"] if "is_broadcast" in r.keys() else False)
+        if r_hw == hw and not r_gid and not r_bc:
+            return max(cfg_u, dev_u)
+        return dev_u
+    return cfg_u
+
+
+def _remaining_gb_from_bytes(left_bytes):
+    """Convertit des octets restants en Go arrondis par défaut à 4 décimales (ne donne jamais plus que le reste réel)."""
+    lb = max(0, int(left_bytes or 0))
+    if lb <= 0:
+        return 0.0
+    rem = math.floor((lb / float(1024**3)) * 10000.0) / 10000.0
+    return max(0.0001, rem)
+
+
+def _device_blob_state(cid, hwid):
+    """Retourne (blob_base_used, blob_rev) mémorisés pour ce couple (config_id, hwid)."""
+    hw = (hwid or "").strip().upper()
+    if not cid or not hw:
+        return 0, 0
+    _ensure_config_admin_col()
+    row = query_one("SELECT blob_base_used, blob_rev FROM config_devices WHERE config_id=%s AND hwid=%s", (int(cid), hw))
+    if not row:
+        return 0, 0
+    return max(0, int(row["blob_base_used"] or 0)), max(0, int(row["blob_rev"] or 0))
+
+
+def _rebase_device_blob(r, hwid, u_val, platform=""):
+    """Fixe la base de quota du fichier renvoyé à cet appareil = consommation actuelle serveur.
+    Ainsi tout fichier renvoyé (sync, hello, redeem, export) contient UNIQUEMENT la connexion restante,
+    et blob_rev est incrémenté pour invalider tout ancien fichier .devsvpn sauvegardé avant consommation.
+    """
+    hw = (hwid or "").strip().upper()
+    if not r or not hw:
+        return 0, 0
+    orig_gb = float(r["gb"] or 0)
+    if orig_gb <= 0:
+        return 0, 0
+    _ensure_config_admin_col()
+    cid = int(r["id"])
+    new_base = max(0, int(u_val or 0))
+    row = query_one("SELECT used, blob_base_used, blob_rev FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hw))
+    if row:
+        old_base = max(0, int(row["blob_base_used"] or 0))
+        old_rev = max(0, int(row["blob_rev"] or 0))
+        old_used = max(0, int(row["used"] or 0))
+        if new_base != old_base or (new_base > old_used):
+            new_rev = old_rev + 1 if new_base != old_base else old_rev
+            db().execute(
+                "UPDATE config_devices SET blob_base_used=%s, blob_rev=%s, used=%s WHERE config_id=%s AND hwid=%s",
+                (new_base, new_rev, max(old_used, new_base), cid, hw),
+            )
+            return new_base, new_rev
+        return old_base, old_rev
+    init_rev = 1 if new_base > 0 else 0
+    db().execute(
+        "INSERT INTO config_devices(config_id,hwid,created,device_type,used,blob_base_used,blob_rev) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(config_id,hwid) DO UPDATE SET "
+        "used=GREATEST(COALESCE(config_devices.used,0), EXCLUDED.used), "
+        "blob_base_used=EXCLUDED.blob_base_used, "
+        "blob_rev=CASE WHEN COALESCE(config_devices.blob_base_used,0)!=EXCLUDED.blob_base_used "
+        "THEN COALESCE(config_devices.blob_rev,0)+1 ELSE COALESCE(config_devices.blob_rev,0) END",
+        (cid, hw, now(), device_kind(platform), new_base, new_base, init_rev),
+    )
+    return new_base, init_rev
+
+
+def _client_quota_view(r, u_val, base_used=0):
+    """Calcule le quota cohérent à envoyer au client (blob_gb + compteurs relatifs à base_used).
+    Garantit qu'il n'y a jamais de double déduction ni de remise à zéro gratuite sur Android/Linux/Windows.
+    """
+    orig_gb = float(r["gb"] or 0)
+    u = max(0, int(u_val or 0))
+    if orig_gb <= 0:
+        return {
+            "blob_gb": 0.0,
+            "total_bytes": 0,
+            "used_bytes": u,
+            "left_bytes": 0,
+            "real_total_bytes": 0,
+            "real_used_bytes": u,
+            "unlimited": True,
+            "assigned_used": u,
+        }
+    tot = int(orig_gb * 1024**3)
+    left = max(0, tot - u)
+    base = min(max(0, int(base_used or 0)), u)
+    eff_tot = max(0, tot - base)
+    blob_gb = _remaining_gb_from_bytes(eff_tot)
+    blob_tot_bytes = int(blob_gb * 1024**3)
+    client_used = max(0, u - base)
+    if left <= 0:
+        client_used = max(client_used, blob_tot_bytes)
+    # Garde Android (DevsCrypto.kt:200) : si used==0 après un rebase alors que u>0,
+    # passer 1 octet évite qu'Android ne recopie l'ancien prev.used par-dessus le nouveau blob_gb réduit.
+    safe_used = 1 if (base > 0 and client_used == 0 and left > 0) else client_used
+    return {
+        "blob_gb": blob_gb,
+        "total_bytes": blob_tot_bytes,
+        "used_bytes": safe_used,
+        "left_bytes": left,
+        "real_total_bytes": tot,
+        "real_used_bytes": u,
+        "unlimited": False,
+        "assigned_used": safe_used,
+    }
 
 
 def cstatus(r):
@@ -1648,53 +1772,71 @@ def get_update_info(platform, cur_ver=""):
     }
 
 
-def get_assigned_configs(hwid):
-    """Retourne toutes les configs actives assignées à ce HWID, ses groupes, et les configs cadeaux globales (is_broadcast)."""
+def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
+    """Retourne toutes les configs actives assignées à ce HWID, ses groupes, et les configs cadeaux globales (is_broadcast).
+    Durci : lors d'une synchro complète (hello) ou si une config manque côté client (suppression/réinstall),
+    le fichier renvoyé est automatiquement recalculé avec la connexion restante exacte (jamais remis à zéro).
+    """
+    _ensure_config_admin_col()
+    hw = (hwid or "").strip().upper()
+    rebase_set = set(int(x) for x in (rebase_cids or []) if x)
     rows = query_all(
         "SELECT DISTINCT c.* FROM configs c "
         "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
         "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL "
         "ORDER BY c.is_broadcast ASC, c.id DESC",
-        (hwid, hwid),
+        (hw, hw),
     )
     out = []
+    did_rebase = False
     for r in rows:
         st = cstatus(r)
         if st not in ("actif", "pause"):
             continue
-        gb_val = r["gb"] or 0
-        u_val = cfg_used_for(r, hwid)
+        cid_i = int(r["id"])
+        gb_val = float(r["gb"] or 0)
+        u_val = cfg_used_for(r, hw)
         if gb_val > 0 and u_val >= int(gb_val * 1024**3):
             continue
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
             continue
+        if gb_val > 0 and (rebase_all or cid_i in rebase_set):
+            base_u, dev_brev = _rebase_device_blob(r, hw, u_val, platform=platform)
+            did_rebase = True
+        else:
+            base_u, dev_brev = _device_blob_state(cid_i, hw)
+        qv = _client_quota_view(r, u_val, base_used=base_u)
         bsrv = resolve_backup_server(r, srv)
         blob = lock(
             cfg_payload(
-                srv, r["id"], ts_of(r["expires"]), gb_val, r["client"] or "",
+                srv, cid_i, ts_of(r["expires"]), qv["blob_gb"], r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                 backup_s=bsrv,
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
                 group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
-                hwid=hwid,
+                hwid=hw,
                 preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
             ),
-            hwid,
+            hw,
         )
         out.append({
-            "cid": r["id"],
+            "cid": cid_i,
             "name": r["client"] or r["plan_name"] or srv["name"],
             "server_name": srv["name"],
             "state": st,
-            "rev": (r["rev"] or 1) + (srv["rev"] or 1),
+            "rev": (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev,
             "expires": r["expires"] or "",
-            "gb": gb_val,
-            "used": u_val,
+            "gb": qv["blob_gb"],
+            "original_gb": gb_val,
+            "used": qv["assigned_used"],
+            "left_bytes": qv["left_bytes"],
             "down_mbps": r["down_mbps"] or 0,
             "up_mbps": r["up_mbps"] or 0,
             "blob": blob,
         })
+    if did_rebase:
+        db().commit()
     return out
 
 
@@ -1752,7 +1894,7 @@ def api_hello():
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
     force_disc = bool(upd and upd.get("must_update"))
-    assigned = get_assigned_configs(hwid)
+    assigned = get_assigned_configs(hwid, rebase_all=True, platform=plat)
     return jsonify(
         ok=True, update=upd, assigned_configs=assigned, force_disconnect=force_disc, socials=get_socials(),
         ads=get_active_ads(), ad_plans=get_ad_plans(),
@@ -1838,10 +1980,14 @@ def api_redeem():
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
+        u_redeem = cfg_used_for(r, hwid)
+        base_u, dev_brev = _rebase_device_blob(r, hwid, u_redeem, platform=j.get("platform") or "")
+        qv_redeem = _client_quota_view(r, u_redeem, base_used=base_u)
+        db().commit()
         bsrv = resolve_backup_server(r, srv)
         blob = lock(
             cfg_payload(
-                srv, r["id"], ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
+                srv, r["id"], ts_of(r["expires"]), qv_redeem["blob_gb"], r["client"] or "",
                 ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                 backup_s=bsrv,
                 carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
@@ -1851,7 +1997,11 @@ def api_redeem():
             ),
             hwid,
         )
-        return jsonify(ok=True, blob=blob, **dj(device(hwid)))
+        return jsonify(
+            ok=True, blob=blob, gb=qv_redeem["blob_gb"], used=qv_redeem["assigned_used"],
+            rev=(r["rev"] or 1) + (srv["rev"] or 1) + dev_brev,
+            remaining_bytes=qv_redeem["left_bytes"], **dj(device(hwid)),
+        )
 
     d_sync = device(hwid)
     blk = device_block_response(d_sync)
@@ -1915,7 +2065,8 @@ def api_sync():
         if own:
             db().execute("UPDATE configs SET used=COALESCE(used,0)+%s WHERE id=%s", (used, cid))
             qmode = (own.get("quota_mode") or "common") if isinstance(own, dict) else (own["quota_mode"] if "quota_mode" in own.keys() else "common")
-            if qmode == "individual":
+            is_personal = ((own["hwid"] or "").strip().upper() == hwid) and not (own["group_id"] if "group_id" in own.keys() else None) and not own["is_broadcast"]
+            if qmode == "individual" or is_personal:
                 db().execute(
                     "INSERT INTO config_devices(config_id,hwid,created,device_type,used) VALUES(%s,%s,%s,%s,%s) "
                     "ON CONFLICT(config_id,hwid) DO UPDATE SET used=COALESCE(config_devices.used,0)+EXCLUDED.used",
@@ -1947,26 +2098,66 @@ def api_sync():
             db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid,))
     db().commit()
 
+    # Durcissement anti-contournement :
+    # 1. Toujours évaluer le cid actif même si un client modifié l'a omis de `cids`
+    # 2. Toute config assignée absente de `cids` (suppression locale / réinstall) est rebasée au quota restant exact
+    client_cid_set = set(cids)
+    assigned_raw_ids = [
+        int(x["id"]) for x in query_all(
+            "SELECT DISTINCT c.id FROM configs c "
+            "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
+            "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL",
+            (hwid, hwid),
+        )
+    ]
+    missing_assigned_cids = [x for x in assigned_raw_ids if x not in client_cid_set]
+    want_refresh = bool(j.get("refresh"))
+    assigned = (
+        get_assigned_configs(
+            hwid,
+            rebase_all=want_refresh,
+            rebase_cids=missing_assigned_cids,
+            platform=plat_in,
+        )
+        if j.get("include_assigned", True)
+        else []
+    )
+
+    eval_cids = list(cids)
+    if cid > 0 and cid not in client_cid_set:
+        eval_cids.append(cid)
+    for item in assigned:
+        acid = int(item["cid"])
+        if acid not in eval_cids:
+            eval_cids.append(acid)
+
     states, codes, quotas, messages, revs = {}, {}, {}, {}, {}
     known_revs = j.get("revs") or {}
     quota_exceeded_active = False
     active_blocked_reason = ""
-    for c in cids:
+    did_sync_rebase = False
+    for c in eval_cids:
         r = get_cfg(c, hwid)
         st = cstatus(r) if r else "deleted"
+        u_val = 0
+        qv = None
         if r:
-            g_val = r["gb"] or 0
+            g_val = float(r["gb"] or 0)
             tot = int(g_val * 1024**3)
             u_val = cfg_used_for(r, hwid)
+            base_u, dev_brev = _device_blob_state(c, hwid)
             if g_val > 0 and u_val >= tot and st == "actif":
                 st = "quota"
                 if c == cid and cid > 0:
                     quota_exceeded_active = True
+            qv = _client_quota_view(r, u_val, base_used=base_u)
             quotas[str(c)] = {
-                "total_bytes": tot,
-                "left_bytes": max(0, tot - u_val),
-                "used_bytes": u_val,
-                "unlimited": g_val <= 0,
+                "total_bytes": qv["total_bytes"],
+                "left_bytes": qv["left_bytes"],
+                "used_bytes": qv["used_bytes"],
+                "real_total_bytes": qv["real_total_bytes"],
+                "real_used_bytes": qv["real_used_bytes"],
+                "unlimited": qv["unlimited"],
             }
         # Pour les clients VPN déjà installés, "admin_off" est exposé en "revoque" afin de bloquer immédiatement la connexion
         client_st = "revoque" if st == "admin_off" else st
@@ -1975,9 +2166,12 @@ def api_sync():
             messages[str(c)] = SRV_MSG
         elif st == "admin_off":
             messages[str(c)] = "Configuration désactivée (administrateur suspendu)"
-        if c == cid and cid > 0 and st in ("admin_off", "revoque", "srvdel", "deleted", "expire"):
+        if c == cid and cid > 0 and st in ("admin_off", "revoque", "srvdel", "deleted", "expire", "quota"):
             force_disc = True
-            if st == "admin_off":
+            if st == "quota":
+                quota_exceeded_active = True
+                active_blocked_reason = "Quota épuisé"
+            elif st == "admin_off":
                 active_blocked_reason = "Configuration désactivée (compte administrateur suspendu)"
             elif st == "revoque":
                 active_blocked_reason = "Configuration révoquée"
@@ -1986,18 +2180,34 @@ def api_sync():
             elif st == "srvdel":
                 active_blocked_reason = SRV_MSG
             else:
-                active_blocked_reason = "Configuration supprimée"
+                active_blocked_reason = "Configuration supprimée ou non autorisée"
         if r and st in ("actif", "pause"):
             srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
             if srv:
-                cur_rev = (r["rev"] or 1) + (srv["rev"] or 1)
+                base_u, dev_brev = _device_blob_state(c, hwid)
+                cur_rev = (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev
                 revs[str(c)] = cur_rev
                 rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
-                if j.get("refresh") or rev_changed:
+                if want_refresh or rev_changed:
+                    # Recalcule toujours le fichier avec la connexion restante exacte
+                    if float(r["gb"] or 0) > 0:
+                        base_u, dev_brev = _rebase_device_blob(r, hwid, u_val, platform=plat_in)
+                        did_sync_rebase = True
+                        cur_rev = (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev
+                        revs[str(c)] = cur_rev
+                    qv = _client_quota_view(r, u_val, base_used=base_u)
+                    quotas[str(c)] = {
+                        "total_bytes": qv["total_bytes"],
+                        "left_bytes": qv["left_bytes"],
+                        "used_bytes": qv["used_bytes"],
+                        "real_total_bytes": qv["real_total_bytes"],
+                        "real_used_bytes": qv["real_used_bytes"],
+                        "unlimited": qv["unlimited"],
+                    }
                     bsrv = resolve_backup_server(r, srv)
                     codes[str(c)] = lock(
                         cfg_payload(
-                            srv, c, ts_of(r["expires"]), r["gb"] or 0, r["client"] or "",
+                            srv, c, ts_of(r["expires"]), qv["blob_gb"], r["client"] or "",
                             ts_of(r["created"]), r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
                             backup_s=bsrv,
                             carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
@@ -2007,6 +2217,8 @@ def api_sync():
                         ),
                         hwid,
                     )
+    if did_sync_rebase:
+        db().commit()
     plat = (j.get("platform") or "").strip().lower()
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
@@ -2014,7 +2226,6 @@ def api_sync():
         force_disc = True
     if quota_exceeded_active:
         force_disc = True
-    assigned = get_assigned_configs(hwid) if j.get("include_assigned", True) else []
     d_final = device(hwid)
     return jsonify(
         ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
@@ -3422,8 +3633,8 @@ def configs():
         if f.get("reset"):
             cid = parse_int(f["reset"], 0)
             if _can_manage_cfg(cid):
-                db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
-                db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
+                db().execute("UPDATE configs SET used=0, rev=COALESCE(rev,1)+1 WHERE id=%s", (cid,))
+                db().execute("UPDATE config_devices SET used=0, blob_base_used=0, blob_rev=COALESCE(blob_rev,0)+1 WHERE config_id=%s", (cid,))
                 audit("Trafic réinitialisé", f"ID {cid}")
                 db().commit()
             return redirect(url_for("configs"))
@@ -3454,14 +3665,14 @@ def configs():
             return redirect(url_for("configs"))
         if f.get("reset_all"):
             if _is_sup_c:
-                db().execute("UPDATE configs SET used=0")
-                db().execute("UPDATE config_devices SET used=0")
+                db().execute("UPDATE configs SET used=0, rev=COALESCE(rev,1)+1")
+                db().execute("UPDATE config_devices SET used=0, blob_base_used=0, blob_rev=COALESCE(blob_rev,0)+1")
             else:
                 all_cf = query_all("SELECT id FROM configs")
                 for rc in all_cf:
                     if _can_manage_cfg(rc["id"]):
-                        db().execute("UPDATE configs SET used=0 WHERE id=%s", (rc["id"],))
-                        db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (rc["id"],))
+                        db().execute("UPDATE configs SET used=0, rev=COALESCE(rev,1)+1 WHERE id=%s", (rc["id"],))
+                        db().execute("UPDATE config_devices SET used=0, blob_base_used=0, blob_rev=COALESCE(blob_rev,0)+1 WHERE config_id=%s", (rc["id"],))
             audit("Reset trafic global", "Tous les clients" if _is_sup_c else f"Admin #{_aid_c}")
             db().commit()
             return redirect(url_for("configs"))
@@ -3679,19 +3890,29 @@ def configs():
         rd["effective_carrier"] = _clean_carrier(rd.get("carrier") or (s_obj["carrier"] if s_obj and "carrier" in s_obj.keys() else ""), allow_empty=True)
         rd["is_vless_srv"] = bool(s_obj and ((s_obj["protocol"] if "protocol" in s_obj.keys() else "") or "").lower() == "vless")
         rd["npv_vless_uri"] = build_npv_vless_uri(s_obj, rd.get("client_uuid") or "", cid=rd["id"], label=rd.get("client") or rd.get("plan_name") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (s_obj and rd.get("client_uuid")) else ""
+        _gb_orig = float(rd["gb"] or 0)
+        _hw_cfg = (rd.get("hwid") or "").strip().upper()
+        _is_single_or_common = bool(_hw_cfg) or ((rd.get("quota_mode") or "common") != "individual")
+        if _gb_orig > 0 and _is_single_or_common:
+            _u_cfg = cfg_used_for(rd, _hw_cfg or None)
+            _left_cfg = max(0, int(_gb_orig * 1024**3) - _u_cfg)
+            _uri_gb = _remaining_gb_from_bytes(_left_cfg) if _left_cfg > 0 else -1.0
+        else:
+            _uri_gb = _gb_orig
         rd["devsvpn_uri"] = (
             lock_v2(
                 cfg_payload(
-                    s_obj, rd["id"], ts_of(rd["expires"]), rd["gb"] or 0,
+                    s_obj, rd["id"], ts_of(rd["expires"]), _uri_gb,
                     rd["client"] or "", ts_of(rd["created"]),
                     rd["down_mbps"] or 0, rd["up_mbps"] or 0, rd["plan_name"] or "",
                     backup_s=bs_obj,
                     carrier=rd.get("carrier") or "",
                     group_name=rd.get("group_name") or "",
+                    hwid=_hw_cfg,
                     preferred_relay=rd.get("relay_host") or "",
                 )
             )
-            if s_obj
+            if (s_obj and _uri_gb >= 0)
             else ""
         )
         rows.append(rd)
@@ -3704,21 +3925,37 @@ def configs():
 @app.get("/configs/<int:cid>/export.devsvpn")
 @admin
 def export_devsvpn_file(cid):
+    _ensure_config_admin_col()
     r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
     if not r or not can_admin_access_cfg(r):
         return "Introuvable", 404
     s_obj = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
     if not s_obj:
         return "Serveur introuvable", 404
+    gb_orig = float(r["gb"] or 0)
+    hw_cfg = (r["hwid"] or "").strip().upper()
+    qmode_cfg = (r["quota_mode"] if "quota_mode" in r.keys() else "common") or "common"
+    is_single_or_common = bool(hw_cfg) or (qmode_cfg != "individual")
+    export_gb = gb_orig
+    if gb_orig > 0 and is_single_or_common:
+        u_exp = cfg_used_for(r, hw_cfg or None)
+        left_exp = max(0, int(gb_orig * 1024**3) - u_exp)
+        if left_exp <= 0:
+            return "Quota épuisé pour cette configuration", 403
+        export_gb = _remaining_gb_from_bytes(left_exp)
+        if hw_cfg and u_exp > 0:
+            _rebase_device_blob(r, hw_cfg, u_exp)
+            db().commit()
     bs_obj = resolve_backup_server(r, s_obj)
     uri = lock_v2(
         cfg_payload(
-            s_obj, r["id"], ts_of(r["expires"]), r["gb"] or 0,
+            s_obj, r["id"], ts_of(r["expires"]), export_gb,
             r["client"] or "", ts_of(r["created"]),
             r["down_mbps"] or 0, r["up_mbps"] or 0, r["plan_name"] or "",
             backup_s=bs_obj,
             carrier=(r["carrier"] if "carrier" in r.keys() else "") or "",
             group_name=(r["group_name"] if "group_name" in r.keys() else "") or "",
+            hwid=hw_cfg,
             preferred_relay=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
         )
     )
@@ -4592,8 +4829,8 @@ def npv_users():
         if f.get("reset"):
             cid = parse_int(f["reset"], 0)
             if _can_npv(cid):
-                db().execute("UPDATE configs SET used=0 WHERE id=%s", (cid,))
-                db().execute("UPDATE config_devices SET used=0 WHERE config_id=%s", (cid,))
+                db().execute("UPDATE configs SET used=0, rev=COALESCE(rev,1)+1 WHERE id=%s", (cid,))
+                db().execute("UPDATE config_devices SET used=0, blob_base_used=0, blob_rev=COALESCE(blob_rev,0)+1 WHERE config_id=%s", (cid,))
                 audit("NPV trafic réinitialisé", f"ID {cid}")
                 db().commit()
             return redirect(url_for("npv_users", msg="Consommation remise à 0."))
@@ -5187,10 +5424,13 @@ def client_page(token):
     n = query_one("SELECT COUNT(*) AS c FROM config_devices WHERE config_id=%s", (r["id"],))["c"]
     on = query_one("SELECT COUNT(*) AS c FROM config_online WHERE config_id=%s AND online_ts>%s", (r["id"], int(time.time())))["c"]
     gb = r["gb"] or 0
+    quota_exhausted = bool(gb > 0 and (r["used"] or 0) >= int(gb * 1024**3))
     pct = min(100, 100 * (r["used"] or 0) / (gb * 1073741824)) if gb else 0
     devs = f"{n}/{max(1, r['max_users'] or 1)}" if is_shared(r) else "1/1 (verrouillé)"
-    can_dl = bool(r["npvs"]) and st == "actif"
-    if st == "admin_off":
+    can_dl = bool(r["npvs"]) and st == "actif" and not quota_exhausted
+    if quota_exhausted:
+        msg = "Quota épuisé pour ce fichier. Contactez l'administrateur."
+    elif st == "admin_off":
         msg = "Ce fichier est désactivé car le compte administrateur est suspendu."
     elif st in ("revoque", "srvdel", "expire"):
         msg = "Ce fichier n'est plus actif. Contactez l'administrateur."
@@ -5215,6 +5455,9 @@ def client_file(token):
         return "Introuvable", 404
     if cstatus(r) != "actif":
         return "Fichier non actif", 403
+    gb_cf = float(r["gb"] or 0)
+    if gb_cf > 0 and (r["used"] or 0) >= int(gb_cf * 1024**3):
+        return "Quota épuisé", 403
     name = r["npvs_name"] or "config.npvs"
     if not name.lower().endswith(".npvs"):
         name += ".npvs"
