@@ -1772,10 +1772,42 @@ def get_update_info(platform, cur_ver=""):
     }
 
 
+def _locked_status_payload(r, st, u_val):
+    """Construit un payload verrouillé SANS aucun identifiant serveur pour afficher clairement
+    'QUOTA ATTEINT' ou 'CONFIG EXPIRÉE' sur la carte de config dans l'application client.
+    """
+    orig_gb = float(r["gb"] or 0)
+    is_quota = (st == "quota")
+    label = "⛔ QUOTA ATTEINT" if is_quota else "⌛ CONFIG EXPIRÉE"
+    return {
+        "cid": int(r["id"]),
+        "name": (r["client"] or "").strip() or BRAND_NAME,
+        "host": "",
+        "port": 0,
+        "user": "",
+        "pass": "",
+        "payload": "",
+        "sni": "",
+        "mode": "",
+        "carrier": _clean_carrier((r["carrier"] if "carrier" in r.keys() else "") or "all", allow_empty=False),
+        "group_name": (r["group_name"] if "group_name" in r.keys() else "") or "",
+        "exp": 1 if not is_quota else ts_of(r["expires"]),
+        "gb": orig_gb,
+        "down_mbps": 0,
+        "up_mbps": 0,
+        "plan": label,
+        "status_label": "QUOTA ATTEINT" if is_quota else "CONFIG EXPIRÉE",
+        "iat": ts_of(r["created"]),
+        "servers": [],
+    }
+
+
 def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
-    """Retourne toutes les configs actives assignées à ce HWID, ses groupes, et les configs cadeaux globales (is_broadcast).
-    Durci : lors d'une synchro complète (hello) ou si une config manque côté client (suppression/réinstall),
-    le fichier renvoyé est automatiquement recalculé avec la connexion restante exacte (jamais remis à zéro).
+    """Retourne les configs assignées à ce HWID, ses groupes, ses codes activés et les configs cadeaux globales.
+    Durci :
+    - Config active : renvoie la connexion restante exacte (jamais remise à zéro).
+    - Config épuisée ('quota') ou expirée ('expire') : renvoie une fiche verrouillée sans identifiants serveur
+      indiquant clairement 'QUOTA ATTEINT' ou 'CONFIG EXPIRÉE' selon le cas.
     """
     _ensure_config_admin_col()
     hw = (hwid or "").strip().upper()
@@ -1783,20 +1815,53 @@ def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
     rows = query_all(
         "SELECT DISTINCT c.* FROM configs c "
         "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
-        "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL "
+        "LEFT JOIN config_devices cd ON cd.config_id = c.id AND cd.hwid = %s "
+        "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL OR cd.hwid IS NOT NULL "
         "ORDER BY c.is_broadcast ASC, c.id DESC",
-        (hw, hw),
+        (hw, hw, hw),
     )
     out = []
     did_rebase = False
+    now_t = int(time.time())
     for r in rows:
         st = cstatus(r)
-        if st not in ("actif", "pause"):
-            continue
         cid_i = int(r["id"])
         gb_val = float(r["gb"] or 0)
         u_val = cfg_used_for(r, hw)
-        if gb_val > 0 and u_val >= int(gb_val * 1024**3):
+        tot_b = int(gb_val * 1024**3) if gb_val > 0 else 0
+        eff_st = "quota" if (st == "actif" and gb_val > 0 and u_val >= tot_b) else st
+
+        if eff_st in ("quota", "expire"):
+            # Ne pas encombrer avec les anciens cadeaux globaux ou de vieilles configs (>14 jours)
+            if r["is_broadcast"]:
+                continue
+            ref_ts = max(ts_of(r["expires"]), ts_of(r["created"]))
+            if ref_ts > 0 and (now_t - ref_ts) > 14 * 86400 and cid_i not in rebase_set:
+                continue
+            status_txt = "QUOTA ATTEINT" if eff_st == "quota" else "CONFIG EXPIRÉE"
+            locked_blob = lock(_locked_status_payload(r, eff_st, u_val), hw)
+            used_disp = max(u_val, tot_b) if (eff_st == "quota" and tot_b > 0) else u_val
+            left_disp = 0 if eff_st == "quota" else max(0, tot_b - u_val)
+            out.append({
+                "cid": cid_i,
+                "name": r["client"] or r["plan_name"] or (r["server_name"] or BRAND_NAME),
+                "server_name": r["server_name"] or "",
+                "state": eff_st,
+                "status_label": status_txt,
+                "message": status_txt,
+                "rev": (r["rev"] or 1) + 9000,
+                "expires": r["expires"] or "",
+                "gb": gb_val,
+                "original_gb": gb_val,
+                "used": used_disp,
+                "left_bytes": left_disp,
+                "down_mbps": 0,
+                "up_mbps": 0,
+                "blob": locked_blob,
+            })
+            continue
+
+        if eff_st not in ("actif", "pause"):
             continue
         srv = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
         if not srv:
@@ -1824,7 +1889,7 @@ def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
             "cid": cid_i,
             "name": r["client"] or r["plan_name"] or srv["name"],
             "server_name": srv["name"],
-            "state": st,
+            "state": eff_st,
             "rev": (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev,
             "expires": r["expires"] or "",
             "gb": qv["blob_gb"],
@@ -1952,10 +2017,10 @@ def api_redeem():
         if st == "srvdel":
             return jsonify(ok=False, error=SRV_MSG, state="srvdel"), 410
         if st == "expire":
-            return jsonify(ok=False, error="Code expiré"), 400
+            return jsonify(ok=False, error="CONFIG EXPIRÉE", state="expire", status_label="CONFIG EXPIRÉE"), 400
         gb_r = r["gb"] or 0
         if gb_r > 0 and cfg_used_for(r, hwid) >= int(gb_r * 1024**3):
-            return jsonify(ok=False, error="Quota épuisé pour ce code"), 403
+            return jsonify(ok=False, error="QUOTA ATTEINT", state="quota", status_label="QUOTA ATTEINT"), 403
         if is_shared(r) and not r["is_broadcast"]:
             known = query_one("SELECT device_type FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
             if not known:
@@ -2162,21 +2227,27 @@ def api_sync():
         # Pour les clients VPN déjà installés, "admin_off" est exposé en "revoque" afin de bloquer immédiatement la connexion
         client_st = "revoque" if st == "admin_off" else st
         states[str(c)] = client_st
-        if st == "srvdel":
+        if st == "quota":
+            messages[str(c)] = "QUOTA ATTEINT"
+        elif st == "expire":
+            messages[str(c)] = "CONFIG EXPIRÉE"
+        elif st == "srvdel":
             messages[str(c)] = SRV_MSG
         elif st == "admin_off":
             messages[str(c)] = "Configuration désactivée (administrateur suspendu)"
+        elif st == "revoque":
+            messages[str(c)] = "Configuration révoquée"
         if c == cid and cid > 0 and st in ("admin_off", "revoque", "srvdel", "deleted", "expire", "quota"):
             force_disc = True
             if st == "quota":
                 quota_exceeded_active = True
-                active_blocked_reason = "Quota épuisé"
+                active_blocked_reason = "QUOTA ATTEINT"
             elif st == "admin_off":
                 active_blocked_reason = "Configuration désactivée (compte administrateur suspendu)"
             elif st == "revoque":
                 active_blocked_reason = "Configuration révoquée"
             elif st == "expire":
-                active_blocked_reason = "Configuration expirée"
+                active_blocked_reason = "CONFIG EXPIRÉE"
             elif st == "srvdel":
                 active_blocked_reason = SRV_MSG
             else:
@@ -2230,7 +2301,7 @@ def api_sync():
     return jsonify(
         ok=True, states=states, messages=messages, codes=codes, quotas=quotas,
         revs=revs, assigned_configs=assigned, update=upd, force_disconnect=force_disc,
-        error=(active_blocked_reason or ("Quota épuisé" if quota_exceeded_active else "")),
+        error=(active_blocked_reason or ("QUOTA ATTEINT" if quota_exceeded_active else "")),
         socials=get_socials(),
         ads=get_active_ads(), ad_plans=get_ad_plans(),
         announcement=get_setting("announcement", ""), device_message=d_final["device_message"] or "", **dj(d_final),
@@ -5132,10 +5203,12 @@ def hwid_lookup(hw_param=""):
                 if ck not in seen_car:
                     seen_car.add(ck)
                     carriers_active.append(ck)
-            u_c = int(cd_rows[cid_c]["used"] or 0) if (cid_c in cd_rows and c["quota_mode"] == "individual") else int(c["used"] or 0)
+            u_c = cfg_used_for(c, hw_up)
             gb_c = float(c["gb"] or 0)
             tot_c = int(gb_c * 1024**3) if gb_c > 0 else 0
             left_c = max(0, tot_c - u_c) if tot_c > 0 else 0
+            if st == "actif" and gb_c > 0 and u_c >= tot_c:
+                st = "quota"
             dev_cfgs.append({
                 "id": cid_c,
                 "client": c["client"] or c["plan_name"] or f"Config #{cid_c}",
@@ -5266,7 +5339,8 @@ def hwid_lookup(hw_param=""):
 # ---------------------------------------------------------------------------
 CLIENT_STATUS = {
     "actif": ("Actif", "b-ok"),
-    "expire": ("Expiré", "b-gold"),
+    "quota": ("Quota atteint", "b-bad"),
+    "expire": ("Config expirée", "b-gold"),
     "pause": ("En pause", "b-gold"),
     "revoque": ("Révoqué", "b-bad"),
     "admin_off": ("Suspendu (Admin désactivé)", "b-bad"),
@@ -5420,19 +5494,23 @@ def client_page(token):
     if not r:
         return "Lien invalide", 404
     st = cstatus(r)
+    gb = r["gb"] or 0
+    quota_exhausted = bool(gb > 0 and (r["used"] or 0) >= int(gb * 1024**3))
+    if st == "actif" and quota_exhausted:
+        st = "quota"
     label, cls = CLIENT_STATUS[st]
     n = query_one("SELECT COUNT(*) AS c FROM config_devices WHERE config_id=%s", (r["id"],))["c"]
     on = query_one("SELECT COUNT(*) AS c FROM config_online WHERE config_id=%s AND online_ts>%s", (r["id"], int(time.time())))["c"]
-    gb = r["gb"] or 0
-    quota_exhausted = bool(gb > 0 and (r["used"] or 0) >= int(gb * 1024**3))
     pct = min(100, 100 * (r["used"] or 0) / (gb * 1073741824)) if gb else 0
     devs = f"{n}/{max(1, r['max_users'] or 1)}" if is_shared(r) else "1/1 (verrouillé)"
     can_dl = bool(r["npvs"]) and st == "actif" and not quota_exhausted
     if quota_exhausted:
-        msg = "Quota épuisé pour ce fichier. Contactez l'administrateur."
+        msg = "QUOTA ATTEINT pour cette configuration. Contactez l'administrateur."
     elif st == "admin_off":
         msg = "Ce fichier est désactivé car le compte administrateur est suspendu."
-    elif st in ("revoque", "srvdel", "expire"):
+    elif st == "expire":
+        msg = "CONFIG EXPIRÉE. Contactez l'administrateur pour renouveler."
+    elif st in ("revoque", "srvdel"):
         msg = "Ce fichier n'est plus actif. Contactez l'administrateur."
     else:
         msg = ""

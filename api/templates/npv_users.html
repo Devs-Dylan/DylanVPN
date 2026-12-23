@@ -208,7 +208,7 @@
             <span class="badge b-bad">🔒 Bloqué (global)</span>
           {% else %}
             <span class="badge {{ {'actif':'b-ok','expire':'b-warn','quota':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">
-              {{ {'actif':'Actif','expire':'Expiré','quota':'Quota épuisé','pause':'En pause','revoque':'Révoqué','admin_off':'Admin off','srvdel':'Supprimé'}.get(st, st) }}
+              {{ {'actif':'Actif','expire':'Config expirée','quota':'Quota atteint','pause':'En pause','revoque':'Révoqué','admin_off':'Admin off','srvdel':'Supprimé'}.get(st, st) }}
             </span>
           {% endif %}
         </td>

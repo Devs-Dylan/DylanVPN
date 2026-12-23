@@ -223,7 +223,7 @@
             {% if c.gb > 0 %}<div class="m">Restant : {{ c.left|fmt }}</div>{% endif %}
           </td>
           <td class="mono" style="font-size:12.5px">{{ c.expires|cmr }}</td>
-          <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(c.state,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(c.state, c.state) }}</span></td>
+          <td><span class="badge {{ {'actif':'b-ok','quota':'b-bad','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(c.state,'b-bad') }}">{{ {'actif':'Actif','quota':'Quota atteint','expire':'Config expirée','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(c.state, c.state) }}</span></td>
           <td style="text-align:right"><a class="ib" href="{{ url_for('edit_config', cid=c.id) }}">Éditer</a></td>
         </tr>
         {% else %}

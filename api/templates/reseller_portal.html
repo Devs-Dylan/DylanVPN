@@ -301,7 +301,8 @@
               {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
             </td>
             <td class="mono" style="font-size:12.5px;white-space:nowrap">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</td>
-            <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
+            {% set disp_st = 'quota' if (st == 'actif' and (r.gb or 0) > 0 and (r.used or 0) >= (r.gb * 1073741824) and (r.max_users or 1) <= 1) else st %}
+            <td><span class="badge {{ {'actif':'b-ok','quota':'b-bad','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(disp_st,'b-bad') }}">{{ {'actif':'Actif','quota':'Quota atteint','expire':'Config expirée','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(disp_st, disp_st) }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">
                 {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>
