@@ -222,6 +222,7 @@
         <div class="m" style="line-height:1.65">
           • Plafond de codes : <b style="color:var(--txt)">{{ res.max_codes or 100 }}</b> codes maximum<br>
           • Crédit alloué : <b style="color:var(--txt)">{{ '%.1f'|format(credit_gb) }} Go</b><br>
+          • Annulation erreur : <b style="color:var(--ok)">5 min max</b> après création (&lt; 1 Mo utilisé) → Go recrédités<br>
           • Visibilité : <b style="color:var(--ac)">uniquement vos clients</b> (statistiques isolées)
         </div>
       </div>
@@ -308,6 +309,12 @@
                 {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
+                {% if r.can_cancel_refund %}
+                <form method="post" data-confirm="Annuler ce compte créé par erreur et récupérer +{{ '%g'|format(r.refund_gb) }} Go sur votre solde ?">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <button class="ib rp-cancel-btn" name="cancel_refund" value="{{ r.id }}" data-rem="{{ r.cancel_rem_sec }}" style="border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.14);color:#fde68a" title="Annuler par erreur et récupérer +{{ '%g'|format(r.refund_gb) }} Go">↩️ Annuler (+{{ '%g'|format(r.refund_gb) }}Go · <span class="rp-cd">{{ (r.cancel_rem_sec // 60) }}m{{ '%02d'|format(r.cancel_rem_sec % 60) }}</span>)</button>
+                </form>
+                {% endif %}
                 {% if st not in ('revoque','srvdel') %}
                 {% if r.client_uuid %}
                 <form method="post" onsubmit="return askNpvId(this, {{ (r.npv_id or '')|tojson }})"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="new_npv_id" value=""><button class="ib" name="set_npv_id" value="{{ r.id }}" title="Associer ou modifier l'ID NPV du client">🆔 ID</button></form>
@@ -546,6 +553,24 @@
     toggleMtnOpt(false);
     var rc = document.getElementById("rp-result-card");
     if(rc) rc.scrollIntoView({behavior:"smooth", block:"center"});
+    var cdBtns = document.querySelectorAll(".rp-cancel-btn[data-rem]");
+    if(cdBtns.length){
+      setInterval(function(){
+        cdBtns.forEach(function(b){
+          var rem = parseInt(b.dataset.rem || "0", 10) - 1;
+          b.dataset.rem = String(Math.max(0, rem));
+          if(rem <= 0){
+            if(b.form) b.form.remove();
+            return;
+          }
+          var sp = b.querySelector(".rp-cd");
+          if(sp){
+            var m = Math.floor(rem / 60), s = rem % 60;
+            sp.textContent = m + "m" + (s < 10 ? "0" : "") + s;
+          }
+        });
+      }, 1000);
+    }
   })();
   drawSalesChart();
   drawTopChart();

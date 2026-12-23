@@ -5443,6 +5443,69 @@ def reseller_portal():
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
+        if f.get("cancel_refund"):
+            cid = parse_int(f["cancel_refund"], 0)
+            cur = query_one("SELECT * FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if not cur:
+                err = "Compte introuvable."
+            elif cur["revoked"] or (cur["state"] or "") in ("revoque", "srvdel"):
+                err = "Ce compte est déjà révoqué ou annulé."
+            else:
+                c_ts = ts_of(cur["created"])
+                age_sec = int(time.time()) - c_ts if c_ts > 0 else 999999
+                used_b = int(cur["used"] or 0)
+                cli_s = (cur["client"] or "").strip()
+                car_s = (cur["carrier"] or "").strip().lower()
+                is_free_mtn_twin = False
+                if car_s == "mtn" and cli_s.endswith(" · MTN"):
+                    base_p = cli_s[:-6]
+                    twins = query_all(
+                        "SELECT id, created FROM configs WHERE reseller_id=%s AND id!=%s AND LOWER(COALESCE(carrier,''))!='mtn' AND client=%s",
+                        (res["id"], cid, f"{base_p} · Orange"),
+                    )
+                    for tw in twins:
+                        if abs(ts_of(tw["created"]) - c_ts) <= 5:
+                            is_free_mtn_twin = True
+                            break
+                if is_free_mtn_twin:
+                    err = "Ce fichier est un Bonus MTN gratuit : annulez le forfait Orange associé pour récupérer vos Go."
+                elif age_sec > 300:
+                    err = "Délai d'annulation dépassé (maximum 5 minutes après la création)."
+                elif used_b > 1048576:
+                    err = "Impossible d'annuler : ce compte a déjà consommé plus de 1 Mo."
+                else:
+                    refund_gb = round(float(cur["gb"] or 0) * max(1, int(cur["max_users"] or 1)), 2)
+                    new_lbl = cli_s if cli_s.startswith("[ANNULÉ]") else f"[ANNULÉ] {cli_s or cur['code9']}"
+                    upd = db().execute(
+                        "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, client=%s "
+                        "WHERE id=%s AND reseller_id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                        (new_lbl[:60], cid, res["id"]),
+                    )
+                    if upd.rowcount == 1:
+                        db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
+                        db().execute("DELETE FROM config_online WHERE config_id=%s", (cid,))
+                        if car_s != "mtn" and cli_s.endswith(" · Orange"):
+                            base_p = cli_s[:-9]
+                            m_twins = query_all(
+                                "SELECT id, created, client FROM configs WHERE reseller_id=%s AND id!=%s AND LOWER(COALESCE(carrier,''))='mtn' AND client=%s AND revoked=FALSE",
+                                (res["id"], cid, f"{base_p} · MTN"),
+                            )
+                            for mt in m_twins:
+                                if abs(ts_of(mt["created"]) - c_ts) <= 5:
+                                    db().execute(
+                                        "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, client=%s WHERE id=%s",
+                                        (f"[ANNULÉ] {mt['client']}"[:60], mt["id"]),
+                                    )
+                        if refund_gb > 0:
+                            db().execute(
+                                "UPDATE resellers SET used_gb=GREATEST(0, COALESCE(used_gb,0)-%s) WHERE id=%s",
+                                (refund_gb, res["id"]),
+                            )
+                        audit("Revendeur annulation (<5min)", res["username"], f"ID {cid} · {cli_s or cur['code9']} · +{refund_gb:g} Go remboursés")
+                        db().commit()
+                        return redirect(url_for("reseller_portal", msg=f"Compte annulé : +{refund_gb:g} Go recrédités sur votre solde !"))
+                    else:
+                        err = "Ce compte a déjà été annulé."
         if f.get("rev"):
             cid = parse_int(f["rev"], 0)
             db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
@@ -5657,6 +5720,12 @@ def reseller_portal():
     ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:120]
     raw_rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
     srv_map_r = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+    now_t = int(time.time())
+    orange_by_base = {}
+    for rr in raw_rows:
+        _cs = (rr["client"] or "").strip()
+        if ((rr["carrier"] or "").strip().lower() != "mtn") and _cs.endswith(" · Orange"):
+            orange_by_base.setdefault(_cs[:-9], []).append(ts_of(rr["created"]))
     rows = []
     for rr in raw_rows:
         rd = dict(rr)
@@ -5664,8 +5733,26 @@ def reseller_portal():
         sobj = srv_map_r.get(rd.get("server_id"))
         rd["is_vless_srv"] = bool(sobj and ((sobj["protocol"] if "protocol" in sobj.keys() else "") or "").lower() == "vless")
         rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
+        c_ts_r = ts_of(rd.get("created"))
+        rem_cancel = max(0, 300 - (now_t - c_ts_r)) if c_ts_r > 0 else 0
+        _cli_r = (rd.get("client") or "").strip()
+        _is_mtn_twin = False
+        if ((rd.get("carrier") or "").strip().lower() == "mtn") and _cli_r.endswith(" · MTN"):
+            for ot in orange_by_base.get(_cli_r[:-6], []):
+                if abs(ot - c_ts_r) <= 5:
+                    _is_mtn_twin = True
+                    break
+        rd["cancel_rem_sec"] = rem_cancel
+        rd["refund_gb"] = round(float(rd.get("gb") or 0) * max(1, int(rd.get("max_users") or 1)), 2)
+        rd["can_cancel_refund"] = bool(
+            rem_cancel > 0
+            and not _is_mtn_twin
+            and not rd.get("revoked")
+            and (rd.get("state") or "") not in ("revoque", "srvdel")
+            and int(rd.get("used") or 0) <= 1048576
+            and rd["refund_gb"] > 0
+        )
         rows.append(rd)
-    now_t = int(time.time())
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
     total_clients_used = 0.0
     low_clients = []
