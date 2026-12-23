@@ -1332,7 +1332,7 @@ def rank_all_relays(force=False, server_id=0):
             act = pr.get("active")
             eng = pr.get("engine") or ""
             load_pen = (int(act) * 25.0) if act is not None else 30.0
-            eng_bonus = -15.0 if eng in ("node-turbo-v3", "go-native") else 0.0
+            eng_bonus = -25.0 if eng == "node-turbo-v4" else (-15.0 if eng in ("node-turbo-v3", "go-native") else 0.0)
             pr["score"] = max(1.0, round(ms + load_pen + eng_bonus, 1))
             pr["grade"] = "fast" if ms < 400 else ("medium" if ms < 850 else "slow")
         else:
@@ -2344,9 +2344,17 @@ def api_vps_npv_sync():
             if not r_hit:
                 continue
             ips_raw = info.get("ips") if isinstance(info, dict) else []
-            clean_ips = [re.sub(r"[^0-9a-fA-F:.]", "", str(x))[:45] for x in (ips_raw or []) if str(x).strip()][:8]
-            cnt_ips = parse_int(info.get("count") if isinstance(info, dict) else len(clean_ips), len(clean_ips), 2, 99)
+            # Ignore les IPs d'infrastructure Google Cloud Run (34.* / 35.*) lors des bascules port 8081/8082
+            clean_ips = [
+                ip_c for ip_c in (
+                    re.sub(r"[^0-9a-fA-F:.]", "", str(x))[:45] for x in (ips_raw or []) if str(x).strip()
+                )
+                if ip_c and not ip_c.startswith(("127.", "::1", "34.", "35."))
+            ][:8]
             max_ip_v = parse_int(info.get("max_ip") if isinstance(info, dict) else 1, 1, 1, 50)
+            if len(clean_ips) <= max_ip_v:
+                continue
+            cnt_ips = len(clean_ips)
             ts_v = parse_int(info.get("ts") if isinstance(info, dict) else now_ts, now_ts)
             alert_payload = json.dumps({
                 "ips": clean_ips,
