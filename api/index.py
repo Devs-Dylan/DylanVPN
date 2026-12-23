@@ -3952,7 +3952,7 @@ def configs():
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,admin_id,link_token) "
                         "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s)",
-                        (hwid, mtn_srv["id"], mtn_srv["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, lbl_m, code_m, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, _aid_c, tok_m),
+                        (hwid, mtn_srv["id"], mtn_srv["name"], now_sec(), exp_s, 1.0, down_m, up_m, plan_name or "Bonus MTN 1 Go", lbl_m, code_m, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, _aid_c, tok_m),
                     )
             if hwid:
                 device(hwid)
@@ -3960,7 +3960,7 @@ def configs():
             newlink = base_url() + "c/" + created_codes[0][1]
             new_vless = created_codes[0][2] or None
             b_lbl = f" + {bs['name']}" if bs else ""
-            m_lbl = " + Bonus MTN" if mtn_srv else ""
+            m_lbl = " + Bonus MTN 1 Go" if mtn_srv else ""
             n_lbl = " [NPV]" if npv_mode else ""
             g_lbl = f"👥 {group_name} · " if group_name else ("🎁 " if is_bcast else "")
             audit("Code(s) généré(s)", f"{g_lbl}{qty}x {cname or new}{n_lbl}", f"{s['name']}{b_lbl}{m_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
@@ -5928,19 +5928,8 @@ def reseller_portal():
                 used_b = int(cur["used"] or 0)
                 cli_s = (cur["client"] or "").strip()
                 car_s = (cur["carrier"] or "").strip().lower()
-                is_free_mtn_twin = False
-                if car_s == "mtn" and cli_s.endswith(" · MTN"):
-                    base_p = cli_s[:-6]
-                    twins = query_all(
-                        "SELECT id, created FROM configs WHERE reseller_id=%s AND id!=%s AND LOWER(COALESCE(carrier,''))!='mtn' AND client=%s",
-                        (res["id"], cid, f"{base_p} · Orange"),
-                    )
-                    for tw in twins:
-                        if abs(ts_of(tw["created"]) - c_ts) <= 5:
-                            is_free_mtn_twin = True
-                            break
-                if is_free_mtn_twin:
-                    err = "Ce fichier est un Bonus MTN gratuit : annulez le forfait Orange associé pour récupérer vos Go."
+                if car_s == "mtn":
+                    err = "Les fichiers Bonus MTN (1 Go gratuit) ne débitent pas votre crédit : annulez le forfait Orange associé pour récupérer vos Go."
                 elif age_sec > 300:
                     err = "Délai d'annulation dépassé (maximum 5 minutes après la création)."
                 elif used_b > 1048576:
@@ -6008,9 +5997,11 @@ def reseller_portal():
         if f.get("addgb"):
             cid = parse_int(f["addgb"], 0)
             g_add = max(0.0, parse_float(f.get("gbv"), 0.0))
-            cur = query_one("SELECT max_users, quota_mode FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            cur = query_one("SELECT max_users, quota_mode, carrier FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            if cur and g_add > 0:
+            if cur and ((cur["carrier"] or "").strip().lower() == "mtn"):
+                err = "Le Bonus MTN est plafonné à 1 Go gratuit (non rechargeable côté revendeur)."
+            elif cur and g_add > 0:
                 cost_gb = g_add * int(cur["max_users"] or 1) if (cur["quota_mode"] or "common") == "individual" else g_add
                 if cost_gb > rem_gb:
                     err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
@@ -6104,9 +6095,11 @@ def reseller_portal():
             qmode = "individual"
             npv_mode = (carrier_mode == "npv") or (bool(f.get("npv_mode")) and carrier_mode != "mtn")
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
+            if carrier_mode == "mtn":
+                gb = 1.0  # Bonus MTN toujours 1 Go gratuit (0 Go débité du crédit revendeur)
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = gb * nusers * qty
+            cost_gb = 0.0 if carrier_mode == "mtn" else (gb * nusers * qty)
             all_best = pick_best_servers(limit=10, ensure_fresh=True)
             if npv_mode:
                 vless_pool = [x for x in all_best if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
@@ -6171,14 +6164,15 @@ def reseller_portal():
                         db().execute(
                             "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
                             "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s,%s)",
-                            (hwid_r, mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, gb, plan_lbl, f"{base_c} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
+                            (hwid_r, mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, 1.0, "Bonus MTN 1 Go", f"{base_c} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
                         )
                     if idx == 0:
                         first_code, first_tok, first_vless, first_mtn = code_i, tok_i, v_uri or None, code_m
                 if hwid_r:
                     device(hwid_r)
-                db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
-                audit("Vente revendeur", res["username"], f"{qty}x {cname or first_code}{' [NPV]' if npv_mode else ''}{' · ' + hwid_r if hwid_r else ''} · {gb} Go · {days}j {hours}h {minutes}m")
+                if cost_gb > 0:
+                    db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
+                audit("Vente revendeur", res["username"], f"{qty}x {cname or first_code}{' [NPV]' if npv_mode else (' [Bonus MTN 1 Go · 0 Go débité]' if carrier_mode == 'mtn' else '')}{' · ' + hwid_r if hwid_r else ''} · {gb} Go · {days}j {hours}h {minutes}m")
                 db().commit()
                 res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
                 new_code = first_code
@@ -6207,18 +6201,12 @@ def reseller_portal():
         rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
         c_ts_r = ts_of(rd.get("created"))
         rem_cancel = max(0, 300 - (now_t - c_ts_r)) if c_ts_r > 0 else 0
-        _cli_r = (rd.get("client") or "").strip()
-        _is_mtn_twin = False
-        if ((rd.get("carrier") or "").strip().lower() == "mtn") and _cli_r.endswith(" · MTN"):
-            for ot in orange_by_base.get(_cli_r[:-6], []):
-                if abs(ot - c_ts_r) <= 5:
-                    _is_mtn_twin = True
-                    break
+        _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn")
         rd["cancel_rem_sec"] = rem_cancel
-        rd["refund_gb"] = round(float(rd.get("gb") or 0) * max(1, int(rd.get("max_users") or 1)), 2)
+        rd["refund_gb"] = 0.0 if _is_mtn_cfg else round(float(rd.get("gb") or 0) * max(1, int(rd.get("max_users") or 1)), 2)
         rd["can_cancel_refund"] = bool(
             rem_cancel > 0
-            and not _is_mtn_twin
+            and not _is_mtn_cfg
             and not rd.get("revoked")
             and (rd.get("state") or "") not in ("revoque", "srvdel")
             and int(rd.get("used") or 0) <= 1048576
@@ -6252,7 +6240,7 @@ def reseller_portal():
             if left_pct < 10.0:
                 low_clients.append({"name": r["client"] or r["code9"] or "Client", "pct": round(left_pct, 1)})
         c_day = to_cmr(r["created"])[:10]
-        if c_day in day_sales_gb:
+        if c_day in day_sales_gb and ((r.get("carrier") or "").strip().lower() != "mtn"):
             cost_row = gb_v * int(r["max_users"] or 1) if (r["quota_mode"] or "common") == "individual" else gb_v
             day_sales_gb[c_day] += cost_row
             day_sales_cnt[c_day] += 1
@@ -6620,7 +6608,7 @@ def orders():
                         db().execute(
                             "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
                             "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,'mtn',%s,%s)",
-                            (ord_row["hwid"], mtn_ord_srv["id"], mtn_ord_srv["name"], now_sec(), exp_s, gb, down_m, up_m, plan_name, f"{client_lbl} · MTN", gen_code9(), current_admin_id(), secrets.token_urlsafe(16)),
+                            (ord_row["hwid"], mtn_ord_srv["id"], mtn_ord_srv["name"], now_sec(), exp_s, 1.0, down_m, up_m, "Bonus MTN 1 Go", f"{client_lbl} · MTN", gen_code9(), current_admin_id(), secrets.token_urlsafe(16)),
                         )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = cfg_created["id"] if cfg_created else None

@@ -163,8 +163,8 @@
             <label>Opérateur / Type</label>
             <select id="rp-carrier" name="carrier_mode" onchange="toggleMtnOpt(true)">
               <option value="npv">📱 NPV Tunnel — Orange (lien vless://)</option>
-              <option value="orange">🟠 App Devs-Vpn — Orange (+ Bonus MTN)</option>
-              <option value="mtn">🟡 App Devs-Vpn — MTN uniquement</option>
+              <option value="orange">🟠 App Devs-Vpn — Orange (+ Bonus MTN 1 Go gratuit)</option>
+              <option value="mtn">🟡 App Devs-Vpn — Bonus MTN 1 Go gratuit (0 Go débité)</option>
             </select>
           </div>
           <div class="f"><label>Appareils max / Quantité</label>
@@ -192,7 +192,7 @@
         <div class="f" id="rp-opts-box" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
           <label id="rp-mtn-lbl" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
             <input type="checkbox" id="rp-mtn" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
-            🟡 Inclure Bonus MTN automatiquement (envoyé aussi sur le HWID)
+            🟡 Inclure Bonus MTN 1 Go gratuit (0 Go débité · envoyé aussi sur le HWID)
           </label>
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
             <input type="checkbox" id="rp-npv" name="npv_mode" value="1" onchange="syncNpvCheckbox()" style="width:auto;margin:0;accent-color:var(--ac)">
@@ -260,7 +260,7 @@
     </div>
     {% endif %}
     {% if new_mtn_code %}
-    <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">🟡 Code Bonus MTN :</p><div class="res"><span class="mono" style="font-size:16px">{{ new_mtn_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_mtn_code }}" onclick="cp(this)">Copier MTN</button></div></div>
+    <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">🟡 Code Bonus MTN (1 Go gratuit) :</p><div class="res"><span class="mono" style="font-size:16px">{{ new_mtn_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_mtn_code }}" onclick="cp(this)">Copier MTN</button></div></div>
     {% endif %}
   </div>
   {% endif %}
@@ -403,8 +403,8 @@
     const npvIdWrap = document.getElementById("rp-npvid-wrap");
     const hwidWrap = document.getElementById("rp-hwid-wrap");
     const btn = document.getElementById("rp-submit-btn");
-    if(mtnLbl) mtnLbl.style.display = isNpv ? "none" : "inline-flex";
-    if(mtnChk && isNpv) mtnChk.checked = false;
+    if(mtnLbl) mtnLbl.style.display = (isNpv || isMtn) ? "none" : "inline-flex";
+    if(mtnChk && (isNpv || isMtn)) mtnChk.checked = false;
     if(npvChk) npvChk.checked = isNpv;
     if(relBox) relBox.style.display = isMtn ? "none" : "block";
     if(npvIdWrap) npvIdWrap.style.display = isNpv ? "block" : "none";
@@ -413,11 +413,12 @@
       if(isNpv){
         btn.textContent = "📱 Générer le lien NPV Tunnel (vless://)";
       } else if(isMtn){
-        btn.textContent = "🟡 Générer la configuration MTN (SSH-WS)";
+        btn.textContent = "🟡 Générer le Bonus MTN (1 Go gratuit · 0 Go débité)";
       } else {
-        btn.textContent = "🟠 Générer la configuration Devs-Vpn (Orange + MTN)";
+        btn.textContent = "🟠 Générer la configuration Devs-Vpn (Orange + Bonus MTN 1 Go)";
       }
     }
+    calcCost();
     if(savePref){
       try { localStorage.setItem("rp_last_mode", mode); } catch(e) {}
     }
@@ -431,7 +432,10 @@
     }
   }
   function calcCost(){
-    const gb = Math.max(0, parseFloat(document.getElementById("rp-gb").value || "0"));
+    const mode = (document.getElementById("rp-carrier")?.value || "orange");
+    const isMtn = (mode === "mtn");
+    const gbEl = document.getElementById("rp-gb");
+    const gb = isMtn ? 1.0 : Math.max(0, parseFloat(gbEl.value || "0"));
     const hwid = (document.getElementById("rp-hwid").value || "").trim();
     const uEl = document.getElementById("rp-users");
     const qEl = document.getElementById("rp-qty");
@@ -439,10 +443,10 @@
     const qty = hwid ? 1 : Math.max(1, parseInt(qEl.value || "1", 10));
     uEl.disabled = !!hwid;
     qEl.disabled = !!hwid;
-    const cost = gb * users * qty;
+    const cost = isMtn ? 0.0 : (gb * users * qty);
     const after = REM_GB - cost;
     const box = document.getElementById("rp-cost-box");
-    document.getElementById("rp-cost-val").textContent = cost.toFixed(1) + " Go";
+    document.getElementById("rp-cost-val").textContent = isMtn ? "0.0 Go (Bonus MTN 1 Go gratuit)" : (cost.toFixed(1) + " Go");
     if(after < 0){
       box.classList.add("bad");
       document.getElementById("rp-after-val").innerHTML = "Crédit insuffisant (manque <b class='mono'>" + Math.abs(after).toFixed(1) + " Go</b>)";
