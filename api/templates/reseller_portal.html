@@ -160,9 +160,10 @@
           <div class="f"><label>Quota (Go · débité de votre solde)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
           <div class="f">
             <label>Opérateur / Type</label>
-            <select id="rp-carrier" name="carrier_mode" onchange="toggleMtnOpt()">
-              <option value="orange">🟠 Orange (VLESS · 7 relais)</option>
-              <option value="mtn">🟡 MTN uniquement (SSH-WS)</option>
+            <select id="rp-carrier" name="carrier_mode" onchange="toggleMtnOpt(true)">
+              <option value="npv">📱 NPV Tunnel — Orange (lien vless://)</option>
+              <option value="orange">🟠 App Devs-Vpn — Orange (+ Bonus MTN)</option>
+              <option value="mtn">🟡 App Devs-Vpn — MTN uniquement</option>
             </select>
           </div>
           <div class="f"><label>Appareils max / Quantité</label>
@@ -188,12 +189,12 @@
           <div class="m" id="rp-rk-hint" style="margin-top:4px;font-size:11.5px">Test automatique des relais…</div>
         </div>
         <div class="f" id="rp-opts-box" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
-          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
+          <label id="rp-mtn-lbl" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
             <input type="checkbox" id="rp-mtn" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
             🟡 Inclure Bonus MTN automatiquement (envoyé aussi sur le HWID)
           </label>
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:13px">
-            <input type="checkbox" id="rp-npv" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
+            <input type="checkbox" id="rp-npv" name="npv_mode" value="1" onchange="syncNpvCheckbox()" style="width:auto;margin:0;accent-color:var(--ac)">
             📱 Mode NPV Tunnel (génère un lien <span class="mono">vless://</span> contrôlé par le VPS)
           </label>
         </div>
@@ -201,7 +202,7 @@
           <span>Coût débité : <b id="rp-cost-val" class="mono">10.0 Go</b></span>
           <span class="m" id="rp-after-val">Solde après vente : <b class="mono">{{ '%.1f'|format([rem_gb - 10, 0]|max) }} Go</b></span>
         </div>
-        <button class="btn full">Générer la configuration client</button>
+        <button id="rp-submit-btn" class="btn full">📱 Générer le lien NPV Tunnel (vless://)</button>
       </form>
       {% if err %}<p class="err" style="margin-top:10px">{{ err }}</p>{% endif %}
     </div>
@@ -227,25 +228,37 @@
   </div>
 
   <!-- Nouveau code généré -->
-  {% if new_code %}
-  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or '3j') ~ "\n• Code Orange : " ~ (new_code|fcode) ~ (("\n• Code Bonus MTN : " ~ (new_mtn_code|fcode)) if new_mtn_code else "") ~ (("\n• Lien NPV Tunnel :\n" ~ new_vless) if new_vless else "") ~ "\n• Lien portail : " ~ new_link %}
-  <div class="card" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(15,23,42,.9))">
+  {% if new_code or new_vless %}
+  {% set wa_text = "Voici votre accès " ~ sc.site_brand ~ " :\n• Client : " ~ (new_client or 'Client') ~ "\n• Forfait : " ~ ('%g'|format(new_gb or 0)) ~ " Go / " ~ (new_days or '3j') ~ (("\n• Lien NPV Tunnel :\n" ~ new_vless) if new_vless else "") ~ (("\n• Code Orange : " ~ (new_code|fcode)) if new_code else "") ~ (("\n• Code Bonus MTN : " ~ (new_mtn_code|fcode)) if new_mtn_code else "") ~ (("\n• Lien portail : " ~ new_link) if new_link else "") %}
+  <div id="rp-result-card" class="card" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(15,23,42,.9))">
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
-      <h2 style="color:var(--ok);margin:0">✅ Code client généré avec succès</h2>
+      <h2 style="color:var(--ok);margin:0">{{ '✅ Lien NPV Tunnel (vless://) généré avec succès' if new_vless else '✅ Code client généré avec succès' }}</h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="ib" style="background:rgba(37,211,102,.15);border-color:rgba(37,211,102,.4);color:#86efac;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ wa_text|urlencode }}">WhatsApp</a>
-        <a class="ib" style="background:rgba(0,136,204,.15);border-color:rgba(0,136,204,.4);color:#7dd3fc;text-decoration:none" target="_blank" rel="noopener" href="https://t.me/share/url?url={{ new_link|urlencode }}&text={{ wa_text|urlencode }}">Telegram</a>
+        <a class="ib" style="background:rgba(0,136,204,.15);border-color:rgba(0,136,204,.4);color:#7dd3fc;text-decoration:none" target="_blank" rel="noopener" href="https://t.me/share/url?url={{ (new_link or '')|urlencode }}&text={{ wa_text|urlencode }}">Telegram</a>
       </div>
     </div>
+    {% if new_vless_list and new_vless_list|length > 1 %}
+    <div style="margin-bottom:12px">
+      <p class="m" style="margin:0 0 6px">📱 {{ new_vless_list|length }} liens NPV Tunnel (<span class="mono">vless://</span>) générés :</p>
+      {% for v_lbl, v_u in new_vless_list %}
+      <div class="res" style="margin-bottom:6px"><span class="mono" style="font-size:11.5px;word-break:break-all"><b>{{ v_lbl }}</b> : {{ v_u }}</span><button type="button" class="ib" data-c="{{ v_u }}" onclick="cp(this)">Copier vless://</button></div>
+      {% endfor %}
+    </div>
+    {% elif new_vless %}
+    <div style="margin-bottom:12px;padding:10px 12px;border-radius:12px;background:rgba(14,165,233,.12);border:1px solid rgba(56,189,248,.45)">
+      <p class="m" style="margin:0 0 6px;color:#7dd3fc"><b>📱 Lien NPV Tunnel (<span class="mono">vless://</span>) — actif sur VPS dans &lt; 20 s :</b></p>
+      <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" style="background:rgba(14,165,233,.25);border-color:#38bdf8;color:#fff" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
+    </div>
+    {% endif %}
+    {% if new_code %}
     <div class="grid g2" style="gap:12px">
       <div><p class="m" style="margin:0 0 6px">Code d'activation :</p><div class="res"><span class="mono" style="font-size:18px">{{ new_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_code }}" onclick="cp(this)">Copier</button></div></div>
       <div><p class="m" style="margin:0 0 6px">Lien portail client :</p><div class="res"><span class="mono">{{ new_link }}</span><button type="button" class="ib" data-c="{{ new_link }}" onclick="cp(this)">Copier</button></div></div>
     </div>
+    {% endif %}
     {% if new_mtn_code %}
     <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">🟡 Code Bonus MTN :</p><div class="res"><span class="mono" style="font-size:16px">{{ new_mtn_code|fcode }}</span><button type="button" class="ib" data-c="{{ new_mtn_code }}" onclick="cp(this)">Copier MTN</button></div></div>
-    {% endif %}
-    {% if new_vless %}
-    <div style="margin-top:10px"><p class="m" style="margin:0 0 6px">📱 Lien NPV Tunnel (<span class="mono">vless://</span>) :</p><div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div></div>
     {% endif %}
   </div>
   {% endif %}
@@ -288,7 +301,8 @@
             <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">
-                {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+                {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>
+                {% elif r.is_vless_srv and st not in ('revoque','srvdel') %}<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" name="enable_npv" value="{{ r.id }}" title="Générer un lien vless:// NPV gratuitement (0 Go débité)">📱 +NPV</button></form>{% endif %}
                 {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
@@ -363,9 +377,40 @@
     }).join("");
     el.innerHTML = '<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
   }
-  function toggleMtnOpt(){
-    const isMtn = (document.getElementById("rp-carrier").value === "mtn");
+  function toggleMtnOpt(savePref){
+    const mode = document.getElementById("rp-carrier").value;
+    const isMtn = (mode === "mtn");
+    const isNpv = (mode === "npv");
     document.getElementById("rp-opts-box").style.display = isMtn ? "none" : "flex";
+    const mtnLbl = document.getElementById("rp-mtn-lbl");
+    const mtnChk = document.getElementById("rp-mtn");
+    const npvChk = document.getElementById("rp-npv");
+    const relBox = document.getElementById("rp-relay-box");
+    const btn = document.getElementById("rp-submit-btn");
+    if(mtnLbl) mtnLbl.style.display = isNpv ? "none" : "inline-flex";
+    if(mtnChk && isNpv) mtnChk.checked = false;
+    if(npvChk) npvChk.checked = isNpv;
+    if(relBox) relBox.style.display = isMtn ? "none" : "block";
+    if(btn){
+      if(isNpv){
+        btn.textContent = "📱 Générer le lien NPV Tunnel (vless://)";
+      } else if(isMtn){
+        btn.textContent = "🟡 Générer la configuration MTN (SSH-WS)";
+      } else {
+        btn.textContent = "🟠 Générer la configuration Devs-Vpn (Orange + MTN)";
+      }
+    }
+    if(savePref){
+      try { localStorage.setItem("rp_last_mode", mode); } catch(e) {}
+    }
+  }
+  function syncNpvCheckbox(){
+    const npvChk = document.getElementById("rp-npv");
+    const sel = document.getElementById("rp-carrier");
+    if(sel && sel.value !== "mtn"){
+      sel.value = (npvChk && npvChk.checked) ? "npv" : "orange";
+      toggleMtnOpt(true);
+    }
   }
   function calcCost(){
     const gb = Math.max(0, parseFloat(document.getElementById("rp-gb").value || "0"));
@@ -474,6 +519,18 @@
         if(btn){ btn.disabled = false; btn.textContent = "🔄 Retester"; }
       });
   }
+  (function(){
+    try {
+      var saved = localStorage.getItem("rp_last_mode");
+      var sel = document.getElementById("rp-carrier");
+      if(sel && (saved === "npv" || saved === "orange" || saved === "mtn")){
+        sel.value = saved;
+      }
+    } catch(e) {}
+    toggleMtnOpt(false);
+    var rc = document.getElementById("rp-result-card");
+    if(rc) rc.scrollIntoView({behavior:"smooth", block:"center"});
+  })();
   drawSalesChart();
   drawTopChart();
   calcCost();

@@ -5312,8 +5312,10 @@ def reseller_logout():
 @app.route("/reseller", methods=["GET", "POST"])
 @reseller_required
 def reseller_portal():
+    _ensure_config_admin_col()
     res = g.reseller
     err = ok_msg = new_code = new_link = new_vless = new_mtn_code = new_client = new_gb = new_days = None
+    new_vless_list = []
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
@@ -5383,6 +5385,41 @@ def reseller_portal():
                 audit("Revendeur reset appareil", res["username"], f"ID {cid}")
                 db().commit()
                 return redirect(url_for("reseller_portal", msg="Appareils réinitialisés. Le client peut se reconnecter."))
+        if f.get("enable_npv"):
+            cid = parse_int(f["enable_npv"], 0)
+            cur = query_one("SELECT * FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur and not cur["revoked"] and (cur["state"] or "") not in ("revoque", "srvdel"):
+                srv_cur = query_one("SELECT * FROM servers WHERE id=%s", (cur["server_id"],))
+                if not srv_cur or ((srv_cur["protocol"] if "protocol" in srv_cur.keys() else "") or "").lower() != "vless":
+                    srv_cur = query_one(
+                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' "
+                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                    )
+                if srv_cur:
+                    cu_ex = ((cur["client_uuid"] if "client_uuid" in cur.keys() else "") or "").strip() or str(uuid.uuid4())
+                    rh_ex = _clean_relay_host((cur["relay_host"] if "relay_host" in cur.keys() else "") or "")
+                    if not rh_ex:
+                        try:
+                            rh_ex = _clean_relay_host(rank_all_relays(force=False, server_id=int(srv_cur["id"])).get("best") or "")
+                        except Exception:
+                            rh_ex = ""
+                    db().execute(
+                        "UPDATE configs SET server_id=%s, server_name=%s, client_uuid=%s, relay_host=%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s",
+                        (srv_cur["id"], srv_cur["name"], cu_ex, rh_ex, cid, res["id"]),
+                    )
+                    audit("Revendeur activation NPV", res["username"], f"ID {cid} · {cur['client'] or cur['code9']} · {rh_ex or 'auto'}")
+                    db().commit()
+                    v_ex = build_npv_vless_uri(srv_cur, cu_ex, cid=cid, label=cur["client"] or f"DevsVpn-NPV-{cid}", relay_host=rh_ex)
+                    new_code = cur["code9"]
+                    new_link = base_url() + "c/" + (cur["link_token"] or "")
+                    new_vless = v_ex
+                    new_vless_list = [(cur["client"] or f"Client #{cid}", v_ex)]
+                    new_client = cur["client"] or res["display_name"]
+                    new_gb = cur["gb"] or 0
+                    new_days = cur["expires"] or ""
+                    ok_msg = f"Lien NPV Tunnel (vless://) activé gratuitement pour {new_client} !"
+                else:
+                    err = "Aucun serveur VLESS actif disponible pour activer NPV."
         if not err and "gb" in f:
             cname = (f.get("client") or "").strip()[:60]
             hwid_r = (f.get("hwid") or "").strip().upper()
@@ -5397,13 +5434,18 @@ def reseller_portal():
             plan_lbl = (f.get("plan_name") or "").strip()[:60]
             carrier_mode = (f.get("carrier_mode") or "orange").strip().lower()
             qmode = "individual"
-            npv_mode = bool(f.get("npv_mode")) and carrier_mode != "mtn"
-            include_mtn = bool(f.get("include_mtn")) and carrier_mode != "mtn" and not npv_mode
+            npv_mode = (carrier_mode == "npv") or (bool(f.get("npv_mode")) and carrier_mode != "mtn")
+            include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = gb * nusers * qty
             all_best = pick_best_servers(limit=10, ensure_fresh=True)
-            if carrier_mode == "mtn":
+            if npv_mode:
+                vless_pool = [x for x in all_best if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
+                if not vless_pool:
+                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
+                pick_pool = vless_pool
+            elif carrier_mode == "mtn":
                 pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
             else:
                 orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
@@ -5413,7 +5455,7 @@ def reseller_portal():
             if hwid_r and not HWID_RE.match(hwid_r):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
             elif not srv:
-                err = "Aucun serveur actif disponible pour cet opérateur. Contactez l'administrateur."
+                err = "Aucun serveur VLESS actif disponible pour NPV Tunnel. Contactez l'administrateur." if npv_mode else "Aucun serveur actif disponible pour cet opérateur. Contactez l'administrateur."
             elif cur_cnt + qty > int(res["max_codes"] or 100):
                 err = f"Limite maximale de codes atteinte ({cur_cnt}/{res['max_codes'] or 100})."
             elif cost_gb > rem_gb + 1e-6:
@@ -5452,6 +5494,8 @@ def reseller_portal():
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0
                     v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}", relay_host=picked_relay_r) if c_uuid_i else ""
+                    if v_uri:
+                        new_vless_list.append((lbl_i or f"NPV #{cid_new}", v_uri))
                     code_m = None
                     if mtn_srv_r:
                         code_m = gen_code9()
@@ -5477,7 +5521,7 @@ def reseller_portal():
                 new_gb = gb
                 new_days = f"{days}j" + (f" {hours}h" if hours else "") + (f" {minutes}m" if minutes else "")
 
-    ok_msg = (request.args.get("msg") or "").strip()[:120]
+    ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:120]
     raw_rows = query_all("SELECT * FROM configs WHERE reseller_id=%s ORDER BY id DESC LIMIT 300", (res["id"],))
     srv_map_r = {s["id"]: s for s in query_all("SELECT * FROM servers")}
     rows = []
@@ -5485,6 +5529,7 @@ def reseller_portal():
         rd = dict(rr)
         cu = (rd.get("client_uuid") or "").strip()
         sobj = srv_map_r.get(rd.get("server_id"))
+        rd["is_vless_srv"] = bool(sobj and ((sobj["protocol"] if "protocol" in sobj.keys() else "") or "").lower() == "vless")
         rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
         rows.append(rd)
     now_t = int(time.time())
@@ -5556,7 +5601,7 @@ def reseller_portal():
         revoked_cnt=revoked_cnt, online_cnt=online_cnt,
         total_clients_used=total_clients_used,
         daily_sales=daily_sales, top_clients=top_clients, low_clients=low_clients,
-        err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link, new_vless=new_vless, new_mtn_code=new_mtn_code,
+        err=err, ok_msg=ok_msg, new_code=new_code, new_link=new_link, new_vless=new_vless, new_vless_list=new_vless_list, new_mtn_code=new_mtn_code,
         new_client=new_client, new_gb=new_gb, new_days=new_days, base=base_url(),
     )
 
