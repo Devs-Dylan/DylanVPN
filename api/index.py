@@ -3270,10 +3270,54 @@ def configs():
         return False
 
     new = err = newlink = new_vless = None
+    new_vless_list = []
+    npv_ok_cid = parse_int(request.args.get("npv_ok"), 0)
+    if npv_ok_cid and _can_manage_cfg(npv_ok_cid):
+        _rc_ok = query_one("SELECT * FROM configs WHERE id=%s", (npv_ok_cid,))
+        if _rc_ok and (_rc_ok["client_uuid"] or "").strip():
+            _s_ok = query_one("SELECT * FROM servers WHERE id=%s", (_rc_ok["server_id"],))
+            if _s_ok:
+                _v_ok = build_npv_vless_uri(
+                    _s_ok, _rc_ok["client_uuid"], cid=_rc_ok["id"],
+                    label=_rc_ok["client"] or f"DevsVpn-NPV-{_rc_ok['id']}",
+                    relay_host=(_rc_ok["relay_host"] if "relay_host" in _rc_ok.keys() else "") or "",
+                )
+                if _v_ok:
+                    new = _rc_ok["code9"]
+                    newlink = base_url() + "c/" + (_rc_ok["link_token"] or "")
+                    new_vless = _v_ok
+                    new_vless_list = [(_rc_ok["client"] or f"NPV #{_rc_ok['id']}", _v_ok)]
     if request.method == "POST":
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
+        if f.get("enable_npv"):
+            cid_e = parse_int(f["enable_npv"], 0)
+            if cid_e and _can_manage_cfg(cid_e):
+                cur_e = query_one("SELECT * FROM configs WHERE id=%s", (cid_e,))
+                if cur_e and not cur_e["revoked"] and (cur_e["state"] or "") not in ("revoque", "srvdel"):
+                    srv_e = query_one("SELECT * FROM servers WHERE id=%s", (cur_e["server_id"],))
+                    if not srv_e or ((srv_e["protocol"] if "protocol" in srv_e.keys() else "") or "").lower() != "vless":
+                        srv_e = query_one(
+                            "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' "
+                            "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                        )
+                    if srv_e:
+                        cu_e = ((cur_e["client_uuid"] if "client_uuid" in cur_e.keys() else "") or "").strip() or str(uuid.uuid4())
+                        rh_e = _clean_relay_host((cur_e["relay_host"] if "relay_host" in cur_e.keys() else "") or "")
+                        if not rh_e:
+                            try:
+                                rh_e = _clean_relay_host(rank_all_relays(force=False, server_id=int(srv_e["id"])).get("best") or "")
+                            except Exception:
+                                rh_e = ""
+                        db().execute(
+                            "UPDATE configs SET server_id=%s, server_name=%s, client_uuid=%s, relay_host=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
+                            (srv_e["id"], srv_e["name"], cu_e, rh_e, cid_e),
+                        )
+                        audit("Activation NPV rapide", f"ID {cid_e} · {cur_e['client'] or cur_e['code9']}", rh_e or "auto")
+                        db().commit()
+                        return redirect(url_for("configs", npv_ok=cid_e))
+            return redirect(url_for("configs"))
         if f.get("bulk_action"):
             bact = f.get("bulk_action")
             ids = [parse_int(x, 0) for x in f.getlist("ids") if parse_int(x, 0) > 0 and _can_manage_cfg(parse_int(x, 0))]
@@ -3387,16 +3431,26 @@ def configs():
         nusers = parse_int(f.get("users") or 1, default=0, min_val=0)
         srv_choice = (f.get("server") or "auto").strip().lower()
         bsrv_choice = (f.get("backup_server") or "auto").strip().lower()
+        npv_req = bool(f.get("npv_mode"))
         s = None
         bs = None
         if srv_choice in ("", "auto"):
-            top2 = pick_best_servers(limit=2, ensure_fresh=True)
+            top_pool = pick_best_servers(limit=10, ensure_fresh=True)
+            if npv_req:
+                v_pool = [x for x in top_pool if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
+                if not v_pool:
+                    v_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
+                top2 = v_pool[:2]
+            else:
+                top2 = top_pool[:2]
             if top2:
                 s = top2[0]
                 if len(top2) > 1:
                     bs = top2[1]
         else:
             s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(srv_choice, 0),))
+            if npv_req and s and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() != "vless":
+                s = query_one("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1")
         if s:
             if bsrv_choice not in ("", "auto", "none"):
                 cand_b = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(bsrv_choice, 0),))
@@ -3429,7 +3483,7 @@ def configs():
         elif nusers < 1:
             err = "Nombre de personnes invalide"
         elif not s:
-            err = "Choisissez un serveur"
+            err = "Aucun serveur VLESS actif disponible pour le mode NPV Tunnel" if npv_req else "Choisissez un serveur"
         elif gb < 0:
             err = "Quota invalide"
         elif days < 0 or hours < 0 or minutes < 0 or seconds < 0:
@@ -3496,6 +3550,8 @@ def configs():
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
                 v_uri_i = build_npv_vless_uri(s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}", relay_host=picked_relay) if c_uuid_i else ""
+                if v_uri_i:
+                    new_vless_list.append((label_i or f"NPV #{cid_i}", v_uri_i))
                 created_codes.append((code_i, tok_i, v_uri_i))
                 if mtn_srv:
                     code_m = gen_code9()
@@ -3565,6 +3621,7 @@ def configs():
         bs_obj = resolve_backup_server(r, s_obj, srv_map=srv_map) if s_obj else None
         rd["resolved_backup_name"] = bs_obj["name"] if bs_obj else ""
         rd["effective_carrier"] = _clean_carrier(rd.get("carrier") or (s_obj["carrier"] if s_obj and "carrier" in s_obj.keys() else ""), allow_empty=True)
+        rd["is_vless_srv"] = bool(s_obj and ((s_obj["protocol"] if "protocol" in s_obj.keys() else "") or "").lower() == "vless")
         rd["npv_vless_uri"] = build_npv_vless_uri(s_obj, rd.get("client_uuid") or "", cid=rd["id"], label=rd.get("client") or rd.get("plan_name") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (s_obj and rd.get("client_uuid")) else ""
         rd["devsvpn_uri"] = (
             lock_v2(
@@ -3584,7 +3641,7 @@ def configs():
         rows.append(rd)
     return render_template(
         "configs.html", srv=srv, plans=plan_list, groups=group_list, rows=rows, new=new, err=err,
-        nowts=int(time.time()), newlink=newlink, new_vless=new_vless, base=base_url(),
+        nowts=int(time.time()), newlink=newlink, new_vless=new_vless, new_vless_list=new_vless_list, base=base_url(),
     )
 
 
@@ -4521,7 +4578,7 @@ def npv_users():
             gid = parse_int(f.get("group_id"), 0)
             grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
             srv_id_in = parse_int(f.get("server_id"), 0)
-            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE", (srv_id_in,)) if srv_id_in else None
+            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
             if not srv:
                 all_v = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
                 srv = all_v[0] if all_v else None

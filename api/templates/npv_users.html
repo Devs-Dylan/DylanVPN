@@ -126,7 +126,7 @@
 
   {% if new_vless %}
   {% set wa_npv = "Accès NPV Tunnel · " ~ (new_client or 'Client') ~ "\nLien à importer dans NPV Tunnel :\n" ~ new_vless %}
-  <div style="margin-top:16px;padding:14px;border-radius:14px;border:1px solid rgba(56,189,248,.45);background:rgba(14,165,233,.1)">
+  <div id="npv-gen-res" style="margin-top:16px;padding:14px;border-radius:14px;border:1px solid rgba(56,189,248,.45);background:rgba(14,165,233,.1)">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <b style="color:#7dd3fc">✅ Lien NPV Tunnel généré pour {{ new_client }} (actif sur VPS dans &lt; 20 s)</b>
       <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.4);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ wa_npv|urlencode }}">Partager WhatsApp</a>
@@ -326,6 +326,8 @@ function openNewNpvBox(){
 (function(){
   var box = document.getElementById('add-npv-box');
   if(box && !box.classList.contains('hide')) loadNpvRelays(true);
+  var nr = document.getElementById('npv-gen-res');
+  if(nr) nr.scrollIntoView({behavior:'smooth', block:'center'});
 })();
 </script>
 {% endblock %}

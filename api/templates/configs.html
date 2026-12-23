@@ -125,15 +125,28 @@
     <button class="btn full">Générer le(s) code(s)</button>
   </form>
   {% if err %}<p class="err">{{ err }}</p>{% endif %}
+  {% if new or new_vless %}
+  <div id="cfg-gen-res" style="margin-top:16px">
+  {% if new_vless_list and new_vless_list|length > 1 %}
+  <div style="margin-bottom:12px;padding:12px;border-radius:12px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.4)">
+    <p class="m" style="margin:0 0 8px;color:#7dd3fc"><b>📱 {{ new_vless_list|length }} liens NPV Tunnel (<span class="mono">vless://</span>) générés :</b></p>
+    {% for v_lbl, v_u in new_vless_list %}
+    <div class="res" style="margin-bottom:6px"><span class="mono" style="font-size:11.5px;word-break:break-all"><b>{{ v_lbl }}</b> : {{ v_u }}</span><button type="button" class="ib" data-c="{{ v_u }}" onclick="cp(this)">Copier vless://</button></div>
+    {% endfor %}
+  </div>
+  {% elif new_vless %}
+  <div style="margin-bottom:12px;padding:12px;border-radius:12px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.4)">
+    <p class="m" style="margin:0 0 6px;color:#7dd3fc"><b>📱 Lien NPV Tunnel (<span class="mono">vless://</span> — UUID dédié contrôlé par le VPS) :</b></p>
+    <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" style="background:rgba(14,165,233,.25);border-color:#38bdf8;color:#fff" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
+  </div>
+  {% endif %}
   {% if new %}
-  <p class="m" style="margin:16px 0 6px">Code généré :</p>
+  <p class="m" style="margin:12px 0 6px">Code généré :</p>
   <div class="res"><span class="mono" style="font-size:18px">{{ new|fcode }}</span><button type="button" class="ib" data-c="{{ new }}" onclick="cp(this)">Copier</button></div>
   <p class="m" style="margin:12px 0 6px">Portail client :</p>
   <div class="res"><span class="mono">{{ newlink }}</span><button type="button" class="ib" data-c="{{ newlink }}" onclick="cp(this)">Copier</button></div>
-  {% if new_vless %}
-  <p class="m" style="margin:12px 0 6px">📱 Lien NPV Tunnel (<span class="mono">vless://</span> — UUID dédié contrôlé par le VPS) :</p>
-  <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
   {% endif %}
+  </div>
   {% endif %}
 </div>
 
@@ -203,7 +216,8 @@
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
-            {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)" title="Copier le lien vless:// NPV Tunnel">vless://</button>{% endif %}
+            {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)" title="Copier le lien vless:// NPV Tunnel">vless://</button>
+            {% elif r.is_vless_srv and st not in ('revoque','srvdel') %}<form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" name="enable_npv" value="{{ r.id }}" title="Activer NPV Tunnel (vless://) sur cette config">📱 +NPV</button></form>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
             <div class="dd">
@@ -367,6 +381,8 @@ function openNewCfgBox(){
 (function(){
   var box = document.getElementById('addbox');
   if(box && !box.classList.contains('hide')) loadCfgRelays(true);
+  var gr = document.getElementById('cfg-gen-res');
+  if(gr) gr.scrollIntoView({behavior:'smooth', block:'center'});
 })();
 </script>
 {% endblock %}
