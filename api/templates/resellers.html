@@ -57,7 +57,7 @@
         <td>
           <b>{{ r.display_name or r.username }}</b>
           <div class="m mono">@{{ r.username }}{% if r.note %} · {{ r.note }}{% endif %}</div>
-          <div class="m">Créé le {{ r.created }}</div>
+          <div class="m">Créé le {{ r.created|cmr }}</div>
         </td>
         {% if is_superadmin() %}
         <td>

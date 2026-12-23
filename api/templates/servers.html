@@ -355,7 +355,7 @@
             {% for dv in s.online_devs %}
             <div style="padding:6px 10px;border-radius:10px;border:1px solid rgba(16,185,129,.28);background:var(--card2);font-size:12px">
               <b>{{ dv.client }}</b>{% if dv.group %} <span class="badge b-gold" style="padding:0 6px;font-size:10px">👥 {{ dv.group }}</span>{% endif %}
-              <div class="m mono" style="font-size:11px;margin-top:2px">{{ dv.model }}{% if dv.hwid %} · {{ dv.hwid }}{% endif %}{% if dv.last_seen %} · {{ dv.last_seen }}{% endif %}</div>
+              <div class="m mono" style="font-size:11px;margin-top:2px">{{ dv.model }}{% if dv.hwid %} · {{ dv.hwid }}{% endif %}{% if dv.last_seen %} · {{ dv.last_seen|cmr }}{% endif %}</div>
             </div>
             {% endfor %}
           </div>

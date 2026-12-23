@@ -55,7 +55,7 @@
         <div class="meta">
           <div><span>Version minimale</span><b>v{{ u.get('min_version', '1.4.0') }}</b></div>
           <div><span>Mise à jour</span><b>{{ 'Obligatoire' if u.get('force_update') else 'Recommandée' }}</b></div>
-          <div><span>Publiée</span><b>{{ u.get('updated_at', '—') }}</b></div>
+          <div><span>Publiée</span><b>{{ u.get('updated_at', '—')|cmr }}</b></div>
         </div>
         {% if u.get('sha256') %}
         <div class="sha">🛡️ SHA-256 : {{ u.get('sha256')[:16] }}…{{ u.get('sha256')[-8:] }}</div>

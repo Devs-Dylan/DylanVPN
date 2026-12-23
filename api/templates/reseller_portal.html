@@ -300,7 +300,7 @@
               <span>{{ (r.used or 0)|fmt }} / {{ '%g'|format(r.gb or 0) }} Go</span>
               {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
             </td>
-            <td class="mono" style="font-size:12.5px;white-space:nowrap">{{ r.expires or 'Illimitée' }}</td>
+            <td class="mono" style="font-size:12.5px;white-space:nowrap">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</td>
             <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
             <td style="text-align:right">
               <div class="rp-mini-act">

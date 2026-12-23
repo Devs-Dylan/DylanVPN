@@ -53,7 +53,7 @@
             {% endif %}
           </td>
           <td class="mono" style="font-size:12px">
-            {{ nm.expires }}<br><span class="m">🔀 {{ nm.relay_host }}</span>
+            {{ nm.expires|cmr }}<br><span class="m">🔀 {{ nm.relay_host }}</span>
           </td>
           <td>
             <span class="badge {{ {'actif':'b-ok','expire':'b-warn','quota':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(nm.state,'b-bad') }}">
@@ -89,7 +89,7 @@
           <a href="{{ url_for('hwid_lookup', hw_param=m.hwid) }}" class="mono" style="color:var(--ac);font-weight:700;text-decoration:none">{{ m.hwid }}</a>
           {% if m.is_online %}<span class="badge b-ok" style="padding:1px 7px;font-size:10.5px;margin-left:6px">🟢 En ligne</span>{% endif %}
           {% if m.banned %}<span class="badge b-bad" style="padding:1px 7px;font-size:10.5px;margin-left:4px">Banni</span>{% endif %}
-          <div class="m">{{ m.model or 'Appareil non identifié' }}{% if m.last_seen %} · Vu {{ m.last_seen }}{% endif %}</div>
+          <div class="m">{{ m.model or 'Appareil non identifié' }}{% if m.last_seen %} · Vu {{ m.last_seen|cmr }}{% endif %}</div>
         </td>
         <td class="m">{{ m.note or '—' }}</td>
         <td class="mono">{{ m.promo or '—' }}</td>
@@ -113,14 +113,14 @@
         <button type="button" class="ib" data-c="{{ profile.hwid }}" onclick="cp(this)">Copier</button>
         {% if profile.is_online %}<span class="badge b-ok">🟢 En ligne</span>{% else %}<span class="badge" style="background:rgba(148,163,184,.14);color:var(--mut)">⚪ Hors ligne</span>{% endif %}
         {% if d.banned %}<span class="badge b-bad">🚫 Banni</span>{% endif %}
-        {% if profile.is_suspended %}<span class="badge b-warn">⏳ Suspendu → {{ d.suspend_until }}</span>{% endif %}
+        {% if profile.is_suspended %}<span class="badge b-warn">⏳ Suspendu → {{ d.suspend_until|cmr }}</span>{% endif %}
       </div>
       <div class="m" style="font-size:13.5px">
         📱 <b>{{ profile.model }}</b>
         {% if d.note %} · <span style="color:var(--ac);font-weight:600">{{ d.note }}</span>{% endif %}
         · Promo : <span class="mono">{{ d.promo or '—' }}</span>
-        · Créé le <span class="mono">{{ d.created or '—' }}</span>
-        {% if profile.last_seen %} · Dernière activité : <span class="mono">{{ profile.last_seen }}</span>{% endif %}
+        · Créé le <span class="mono">{{ (d.created|cmr) if d.created else '—' }}</span>
+        {% if profile.last_seen %} · Dernière activité : <span class="mono">{{ profile.last_seen|cmr }}</span>{% endif %}
       </div>
       {% if d.device_message %}
       <div style="margin-top:8px;padding:7px 12px;border-radius:10px;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.32);font-size:13px;color:#e9d5ff">
@@ -222,7 +222,7 @@
             <span>{{ c.used|fmt }}{% if c.gb > 0 %} / {{ '%g'|format(c.gb) }} Go{% else %} / ∞{% endif %}</span>
             {% if c.gb > 0 %}<div class="m">Restant : {{ c.left|fmt }}</div>{% endif %}
           </td>
-          <td class="mono" style="font-size:12.5px">{{ c.expires }}</td>
+          <td class="mono" style="font-size:12.5px">{{ c.expires|cmr }}</td>
           <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(c.state,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(c.state, c.state) }}</span></td>
           <td style="text-align:right"><a class="ib" href="{{ url_for('edit_config', cid=c.id) }}">Éditer</a></td>
         </tr>
@@ -244,7 +244,7 @@
         {% for g in profile.groups %}
         <tr>
           <td><b>{{ g.name }}</b>{% if g.note %}<div class="m">{{ g.note }}</div>{% endif %}</td>
-          <td class="m mono">{{ g.added_at }}</td>
+          <td class="m mono">{{ g.added_at|cmr }}</td>
           <td style="text-align:right"><a class="ib" href="{{ url_for('groups', edit=g.id) }}">Voir</a></td>
         </tr>
         {% else %}
@@ -262,7 +262,7 @@
         {% for s in profile.sessions %}
         <tr>
           <td><b>{{ s.client }}</b><div class="m">{{ s.server_name }}</div></td>
-          <td class="m">{{ s.model }}<div class="mono">{{ s.last_seen }}</div></td>
+          <td class="m">{{ s.model }}<div class="mono">{{ s.last_seen|cmr }}</div></td>
           <td><span class="badge {{ 'b-ok' if s.online else '' }}">{{ '🟢 En ligne' if s.online else 'Hors ligne' }}</span></td>
         </tr>
         {% else %}
@@ -282,9 +282,9 @@
       <tbody>
         {% for tc in profile.codes %}
         <tr>
-          <td class="mono">{{ tc.code }}<div class="m">{{ tc.note or tc.created }}</div></td>
+          <td class="mono">{{ tc.code }}<div class="m">{{ tc.note or (tc.created|cmr) }}</div></td>
           <td>{{ tc.mb }} Mo</td>
-          <td><span class="badge {{ 'b-ok' if not tc.used_at else 'b-gold' }}">{{ 'Disponible' if not tc.used_at else ('Utilisé ' ~ tc.used_at) }}</span></td>
+          <td><span class="badge {{ 'b-ok' if not tc.used_at else 'b-gold' }}">{{ 'Disponible' if not tc.used_at else ('Utilisé ' ~ (tc.used_at|cmr)) }}</span></td>
         </tr>
         {% else %}
         <tr><td colspan="3" class="empty">Aucune recharge.</td></tr>
@@ -301,7 +301,7 @@
       <tbody>
         {% for o in profile.orders %}
         <tr>
-          <td><b>{{ o.plan_name or 'Forfait' }}</b> · {{ o.amount }}<div class="m mono">{{ o.created }}</div></td>
+          <td><b>{{ o.plan_name or 'Forfait' }}</b> · {{ o.amount }}<div class="m mono">{{ o.created|cmr }}</div></td>
           <td class="m">{{ o.payment_method }} · {{ o.sender_phone }}</td>
           <td><span class="badge {{ {'approved':'b-ok','pending':'b-warn','rejected':'b-bad'}.get(o.status,'') }}">{{ o.status }}</span></td>
         </tr>
@@ -323,7 +323,7 @@
     <tbody>
       {% for a in profile.audits %}
       <tr>
-        <td class="m mono" style="white-space:nowrap">{{ a.created }}</td>
+        <td class="m mono" style="white-space:nowrap">{{ a.created|cmr }}</td>
         <td><b>{{ a.action }}</b></td>
         <td class="m">{{ a.target }}{% if a.detail %} · {{ a.detail }}{% endif %}</td>
       </tr>

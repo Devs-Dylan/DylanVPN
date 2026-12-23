@@ -106,7 +106,7 @@
     {% if next_page %}<input type="hidden" name="next" value="{{ next_page }}">{% endif %}
 
     <div class="card" style="background:var(--card2);margin:10px 0 16px">
-      <h2 style="margin-bottom:8px">Durée du compte (Expiration actuelle : <span class="mono">{{ r.expires or 'Illimitée' }}</span>)</h2>
+      <h2 style="margin-bottom:8px">Durée du compte (Expiration actuelle : <span class="mono">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</span> <span class="m" style="font-size:11px">CMR</span>)</h2>
       <p class="m" style="margin:0 0 12px">Temps restant actuel : <b>{{ rem[0] }}j {{ rem[1] }}h {{ rem[2] }}m {{ rem[3] }}s</b></p>
       <div class="f">
         <label>Action sur la durée</label>

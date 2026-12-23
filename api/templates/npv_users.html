@@ -202,7 +202,7 @@
             <div><b>{{ (r.used or 0)|fmt }}</b> <span class="m">· Illimité</span></div>
           {% endif %}
         </td>
-        <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
+        <td class="mono" style="font-size:12.5px">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</td>
         <td>
           {% if summary.global_blocked and st == 'actif' %}
             <span class="badge b-bad">🔒 Bloqué (global)</span>

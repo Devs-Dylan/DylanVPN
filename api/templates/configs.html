@@ -214,7 +214,7 @@
           {% endif %}
           {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
         </td>
-        <td class="mono" style="font-size:12.5px">{{ r.expires or 'Illimitée' }}</td>
+        <td class="mono" style="font-size:12.5px">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</td>
         <td><span class="badge {{ {'actif':'b-ok','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','expire':'Expiré','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">

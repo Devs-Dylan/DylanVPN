@@ -279,6 +279,37 @@ def query_all(sql, params=()):
     return db().execute(sql, params).fetchall()
 
 
+TZ_CMR = timezone(timedelta(hours=1))
+
+
+def to_cmr(val):
+    """Convertit un timestamp ou une date UTC (stockée en base) en heure du Cameroun (WAT, UTC+1)."""
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if not s or s in ("Illimitée", "—", "-"):
+        return s
+    if isinstance(val, (int, float)) or (s.isdigit() and len(s) >= 9):
+        try:
+            return datetime.fromtimestamp(int(float(val)), tz=TZ_CMR).strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            return s
+    clean_s = s.split(".")[0].replace("T", " ").replace("+00:00", "").replace("+00", "").rstrip("Z").strip()
+    for fmt_in, fmt_out in (
+        ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"),
+        ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M"),
+    ):
+        try:
+            dt = datetime.strptime(clean_s, fmt_in).replace(tzinfo=timezone.utc).astimezone(TZ_CMR)
+            return dt.strftime(fmt_out)
+        except ValueError:
+            continue
+    return s
+
+
+app.jinja_env.filters["cmr"] = to_cmr
+
+
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
 
@@ -1465,7 +1496,7 @@ def ts_filter(v):
     n = parse_int(v, 0)
     if n <= 0:
         return "—"
-    return datetime.fromtimestamp(n, tz=timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    return datetime.fromtimestamp(n, tz=TZ_CMR).strftime("%d/%m/%Y %H:%M (CMR)")
 
 
 def pending_orders_count():
@@ -2326,23 +2357,36 @@ def collect_stats():
         r["bucket"]: r["bytes_used"]
         for r in query_all("SELECT bucket, bytes_used FROM traffic_logs WHERE bucket >= %s", (h24_keys[0],))
     }
-    hourly = [{"label": k[-2:] + "h", "bytes": int(h24_rows.get(k, 0))} for k in h24_keys]
-
-    d7_keys = [(now_utc.date() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
-    if is_sup:
-        d7_rows = {
-            r["day"]: r["b"]
-            for r in query_all(
-                "SELECT day, COALESCE(SUM(bytes_used),0) AS b FROM traffic_logs WHERE day >= %s GROUP BY day",
-                (d7_keys[0],),
-            )
+    hourly = [
+        {
+            "label": (datetime.strptime(k, "%Y-%m-%d %H").replace(tzinfo=timezone.utc).astimezone(TZ_CMR)).strftime("%Hh"),
+            "bytes": int(h24_rows.get(k, 0)),
         }
-        daily = [{"label": k[5:], "bytes": int(d7_rows.get(k, 0))} for k in d7_keys]
+        for k in h24_keys
+    ]
+
+    now_cmr = now_utc.astimezone(TZ_CMR)
+    d7_keys = [(now_cmr.date() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    if is_sup:
+        d7_start_utc = (now_cmr.date() - timedelta(days=7)).strftime("%Y-%m-%d")
+        d7_map = {k: 0 for k in d7_keys}
+        for r in query_all(
+            "SELECT bucket, day, bytes_used FROM traffic_logs WHERE day >= %s",
+            (d7_start_utc,),
+        ):
+            bkt = str(r["bucket"] or "")
+            try:
+                cmr_day = datetime.strptime(bkt, "%Y-%m-%d %H").replace(tzinfo=timezone.utc).astimezone(TZ_CMR).strftime("%Y-%m-%d")
+            except Exception:
+                cmr_day = str(r["day"] or "")[:10]
+            if cmr_day in d7_map:
+                d7_map[cmr_day] += int(r["bytes_used"] or 0)
+        daily = [{"label": k[5:], "bytes": int(d7_map[k])} for k in d7_keys]
     else:
         # Strict isolation: secondary admin charts reflect ONLY their own clients' usage
         d7_map = {k: 0 for k in d7_keys}
         for r in cf:
-            c_day = str(r["created"] or "")[:10]
+            c_day = to_cmr(r["created"])[:10]
             if c_day in d7_map:
                 d7_map[c_day] += int(r["used"] or 0)
         daily = [{"label": k[5:], "bytes": int(d7_map[k])} for k in d7_keys]
@@ -2372,7 +2416,7 @@ def collect_stats():
             "hwid": r["hwid"],
             "online": (r["online_ts"] or 0) > nowts,
             "used_fmt": fmt(r["dev_used"] or 0),
-            "last_seen": r["last_seen"],
+            "last_seen": to_cmr(r["last_seen"]),
         }
         for r in live_devs
     ]
@@ -2383,6 +2427,8 @@ def collect_stats():
     else:
         audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs WHERE admin_id=%s ORDER BY id DESC LIMIT 15", (cur_aid,))]
         dev_count = len(admin_scope(cur_aid)["hwids"])
+    for a in audits:
+        a["created"] = to_cmr(a.get("created"))
     uptime_s = int(time.time() - START_TS)
     h_up, rem = divmod(uptime_s, 3600)
     m_up, s_up = divmod(rem, 60)
@@ -3787,7 +3833,7 @@ def export_configs_csv():
     w = csv.writer(buf)
     w.writerow(["ID", "Client", "Code", "HWID", "Serveur", "Forfait", "Quota Go", "Conso octets", "Mode Quota", "Expiration", "État", "Créé le"])
     for r in rows:
-        w.writerow([r["id"], r["client"], r["code9"], r["hwid"] or "Partagé", r["server_name"], r["plan_name"], r["gb"], r["used"], r["quota_mode"], r["expires"] or "Illimitée", cstatus(r), r["created"]])
+        w.writerow([r["id"], r["client"], r["code9"], r["hwid"] or "Partagé", r["server_name"], r["plan_name"], r["gb"], r["used"], r["quota_mode"], to_cmr(r["expires"]) if r["expires"] else "Illimitée", cstatus(r), to_cmr(r["created"])])
     return Response(buf.getvalue(), mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="devs-vpn-configs.csv"'})
 
 
@@ -3802,7 +3848,7 @@ def config_online_list(cid):
         (cid, nowts),
     )
     return jsonify(
-        [{"model": r["model"] or "", "hwid": r["hwid"], "online": (r["online_ts"] or 0) > nowts, "last": r["last_seen"] or ""} for r in rows]
+        [{"model": r["model"] or "", "hwid": r["hwid"], "online": (r["online_ts"] or 0) > nowts, "last": to_cmr(r["last_seen"] or "")} for r in rows]
     )
 
 
@@ -5756,8 +5802,8 @@ def reseller_portal():
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
     total_clients_used = 0.0
     low_clients = []
-    # 7-day sales chart strictly scoped to this reseller's configs
-    day_keys = [(datetime.now(tz=timezone.utc) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    # 7-day sales chart strictly scoped to this reseller's configs (Cameroon WAT date)
+    day_keys = [(datetime.now(tz=TZ_CMR) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
     day_sales_gb = {k: 0.0 for k in day_keys}
     day_sales_cnt = {k: 0 for k in day_keys}
     for r in rows:
@@ -5779,15 +5825,7 @@ def reseller_portal():
             left_pct = max(0.0, 100.0 * (gb_v * 1073741824.0 - used_b) / (gb_v * 1073741824.0))
             if left_pct < 10.0:
                 low_clients.append({"name": r["client"] or r["code9"] or "Client", "pct": round(left_pct, 1)})
-        c_raw = r["created"]
-        c_day = ""
-        if isinstance(c_raw, (int, float)) or (isinstance(c_raw, str) and c_raw.isdigit()):
-            try:
-                c_day = datetime.fromtimestamp(int(c_raw), tz=timezone.utc).strftime("%Y-%m-%d")
-            except Exception:
-                c_day = ""
-        elif c_raw:
-            c_day = str(c_raw)[:10]
+        c_day = to_cmr(r["created"])[:10]
         if c_day in day_sales_gb:
             cost_row = gb_v * int(r["max_users"] or 1) if (r["quota_mode"] or "common") == "individual" else gb_v
             day_sales_gb[c_day] += cost_row

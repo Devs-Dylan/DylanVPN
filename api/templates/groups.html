@@ -63,7 +63,7 @@
       <tr>
         <td class="mono"><b>{{ m.hwid }}</b> {% if m.banned %}<span class="badge b-bad">Banni</span>{% endif %}</td>
         <td class="m">{{ m.note or '—' }}</td>
-        <td class="m mono">{{ m.added_at }}</td>
+        <td class="m mono">{{ m.added_at|cmr }}</td>
         <td style="text-align:right">
           <form method="post" style="display:inline">
             <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -119,7 +119,7 @@
         <td><b>👥 {{ g.name }}</b>{% if g.note %}<br><span class="m">{{ g.note }}</span>{% endif %}</td>
         <td><span class="badge b-gold">{{ g.member_count }} appareil(s)</span></td>
         <td><span class="badge b-ok">{{ g.config_count }} config(s)</span></td>
-        <td class="m mono">{{ g.created }}</td>
+        <td class="m mono">{{ g.created|cmr }}</td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
             <a class="ib" href="{{ url_for('groups', edit=g.id) }}">👥 Membres / Éditer</a>

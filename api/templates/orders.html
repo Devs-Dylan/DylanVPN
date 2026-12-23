@@ -60,7 +60,7 @@
         <td>
           <b>#{{ o.id }}</b> · <span class="mono">{{ o.hwid }}</span>
           {% if o.dev_note %}<div style="color:var(--ac);font-size:12px;font-weight:600">{{ o.dev_note }}</div>{% endif %}
-          <div class="m">{{ o.created }}</div>
+          <div class="m">{{ o.created|cmr }}</div>
         </td>
         <td>
           <b>{{ o.plan_name }}</b>

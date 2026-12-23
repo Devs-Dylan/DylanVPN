@@ -79,12 +79,12 @@
             {% endif %}
             {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">🟢 En ligne</span>{% endif %}
             {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
-            {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until }}</span>{% endif %}
+            {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until|cmr }}</span>{% endif %}
             {% if d.note %}<div style="color:var(--ac);font-size:12.5px;font-weight:600">{{ d.note }}</div>{% endif %}
             {% if d.device_message %}<div class="m" style="color:#c4b5fd">💬 {{ d.device_message }}</div>{% endif %}
             <div class="m">
               {{ d.model or 'Appareil non identifié' }} ·
-              {% if d.last_seen %}{{ d.last_seen }}{% else %}Créé {{ d.created }}{% endif %}
+              {% if d.last_seen %}{{ d.last_seen|cmr }}{% else %}Créé {{ d.created|cmr }}{% endif %}
             </div>
           </div>
         </td>
