@@ -492,7 +492,7 @@ def _ensure_config_admin_col():
     try:
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
-                db().execute("SELECT admin_id, client_uuid, relay_host FROM devs_vpn.configs LIMIT 0")
+                db().execute("SELECT admin_id, client_uuid, relay_host, npv_id FROM devs_vpn.configs LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
             except Exception:
@@ -508,11 +508,14 @@ def _ensure_config_admin_col():
                 db().execute("ALTER TABLE configs ADD COLUMN client_uuid TEXT NOT NULL DEFAULT ''")
             if "relay_host" not in cols:
                 db().execute("ALTER TABLE configs ADD COLUMN relay_host TEXT NOT NULL DEFAULT ''")
+            if "npv_id" not in cols:
+                db().execute("ALTER TABLE configs ADD COLUMN npv_id TEXT NOT NULL DEFAULT ''")
             db().commit()
         else:
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS client_uuid TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS relay_host TEXT NOT NULL DEFAULT ''")
+            db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS npv_id TEXT NOT NULL DEFAULT ''")
             db().commit()
         _CFG_ADMIN_COL_OK = True
         return None
@@ -950,6 +953,12 @@ def _parse_relay_hosts(primary_host, raw_extra):
             seen.add(h)
             extras.append(h)
     return extras
+
+
+def _clean_npv_id(raw):
+    s = re.sub(r"\s+", "", str(raw or "").strip())
+    s = re.sub(r"[^A-Za-z0-9_\-+=/.]", "", s)
+    return s[:120]
 
 
 def _srv_relay_hosts(s):
@@ -3520,6 +3529,7 @@ def configs():
             created_codes = []
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
+            npv_id_c = _clean_npv_id(f.get("npv_id") or "")
             picked_relay = _clean_relay_host(f.get("relay_host") or "")
             if not picked_relay and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless":
                 try:
@@ -3543,9 +3553,9 @@ def configs():
                 label_i = (f"{base_lbl} · Orange" if (mtn_srv and base_lbl) else base_lbl)
                 eff_c_i = cfg_carrier or ("orange" if mtn_srv else "")
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,admin_id,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, _aid_c, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
                 )
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
@@ -3734,10 +3744,11 @@ def edit_config(cid):
             new_uuid = ""
         else:
             new_uuid = cur_uuid
+        npv_id_new = _clean_npv_id(f.get("npv_id") if "npv_id" in f else ((r["npv_id"] if "npv_id" in r.keys() else "") or ""))
         db().execute(
             "UPDATE configs SET client=%s,hwid=%s,server_id=%s,server_name=%s,backup_server_id=%s,backup_server_name=%s,"
-            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,carrier=%s,client_uuid=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, car_new, new_uuid, exp_s, cid),
+            "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,quota_mode=%s,is_broadcast=%s,group_id=%s,group_name=%s,carrier=%s,client_uuid=%s,npv_id=%s,expires=%s,rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (cname, hwid_new, srv_id, srv_name, bs_id, bs_name, gb, down_m, up_m, max_u, qmode_new, is_bcast_new, gid_new, gname_new, car_new, new_uuid, npv_id_new, exp_s, cid),
         )
         audit("Compte modifié", cname or r["code9"], f"{gb} Go · exp={exp_s or 'Illimitée'}{' · NPV' if new_uuid else ''}")
         db().commit()
@@ -4180,7 +4191,7 @@ def devices():
 
     nowts = int(time.time())
     all_devs_raw = query_all('SELECT hwid, promo, total, "left" AS left_b, used_bytes, created, banned, suspend_until, device_message, note FROM devices ORDER BY created DESC LIMIT 300')
-    cfg_cols = "id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, group_id, group_name, revoked, state, expires, admin_id, reseller_id, server_id"
+    cfg_cols = "id, hwid, client, plan_name, server_name, gb, used, quota_mode, is_broadcast, group_id, group_name, revoked, state, expires, admin_id, reseller_id, server_id, client_uuid, relay_host, npv_id, online_ts, created"
     if is_sup:
         devs = all_devs_raw
         all_cfgs = query_all(f"SELECT {cfg_cols} FROM configs")
@@ -4357,7 +4368,7 @@ def devices():
         q_tot = int(gb_n * 1024**3) if gb_n > 0 else 0
         q_left = max(0, q_tot - u_n) if q_tot > 0 else 0
         pct_n = min(100.0, 100.0 * u_n / q_tot) if q_tot > 0 else 0.0
-        is_on_n = int(c["online_ts"] or 0) > now_ts and st_n == "actif" and not is_npv_global_blocked()
+        is_on_n = int(c["online_ts"] or 0) > nowts and st_n == "actif" and not is_npv_global_blocked()
         if is_on_n:
             sum_online += 1
         if st_n in ("actif", "pause"):
@@ -4365,9 +4376,10 @@ def devices():
         sum_used += u_n
         sobj_d = srv_map_dev.get(c["server_id"])
         rh_d = ((c["relay_host"] if "relay_host" in c.keys() else "") or "").strip()
+        nid_d = ((c["npv_id"] if "npv_id" in c.keys() else "") or "").strip()
         uri_d = build_npv_vless_uri(sobj_d, cu_d, cid=c["id"], label=c["client"] or f"DevsVpn-NPV-{c['id']}", relay_host=rh_d) if sobj_d else ""
         rows.append({
-            "hwid": f"NPV-{cu_d[:8].upper()}",
+            "hwid": nid_d or f"NPV-{cu_d[:8].upper()}",
             "promo": "",
             "bonus_total": 0,
             "bonus_left": 0,
@@ -4567,9 +4579,19 @@ def npv_users():
                 db().commit()
             return redirect(url_for("npv_users", msg="Utilisateur NPV supprimé."))
 
+        if f.get("set_npv_id"):
+            cid = parse_int(f["set_npv_id"], 0)
+            nid_new = _clean_npv_id(f.get("new_npv_id") or "")
+            if _can_npv(cid):
+                db().execute("UPDATE configs SET npv_id=%s WHERE id=%s", (nid_new, cid))
+                audit("ID NPV modifié", f"ID {cid}", nid_new or "(vide)")
+                db().commit()
+            return redirect(url_for("npv_users", msg=f"ID NPV mis à jour ({nid_new or 'effacé'})."))
+
         if f.get("create_npv"):
             cname = (f.get("client") or "").strip()[:60]
             hwid_n = (f.get("hwid") or "").strip().upper()
+            npv_id_n = _clean_npv_id(f.get("npv_id") or "")
             gb = max(0.0, parse_float(f.get("gb"), 10.0))
             days = parse_int(f.get("days"), 0, 0, 3650)
             hours = parse_int(f.get("hours"), 0, 0, 23)
@@ -4602,9 +4624,9 @@ def npv_users():
                     except Exception:
                         picked_relay_n = ""
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,relay_host,admin_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s,%s)",
-                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, picked_relay_n, cur_aid, tok_i),
+                    "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s,%s,%s)",
+                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, picked_relay_n, npv_id_n, cur_aid, tok_i),
                 )
                 if hwid_n:
                     device(hwid_n)
@@ -4613,7 +4635,7 @@ def npv_users():
                 new_vless = build_npv_vless_uri(srv, cu_i, cid=cid_i, label=lbl_i, relay_host=picked_relay_n)
                 new_client = lbl_i
                 new_code = code_i
-                audit("Utilisateur NPV créé", lbl_i, f"{gb:g} Go · {days}j {hours}h {minutes}m" + (f" · {picked_relay_n}" if picked_relay_n else ""))
+                audit("Utilisateur NPV créé", lbl_i, f"{gb:g} Go · {days}j {hours}h {minutes}m" + (f" · ID={npv_id_n}" if npv_id_n else "") + (f" · {picked_relay_n}" if picked_relay_n else ""))
                 db().commit()
 
     ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:160]
@@ -4909,7 +4931,51 @@ def hwid_lookup(hw_param=""):
             "audits": [dict(a_r) for a_r in aud_rows],
         }
 
-    return render_template("hwid_lookup.html", q=raw_q, profile=profile, matches=matches, now_s=now_sec())
+    npv_matches = []
+    if raw_q:
+        srv_map_npv = {s["id"]: s for s in query_all("SELECT * FROM servers")}
+        for nc in query_all("SELECT * FROM configs WHERE (COALESCE(client_uuid,'') != '' OR COALESCE(npv_id,'') != '') ORDER BY id DESC LIMIT 500"):
+            if not is_sup and int(nc["id"]) not in scope["cfg_ids"]:
+                continue
+            nid_v = (nc["npv_id"] if "npv_id" in nc.keys() else "") or ""
+            cu_v = (nc["client_uuid"] if "client_uuid" in nc.keys() else "") or ""
+            cli_v = nc["client"] or ""
+            c9_v = nc["code9"] or ""
+            if (
+                (nid_v and q_low in nid_v.lower())
+                or (cu_v and q_low in cu_v.lower())
+                or (q_low in cli_v.lower() and (nid_v or cu_v))
+                or (q_up in c9_v.upper() and (nid_v or cu_v))
+            ):
+                st_nm = cstatus(nc)
+                gb_nm = float(nc["gb"] or 0)
+                u_nm = int(nc["used"] or 0)
+                q_tot_nm = int(gb_nm * 1024**3) if gb_nm > 0 else 0
+                q_left_nm = max(0, q_tot_nm - u_nm) if q_tot_nm > 0 else 0
+                pct_nm = min(100.0, 100.0 * u_nm / q_tot_nm) if q_tot_nm > 0 else 0.0
+                if gb_nm > 0 and u_nm >= q_tot_nm and st_nm == "actif":
+                    st_nm = "quota"
+                sobj_nm = srv_map_npv.get(nc["server_id"])
+                rh_nm = _clean_relay_host((nc["relay_host"] if "relay_host" in nc.keys() else "") or "")
+                npv_matches.append({
+                    "id": nc["id"],
+                    "client": cli_v or f"Client NPV #{nc['id']}",
+                    "npv_id": nid_v,
+                    "client_uuid": cu_v,
+                    "code9": c9_v,
+                    "server_name": nc["server_name"] or (sobj_nm["name"] if sobj_nm else ""),
+                    "relay_host": rh_nm or (sobj_nm["host"] if sobj_nm else ""),
+                    "gb": gb_nm,
+                    "used": u_nm,
+                    "left_bytes": q_left_nm,
+                    "pct": pct_nm,
+                    "expires": nc["expires"] or "Illimitée",
+                    "state": st_nm,
+                    "is_online": int(nc["online_ts"] or 0) > nowts and st_nm == "actif" and not is_npv_global_blocked(),
+                    "vless_uri": build_npv_vless_uri(sobj_nm, cu_v, cid=nc["id"], label=cli_v or f"DevsVpn-NPV-{nc['id']}", relay_host=rh_nm) if (sobj_nm and cu_v) else "",
+                })
+
+    return render_template("hwid_lookup.html", q=raw_q, profile=profile, matches=matches, npv_matches=npv_matches, now_s=now_sec())
 
 
 # ---------------------------------------------------------------------------
@@ -5433,6 +5499,15 @@ def reseller_portal():
                     audit("Revendeur HWID modifié", res["username"], f"ID {cid} → {nh or 'Libre'}")
                     db().commit()
                     return redirect(url_for("reseller_portal", msg=f"HWID mis à jour ({nh or 'Libre'})."))
+        if f.get("set_npv_id"):
+            cid = parse_int(f["set_npv_id"], 0)
+            nid_r = _clean_npv_id(f.get("new_npv_id") or "")
+            cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur:
+                db().execute("UPDATE configs SET npv_id=%s WHERE id=%s AND reseller_id=%s", (nid_r, cid, res["id"]))
+                audit("Revendeur ID NPV modifié", res["username"], f"ID {cid} → {nid_r or '(vide)'}")
+                db().commit()
+                return redirect(url_for("reseller_portal", msg=f"ID NPV mis à jour ({nid_r or 'effacé'})."))
         if f.get("reset_dev"):
             cid = parse_int(f["reset_dev"], 0)
             cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
@@ -5480,6 +5555,7 @@ def reseller_portal():
         if not err and "gb" in f:
             cname = (f.get("client") or "").strip()[:60]
             hwid_r = (f.get("hwid") or "").strip().upper()
+            npv_id_r = _clean_npv_id(f.get("npv_id") or "")
             gb = max(0.5, parse_float(f.get("gb"), 10.0))
             days = parse_int(f.get("days"), 0, 0, 365)
             hours = parse_int(f.get("hours"), 0, 0, 23)
@@ -5544,9 +5620,9 @@ def reseller_portal():
                     base_c = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or res["display_name"])
                     lbl_i = f"{base_c} · Orange" if (mtn_srv_r and base_c) else base_c
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,admin_id,reseller_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, picked_relay_r, res_aid, res["id"], tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
                     )
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0

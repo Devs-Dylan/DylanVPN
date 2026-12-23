@@ -120,7 +120,10 @@
       <div class="f"><label>Heures</label><input id="npv-hours" name="hours" type="number" min="0" max="23" value="0"></div>
       <div class="f"><label>Minutes</label><input id="npv-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
     </div>
-    <div class="f"><label>HWID lié (optionnel · si le client a aussi l'app Devs-Vpn)</label><input name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase"></div>
+    <div class="grid g2">
+      <div class="f"><label>🆔 ID NPV du client (pour retrouver facilement son forfait)</label><input name="npv_id" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace"></div>
+      <div class="f"><label>HWID Devs-Vpn lié (optionnel · si le client a aussi l'app)</label><input name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase"></div>
+    </div>
     <button class="btn full">Générer le lien NPV Tunnel (vless://)</button>
   </form>
 
@@ -136,7 +139,7 @@
   {% endif %}
 </div>
 
-<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client NPV, groupe, UUID, HWID ou relais…"></div>
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher par ID NPV (A94MR…), nom client, groupe, UUID, HWID ou relais…"></div>
 <div class="chips">
   <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous ({{ summary.total }})</button>
   <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne ({{ summary.online }})</button>
@@ -187,7 +190,7 @@
             {% if r.plan_name %}<span class="pill">{{ r.plan_name }}</span>{% endif %}
           </div>
           <div class="m mono" style="font-size:11.5px;margin-top:3px">
-            UUID {{ r.client_uuid[:13] }}…{% if r.hwid %} · <a href="{{ url_for('hwid_lookup', hw_param=r.hwid) }}" style="color:var(--ac);text-decoration:none">{{ r.hwid }}</a>{% endif %} · 🔀 {{ r.assigned_relay or r.server_name }}
+            {% if r.npv_id %}<a href="{{ url_for('hwid_lookup', hw_param=r.npv_id) }}" style="color:#7dd3fc;text-decoration:none;font-weight:700" title="Voir tous les forfaits de cet ID NPV">🆔 {{ r.npv_id }}</a> · {% endif %}UUID {{ r.client_uuid[:13] }}…{% if r.hwid %} · <a href="{{ url_for('hwid_lookup', hw_param=r.hwid) }}" style="color:var(--ac);text-decoration:none">{{ r.hwid }}</a>{% endif %} · 🔀 {{ r.assigned_relay or r.server_name }}
           </div>
         </td>
         <td style="min-width:170px">
@@ -218,6 +221,7 @@
             <div class="dd">
               <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
               <div class="dd-menu">
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="new_npv_id"><button type="button" name="set_npv_id" value="{{ r.id }}" onclick="openFormPrompt(this,'new_npv_id','ID NPV du client','Collez l\'ID NPV du client (ex. A94MRfm2ePGSR…) :','{{ r.npv_id or '' }}','text')">🆔 Modifier ID NPV</button></form>
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days"><button type="button" name="ext" value="{{ r.id }}" onclick="openFormPrompt(this,'add_days','Prolonger la durée','Nombre de jours à ajouter :','7','number')">📅 Prolonger (+J)</button></form>
                 {% if groups %}
                 <button type="button" onclick="openNpvGrp({{ r.id }}, {{ r.group_id or 0 }})">👥 Changer de groupe</button>

@@ -35,6 +35,7 @@
       <div class="f"><label>Quantité à générer (1 à 20)</label><input name="qty" type="number" min="1" max="20" value="1"></div>
       <div class="f"><label>Nom du client (optionnel)</label><input name="client" placeholder="Ex. Client VIP"></div>
       <div class="f"><label>HWID (optionnel)</label><input name="hwid" value="{{ request.args.get('hwid', '') }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div class="f"><label>🆔 ID NPV du client (optionnel · mode NPV)</label><input name="npv_id" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace"></div>
       <div class="f">
         <label>Ou assigner à un Groupe (optionnel)</label>
         <select name="group_id">
@@ -150,7 +151,7 @@
   {% endif %}
 </div>
 
-<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client, code, forfait ou HWID…"></div>
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client, ID NPV, code, forfait ou HWID…"></div>
 <div class="chips">
   <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
   <button class="chip" data-f="actif" onclick="chip(this,'actif')">Actifs</button>
@@ -193,6 +194,7 @@
           {% elif r.effective_carrier %}<span class="badge b-gold" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🏷️ {{ r.effective_carrier|capitalize }}</span>{% endif %}
           {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
           <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}{% if r.resolved_backup_name %} <span title="Serveur de secours embarqué">+ {{ r.resolved_backup_name }}</span>{% endif %}</span>
+          {% if r.npv_id %}<br><a href="{{ url_for('hwid_lookup', hw_param=r.npv_id) }}" class="m mono" style="color:#7dd3fc;text-decoration:none;font-size:11.5px" title="Voir les forfaits de cet ID NPV">🆔 {{ r.npv_id }}</a>{% endif %}
           <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
         </td>
         <td class="m mono">

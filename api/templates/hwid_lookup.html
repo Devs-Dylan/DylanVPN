@@ -3,25 +3,74 @@
 {% block content %}
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px">
   <div>
-    <h1>🔍 Recherche HWID (Fiche 360°)</h1>
-    <p class="sub" style="margin:0">Tapez un HWID complet ou partiel, un nom client, une note, un modèle ou un code promo pour tout voir instantanément.</p>
+    <h1>🔍 Recherche HWID / ID NPV (Fiche 360°)</h1>
+    <p class="sub" style="margin:0">Tapez un HWID, un <b>ID NPV</b> (ex. <span class="mono">A94MRfm2ePGSR…</span>), un nom client, une note, un modèle ou un code promo.</p>
   </div>
   <a href="{{ url_for('devices') }}" class="btn sec">📱 Tous les appareils</a>
 </div>
 
 <div class="card">
   <form method="get" action="{{ url_for('hwid_lookup') }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-    <input name="q" value="{{ q }}" placeholder="Ex : B422-1006-A743-7843, 12B5, BARAKEEL, CF89C, Pixel..." autofocus style="flex:1;min-width:240px;font-family:ui-monospace,monospace">
+    <input name="q" value="{{ q }}" placeholder="Ex : A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1, B422-1006-A743-7843, BARAKEEL..." autofocus style="flex:1;min-width:240px;font-family:ui-monospace,monospace">
     <button class="btn">🔍 Rechercher</button>
     {% if q %}<a class="btn sec" href="{{ url_for('hwid_lookup') }}">Effacer</a>{% endif %}
   </form>
 </div>
 
-{% if q and not profile and not matches %}
+{% if q and not profile and not matches and not npv_matches %}
 <div class="card" style="text-align:center;padding:34px 20px">
   <div style="font-size:34px;margin-bottom:8px">🔎</div>
-  <h2 style="margin:0 0 6px">Aucun appareil trouvé pour « {{ q }} »</h2>
-  <p class="m" style="margin:0">Vérifiez le HWID (format <span class="mono">XXXX-XXXX-XXXX-XXXX</span>) ou essayez avec les 4 premiers caractères ou le nom du client.</p>
+  <h2 style="margin:0 0 6px">Aucun appareil ou client NPV trouvé pour « {{ q }} »</h2>
+  <p class="m" style="margin:0">Vérifiez le HWID (<span class="mono">XXXX-XXXX-XXXX-XXXX</span>), l'<b>ID NPV</b> (<span class="mono">A94MR…</span>) ou le nom du client.</p>
+</div>
+{% endif %}
+
+{% if npv_matches %}
+<div class="card" style="padding:0;overflow:hidden;border-color:rgba(56,189,248,.4);margin-bottom:16px">
+  <div style="padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:rgba(14,165,233,.08)">
+    <b style="color:#7dd3fc">🛡️ {{ npv_matches|length }} forfait(s) NPV Tunnel trouvé(s) pour « {{ q }} »</b>
+    <a href="{{ url_for('npv_users') }}" class="ib">Ouvrir Utilisateurs NPV →</a>
+  </div>
+  <div style="overflow-x:auto">
+    <table style="margin:0">
+      <thead><tr><th>Client / ID NPV</th><th>Quota &amp; Conso</th><th>Expiration / Relai</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+      <tbody>
+        {% for nm in npv_matches %}
+        <tr>
+          <td>
+            <b>{{ nm.client }}</b>
+            {% if nm.is_online %}<span class="badge b-ok" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟢 En ligne</span>{% endif %}
+            {% if nm.npv_id %}<div class="m mono" style="font-size:11.5px;color:#7dd3fc">🆔 {{ nm.npv_id }}</div>{% endif %}
+            <div class="m mono" style="font-size:11px">UUID {{ nm.client_uuid[:13] }}… · {{ nm.code9 }}</div>
+          </td>
+          <td style="min-width:165px">
+            {% if nm.gb %}
+            <div><b>{{ nm.used|fmt }}</b> <span class="m">/ {{ '%g'|format(nm.gb) }} Go</span></div>
+            <div class="bar"><i style="width:{{ 2 if (nm.used > 0 and nm.pct < 2) else nm.pct }}%"></i></div>
+            <div class="m">Restant : <b style="color:{{ 'var(--bad)' if nm.left_bytes == 0 else 'var(--ok)' }}">{{ nm.left_bytes|fmt_left(nm.used) }}</b></div>
+            {% else %}
+            <div><b>{{ nm.used|fmt }}</b> <span class="m">· Illimité</span></div>
+            {% endif %}
+          </td>
+          <td class="mono" style="font-size:12px">
+            {{ nm.expires }}<br><span class="m">🔀 {{ nm.relay_host }}</span>
+          </td>
+          <td>
+            <span class="badge {{ {'actif':'b-ok','expire':'b-warn','quota':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(nm.state,'b-bad') }}">
+              {{ {'actif':'Actif','expire':'Expiré','quota':'Quota épuisé','pause':'En pause','revoque':'Révoqué','admin_off':'Admin off','srvdel':'Supprimé'}.get(nm.state, nm.state) }}
+            </span>
+          </td>
+          <td style="text-align:right">
+            <div class="act" style="justify-content:flex-end">
+              {% if nm.vless_uri %}<button type="button" class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" data-c="{{ nm.vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+              <a class="ib" href="{{ url_for('edit_config', cid=nm.id, next='npv') }}">✏️ Éditer</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
 

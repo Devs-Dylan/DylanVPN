@@ -154,7 +154,8 @@
         <input type="hidden" name="plan_name" id="rp-plan-name" value="">
         <div class="grid g2">
           <div class="f"><label>Nom du client</label><input name="client" placeholder="Ex. Jean Dupont"></div>
-          <div class="f"><label>HWID du client (optionnel · envoi auto dans l'app)</label><input id="rp-hwid" name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase" oninput="calcCost()"></div>
+          <div class="f" id="rp-npvid-wrap"><label>🆔 ID NPV du client (pour retrouver son forfait)</label><input id="rp-npv-id" name="npv_id" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace"></div>
+          <div class="f" id="rp-hwid-wrap" style="display:none"><label>HWID du client (optionnel · envoi auto dans l'app)</label><input id="rp-hwid" name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase" oninput="calcCost()"></div>
         </div>
         <div class="grid g3">
           <div class="f"><label>Quota (Go · débité de votre solde)</label><input id="rp-gb" name="gb" type="number" step="0.5" min="0.5" value="10" required oninput="calcCost()"></div>
@@ -276,7 +277,7 @@
           <button type="button" class="rp-chip" data-f="revoque" onclick="setFilter('revoque',this)">Révoqués ({{ revoked_cnt }})</button>
         </div>
       </div>
-      <input type="search" class="rp-search" id="rp-search" placeholder="🔍 Rechercher un client, HWID ou code…" oninput="applyFilters()">
+      <input type="search" class="rp-search" id="rp-search" placeholder="🔍 Rechercher par client, ID NPV, HWID ou code…" oninput="applyFilters()">
     </div>
     <div class="rp-table-wrap">
       <table id="rp-table">
@@ -286,12 +287,13 @@
           {% set st = cstatus(r) %}
           {% set f_st = 'revoque' if st in ('revoque','admin_off','srvdel') else st %}
           {% set share_txt = "Accès " ~ sc.site_brand ~ " · " ~ (r.client or 'Client') ~ "\nCode : " ~ (r.code9|fcode if r.code9 else '') ~ (("\nLien NPV :\n" ~ r.npv_vless_uri) if r.npv_vless_uri else "") ~ (("\nLien : " ~ base ~ "c/" ~ r.link_token) if r.link_token else "") %}
-          <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or '') ~ ' ' ~ (r.hwid or ''))|lower }}">
+          <tr data-st="{{ f_st }}" data-q="{{ ((r.client or '') ~ ' ' ~ (r.code9 or '') ~ ' ' ~ (r.hwid or '') ~ ' ' ~ (r.npv_id or ''))|lower }}">
             <td>
               <b>{{ r.client or 'Client' }}</b>
               {% if r.client_uuid %}<span class="badge" style="background:rgba(139,92,246,.22);color:#e9d5ff;padding:1px 7px;font-size:10.5px;margin-left:4px">📱 NPV</span>{% endif %}
               {% if (r.carrier or '') == 'mtn' %}<span class="badge b-mtn" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟡 MTN</span>{% endif %}
               <div class="m mono">{{ r.code9|fcode if r.code9 else '—' }}{% if r.hwid %} · <b>{{ r.hwid }}</b>{% else %} · max {{ r.max_users or 1 }} app.{% endif %}</div>
+              {% if r.npv_id %}<div class="m mono" style="font-size:11px;color:#7dd3fc">🆔 {{ r.npv_id }}</div>{% endif %}
             </td>
             <td style="min-width:155px">
               <span>{{ (r.used or 0)|fmt }} / {{ '%g'|format(r.gb or 0) }} Go</span>
@@ -307,7 +309,11 @@
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
                 {% if st not in ('revoque','srvdel') %}
+                {% if r.client_uuid %}
+                <form method="post" onsubmit="return askNpvId(this, {{ (r.npv_id or '')|tojson }})"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="new_npv_id" value=""><button class="ib" name="set_npv_id" value="{{ r.id }}" title="Associer ou modifier l'ID NPV du client">🆔 ID</button></form>
+                {% else %}
                 <form method="post" onsubmit="return askHwid(this, {{ (r.hwid or '')|tojson }})"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="new_hwid" value=""><button class="ib" name="set_hwid" value="{{ r.id }}">HWID</button></form>
+                {% endif %}
                 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="pau" value="{{ r.id }}">{{ 'Reprendre' if st == 'pause' else 'Pause' }}</button></form>
                 <form method="post" onsubmit="return askDays(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="add_days" value="30"><button class="ib" name="ext" value="{{ r.id }}">+J</button></form>
                 <form method="post" onsubmit="return askGb(this)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv" value="5"><button class="ib" name="addgb" value="{{ r.id }}">+Go</button></form>
@@ -386,11 +392,15 @@
     const mtnChk = document.getElementById("rp-mtn");
     const npvChk = document.getElementById("rp-npv");
     const relBox = document.getElementById("rp-relay-box");
+    const npvIdWrap = document.getElementById("rp-npvid-wrap");
+    const hwidWrap = document.getElementById("rp-hwid-wrap");
     const btn = document.getElementById("rp-submit-btn");
     if(mtnLbl) mtnLbl.style.display = isNpv ? "none" : "inline-flex";
     if(mtnChk && isNpv) mtnChk.checked = false;
     if(npvChk) npvChk.checked = isNpv;
     if(relBox) relBox.style.display = isMtn ? "none" : "block";
+    if(npvIdWrap) npvIdWrap.style.display = isNpv ? "block" : "none";
+    if(hwidWrap) hwidWrap.style.display = isNpv ? "none" : "block";
     if(btn){
       if(isNpv){
         btn.textContent = "📱 Générer le lien NPV Tunnel (vless://)";
@@ -447,6 +457,12 @@
     const v = prompt("HWID du client (laisser vide pour libérer) :", cur || "");
     if(v === null) return false;
     form.querySelector('input[name="new_hwid"]').value = v.trim().toUpperCase();
+    return true;
+  }
+  function askNpvId(form, cur){
+    const v = prompt("ID NPV du client (ex. A94MRfm2ePGSR…) :", cur || "");
+    if(v === null) return false;
+    form.querySelector('input[name="new_npv_id"]').value = v.trim();
     return true;
   }
   function setFilter(f, btn){

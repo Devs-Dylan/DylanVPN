@@ -85,6 +85,10 @@
       {% if npv_uri %}
       <div class="res" style="margin-bottom:10px"><span class="mono" style="font-size:11.5px;word-break:break-all">{{ npv_uri }}</span><button type="button" class="ib" data-c="{{ npv_uri }}" onclick="cp(this)">Copier vless://</button></div>
       {% endif %}
+      <div class="f">
+        <label>🆔 ID NPV du client (pour retrouver son forfait rapidement)</label>
+        <input name="npv_id" value="{{ r.npv_id or '' }}" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace">
+      </div>
       <div class="f" style="margin:0">
         <label>Action NPV Tunnel</label>
         <select name="npv_action">
