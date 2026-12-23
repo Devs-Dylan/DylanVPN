@@ -37,6 +37,27 @@
 </div>
 {% endif %}
 
+{% if alerted_rows %}
+<div class="warn-box" style="border-color:rgba(245,158,11,.6);background:rgba(239,68,68,.12);color:#fed7aa;margin-bottom:16px">
+  <div style="font-weight:800;margin-bottom:8px;color:#fca5a5">⚠️ PARTAGE / FUITE DÉTECTÉ SUR {{ alerted_rows|length }} COMPTE(S) NPV — AUTO-BLOQUÉS SUR LE VPS</div>
+  {% for ar in alerted_rows %}
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.22);margin-top:6px">
+    <div style="font-size:12.5px">
+      <b style="color:#fff">{{ ar.client or ('Client NPV #' ~ ar.id) }}</b>
+      {% if ar.npv_id %}<span class="mono" style="color:#7dd3fc"> · 🆔 {{ ar.npv_id }}</span>{% endif %}
+      — <b style="color:#fca5a5">{{ ar.share_info.count }} IPs simultanées</b>
+      {% if ar.share_info.ips %}<span class="mono" style="font-size:11.5px;color:#e2e8f0"> ({{ ar.share_info.ips[:4]|join(', ') }})</span>{% endif %}
+      {% if ar.share_info.at_cmr %}<span class="m"> · {{ ar.share_info.at_cmr }}</span>{% endif %}
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="regen_unblock" value="{{ ar.id }}" style="border-color:rgba(56,189,248,.6);background:rgba(14,165,233,.2);color:#e0f2fe;font-weight:700">🔁 Régénérer UUID &amp; Réactiver</button></form>
+      <form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="clear_share_alert" value="{{ ar.id }}" style="border-color:rgba(16,185,129,.45);color:#86efac">▶️ Ignorer &amp; Réactiver</button></form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if ok_msg %}
 <div class="card" style="padding:12px 16px;border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);color:#bbf7d0;margin-bottom:16px">
   ✅ {{ ok_msg }}
@@ -142,6 +163,7 @@
 <div class="sr"><input id="q" oninput="af()" placeholder="Rechercher par ID NPV (A94MR…), nom client, groupe, UUID, HWID ou relais…"></div>
 <div class="chips">
   <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous ({{ summary.total }})</button>
+  {% if summary.share_alerts %}<button class="chip" data-f="share" onclick="chip(this,'share')" style="border-color:rgba(239,68,68,.55);color:#fca5a5">⚠️ Partage détecté ({{ summary.share_alerts }})</button>{% endif %}
   <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne ({{ summary.online }})</button>
   <button class="chip" data-f="actif" onclick="chip(this,'actif')">Actifs ({{ summary.active }})</button>
   <button class="chip" data-f="pause" onclick="chip(this,'pause')">En pause ({{ summary.paused }})</button>
@@ -179,12 +201,13 @@
       {% set st = r.eff_state %}
       {% set f_st = 'expire' if st in ('expire','quota') else ('revoque' if st in ('revoque','admin_off','srvdel') else st) %}
       {% set wa_row = "Accès NPV Tunnel · " ~ (r.client or 'Client') ~ "\n" ~ (r.npv_vless_uri or '') %}
-      <tr data-st="{{ f_st }}" data-on="{{ 1 if r.is_online else 0 }}">
+      <tr data-st="{{ 'share' if r.share_info else f_st }}" data-on="{{ 1 if r.is_online else 0 }}">
         <td><input type="checkbox" class="npv-chk" name="ids" value="{{ r.id }}" form="bulk-npv-form" onchange="syncBulk('npv-chk')" style="width:auto;margin:0"></td>
         <td>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             {{ npv_logo() }}
             <b>{{ r.client or ('Client NPV #' ~ r.id) }}</b>
+            {% if r.share_info %}<span class="badge b-bad" style="padding:1px 7px;font-size:10.5px" title="IPs détectées : {{ r.share_info.ips|join(', ') }} ({{ r.share_info.at_cmr }})">⚠️ Partage détecté ({{ r.share_info.count }} IPs)</span>{% endif %}
             {% if r.is_online %}<span class="badge b-ok" style="padding:1px 7px;font-size:10.5px">🟢 En ligne</span>{% endif %}
             {% if r.group_name %}<span class="pill" style="background:rgba(108,92,231,.25);color:#c4b5fd">👥 {{ r.group_name }}</span>{% endif %}
             {% if r.plan_name %}<span class="pill">{{ r.plan_name }}</span>{% endif %}
@@ -214,6 +237,7 @@
         </td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
+            {% if r.share_info %}<form method="post" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="regen_unblock" value="{{ r.id }}" style="border-color:rgba(239,68,68,.55);background:rgba(239,68,68,.15);color:#fecaca;font-weight:700" title="Générer un nouvel UUID et débloquer">🔁 Régénérer UUID</button></form>{% endif %}
             {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(56,189,248,.5);color:#7dd3fc" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>{% endif %}
             <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ wa_row|urlencode }}">WA</a>
             <form method="post" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gb_val"><button type="button" class="ib" name="set_gb" value="{{ r.id }}" onclick="openFormPrompt(this,'gb_val','Modifier le quota NPV','Nouveau quota en Go (ex: 15, 0 = illimité, ou +5 pour ajouter 5 Go) :','{{ '%g'|format(r.gb or 0) }}','text')">Quota</button></form>

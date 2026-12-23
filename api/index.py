@@ -526,7 +526,7 @@ def _ensure_config_admin_col():
     try:
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
-                db().execute("SELECT admin_id, client_uuid, relay_host, npv_id FROM devs_vpn.configs LIMIT 0")
+                db().execute("SELECT admin_id, client_uuid, relay_host, npv_id, share_alert FROM devs_vpn.configs LIMIT 0")
                 db().execute("SELECT blob_base_used, blob_rev FROM devs_vpn.config_devices LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
@@ -545,6 +545,8 @@ def _ensure_config_admin_col():
                 db().execute("ALTER TABLE configs ADD COLUMN relay_host TEXT NOT NULL DEFAULT ''")
             if "npv_id" not in cols:
                 db().execute("ALTER TABLE configs ADD COLUMN npv_id TEXT NOT NULL DEFAULT ''")
+            if "share_alert" not in cols:
+                db().execute("ALTER TABLE configs ADD COLUMN share_alert TEXT NOT NULL DEFAULT ''")
             cd_cols = [r["name"] for r in query_all("PRAGMA table_info(config_devices)")]
             if "blob_base_used" not in cd_cols:
                 db().execute("ALTER TABLE config_devices ADD COLUMN blob_base_used INTEGER NOT NULL DEFAULT 0")
@@ -556,6 +558,7 @@ def _ensure_config_admin_col():
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS client_uuid TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS relay_host TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS npv_id TEXT NOT NULL DEFAULT ''")
+            db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS share_alert TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_base_used BIGINT NOT NULL DEFAULT 0")
             db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_rev INTEGER NOT NULL DEFAULT 0")
             db().commit()
@@ -2318,6 +2321,7 @@ def api_vps_npv_sync():
         return jsonify(ok=False, error="Unauthorized"), 403
     j = request.get_json(silent=True) or {}
     usage = j.get("usage") or {}
+    share_alerts = j.get("share_alerts") or {}
     online_list = [str(x).strip().lower() for x in (j.get("online") or []) if str(x).strip()]
     online_set = set(online_list)
     client_hash = str(j.get("active_hash") or "").strip()
@@ -2330,6 +2334,40 @@ def api_vps_npv_sync():
     # Charge les configs NPV en une seule requête (évite N+1 SELECT)
     npv_rows = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
     uuid_to_row = {(r["client_uuid"] or "").strip().lower(): dict(r) for r in npv_rows if (r["client_uuid"] or "").strip()}
+
+    # Traitement des alertes anti-partage multi-IP remontées par le gardien VPS
+    alerts_processed = 0
+    if isinstance(share_alerts, dict) and share_alerts:
+        for raw_u, info in share_alerts.items():
+            u_str = str(raw_u or "").strip().lower()
+            r_hit = uuid_to_row.get(u_str)
+            if not r_hit:
+                continue
+            ips_raw = info.get("ips") if isinstance(info, dict) else []
+            clean_ips = [re.sub(r"[^0-9a-fA-F:.]", "", str(x))[:45] for x in (ips_raw or []) if str(x).strip()][:8]
+            cnt_ips = parse_int(info.get("count") if isinstance(info, dict) else len(clean_ips), len(clean_ips), 2, 99)
+            max_ip_v = parse_int(info.get("max_ip") if isinstance(info, dict) else 1, 1, 1, 50)
+            ts_v = parse_int(info.get("ts") if isinstance(info, dict) else now_ts, now_ts)
+            alert_payload = json.dumps({
+                "ips": clean_ips,
+                "count": cnt_ips,
+                "max_ip": max_ip_v,
+                "ts": ts_v,
+                "at": now_sec(),
+            }, separators=(",", ":"))
+            db().execute(
+                "UPDATE configs SET state='pause', online_ts=0, share_alert=%s WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                (alert_payload, r_hit["id"]),
+            )
+            r_hit["state"] = "pause"
+            r_hit["online_ts"] = 0
+            r_hit["share_alert"] = alert_payload
+            cname_a = (r_hit.get("client") or f"NPV #{r_hit['id']}")[:60]
+            db().execute(
+                "INSERT INTO audit_logs(action,target,detail,admin_id,created) VALUES(%s,%s,%s,%s,%s)",
+                ("Partage NPV détecté", cname_a, f"Auto-bloqué ({cnt_ips} IPs simultanées : {', '.join(clean_ips[:4])})", int(r_hit.get("admin_id") or 0), now_sec()),
+            )
+            alerts_processed += 1
 
     total_added = 0
     if isinstance(usage, dict) and usage:
@@ -2385,7 +2423,13 @@ def api_vps_npv_sync():
                 online_cids.append(r["id"])
             if cu not in seen_uuids:
                 seen_uuids.add(cu)
-                active_users.append({"id": cu, "email": f"npv_{r['id']}@{cu[:8]}", "cid": r["id"], "master": False})
+                active_users.append({
+                    "id": cu,
+                    "email": f"npv_{r['id']}@{cu[:8]}",
+                    "cid": r["id"],
+                    "max_ip": max(1, int(r.get("max_users") or 1)),
+                    "master": False,
+                })
         else:
             if int(r.get("online_ts") or 0) > 0:
                 offline_cids.append(r["id"])
@@ -2398,16 +2442,18 @@ def api_vps_npv_sync():
     db().commit()
 
     active_users.sort(key=lambda x: x["id"])
-    sig_src = "|".join(f"{x['id']}:{x['email']}" for x in active_users)
+    sig_src = "|".join(f"{x['id']}:{x['email']}:{x.get('max_ip', 0)}" for x in active_users)
     active_hash = hashlib.sha256(sig_src.encode("utf-8")).hexdigest()[:16]
-    if client_hash and client_hash == active_hash:
+    if client_hash and client_hash == active_hash and alerts_processed == 0:
         return jsonify(
             ok=True, unchanged=True, active_hash=active_hash,
-            count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked,
+            count=len(active_users), synced_bytes=total_added,
+            alerts_processed=alerts_processed, npv_global_blocked=npv_blocked,
         )
     return jsonify(
         ok=True, unchanged=False, active_hash=active_hash, active_users=active_users,
-        count=len(active_users), synced_bytes=total_added, npv_global_blocked=npv_blocked,
+        count=len(active_users), synced_bytes=total_added,
+        alerts_processed=alerts_processed, npv_global_blocked=npv_blocked,
     )
 
 
@@ -4892,10 +4938,26 @@ def npv_users():
         if f.get("pau"):
             cid = parse_int(f["pau"], 0)
             if _can_npv(cid):
-                db().execute("UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')", (cid,))
+                db().execute(
+                    "UPDATE configs SET state=CASE WHEN state='pause' THEN 'actif' ELSE 'pause' END, "
+                    "share_alert=CASE WHEN state='pause' THEN '' ELSE share_alert END, "
+                    "online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                    (cid,),
+                )
                 audit("NPV pause/reprise", f"ID {cid}")
                 db().commit()
-            return redirect(url_for("npv_users", msg="État mis à jour (synchro VPS < 20s)."))
+            return redirect(url_for("npv_users", msg="État mis à jour (synchro VPS < 10s)."))
+
+        if f.get("clear_share_alert"):
+            cid = parse_int(f["clear_share_alert"], 0)
+            if _can_npv(cid):
+                db().execute(
+                    "UPDATE configs SET state='actif', share_alert='', online_ts=0 WHERE id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                    (cid,),
+                )
+                audit("Alerte partage NPV levée", f"ID {cid}")
+                db().commit()
+            return redirect(url_for("npv_users", msg="Alerte partage levée et utilisateur réactivé."))
 
         if f.get("reset"):
             cid = parse_int(f["reset"], 0)
@@ -4906,14 +4968,24 @@ def npv_users():
                 db().commit()
             return redirect(url_for("npv_users", msg="Consommation remise à 0."))
 
-        if f.get("regen_uuid"):
-            cid = parse_int(f["regen_uuid"], 0)
+        if f.get("regen_uuid") or f.get("regen_unblock"):
+            cid = parse_int(f.get("regen_uuid") or f.get("regen_unblock"), 0)
             if _can_npv(cid):
                 nu = str(uuid.uuid4())
-                db().execute("UPDATE configs SET client_uuid=%s, online_ts=0, rev=COALESCE(rev,1)+1 WHERE id=%s", (nu, cid))
-                audit("NPV UUID régénéré", f"ID {cid}")
+                db().execute(
+                    "UPDATE configs SET client_uuid=%s, state=CASE WHEN state='pause' THEN 'actif' ELSE state END, "
+                    "share_alert='', online_ts=0, rev=COALESCE(rev,1)+1 WHERE id=%s",
+                    (nu, cid),
+                )
+                audit("NPV UUID régénéré (anti-partage)" if f.get("regen_unblock") else "NPV UUID régénéré", f"ID {cid}")
                 db().commit()
-            return redirect(url_for("npv_users", msg="Nouveau lien vless:// généré (ancien lien coupé < 20s)."))
+                r_rg = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
+                s_rg = query_one("SELECT * FROM servers WHERE id=%s", (r_rg["server_id"],)) if r_rg else None
+                rh_rg = _clean_relay_host((r_rg["relay_host"] if r_rg and "relay_host" in r_rg.keys() else "") or "")
+                vless_rg = build_npv_vless_uri(s_rg, nu, cid=cid, label=(r_rg["client"] if r_rg else "") or f"DevsVpn-NPV-{cid}", relay_host=rh_rg) if (r_rg and s_rg) else ""
+                if vless_rg:
+                    return redirect(url_for("npv_users", msg=f"Nouvel UUID généré et compte réactivé ! Ancien lien piraté coupé (< 10s).", new_cid=cid))
+            return redirect(url_for("npv_users", msg="Nouveau lien vless:// généré (ancien lien coupé < 10s)."))
 
         if f.get("rev"):
             cid = parse_int(f["rev"], 0)
@@ -5025,6 +5097,21 @@ def npv_users():
         # Relais assigné (cohérent avec le lien vless://)
         relays = _srv_relay_hosts(sobj) if sobj else []
         rd["assigned_relay"] = rh_stored or (relays[abs(int(rd["id"])) % len(relays)] if relays else (sobj["host"] if sobj else ""))
+        sa_raw = (rd.get("share_alert") or "").strip()
+        sa_info = None
+        if sa_raw:
+            try:
+                sa_d = json.loads(sa_raw)
+                if isinstance(sa_d, dict):
+                    sa_info = {
+                        "ips": sa_d.get("ips") or [],
+                        "count": int(sa_d.get("count") or len(sa_d.get("ips") or [])),
+                        "max_ip": int(sa_d.get("max_ip") or 1),
+                        "at_cmr": to_cmr(sa_d.get("at") or sa_d.get("ts") or ""),
+                    }
+            except Exception:
+                sa_info = {"ips": [], "count": 2, "max_ip": 1, "at_cmr": ""}
+        rd["share_info"] = sa_info
         if rd["is_online"]:
             sum_online += 1
         if st == "actif":
@@ -5036,7 +5123,16 @@ def npv_users():
         sum_used += u_v
         rows.append(rd)
 
-    rows.sort(key=lambda x: (1 if x["is_online"] else 0, x["id"]), reverse=True)
+    new_cid_q = parse_int(request.args.get("new_cid"), 0)
+    if new_cid_q and not new_vless:
+        hit_nc = next((x for x in rows if int(x["id"]) == new_cid_q), None)
+        if hit_nc and hit_nc.get("npv_vless_uri"):
+            new_vless = hit_nc["npv_vless_uri"]
+            new_client = hit_nc.get("client") or f"NPV #{new_cid_q}"
+            new_code = hit_nc.get("code9") or ""
+
+    alerted_rows = [x for x in rows if x.get("share_info")]
+    rows.sort(key=lambda x: (2 if x.get("share_info") else (1 if x["is_online"] else 0), x["id"]), reverse=True)
     groups_list = query_all("SELECT id, name FROM groups ORDER BY id DESC") if is_sup else query_all("SELECT id, name FROM groups WHERE admin_id=%s ORDER BY id DESC", (cur_aid,))
     plans_list = query_all("SELECT id, name, price, gb, duration_days, duration_hours, duration_minutes FROM plans WHERE enabled=TRUE ORDER BY id ASC")
     last_sync_ts = parse_int(get_setting("vps_last_sync_ts", "0"), 0)
@@ -5047,6 +5143,7 @@ def npv_users():
         "active": sum_active,
         "paused": sum_paused,
         "blocked_or_exp": sum_revoked,
+        "share_alerts": len(alerted_rows),
         "used": sum_used,
         "global_blocked": global_blocked,
         "vps_sync_age": sync_age,
@@ -5054,7 +5151,7 @@ def npv_users():
     }
     return render_template(
         "npv_users.html",
-        rows=rows, summary=summary, groups=groups_list, plans=plans_list, vless_srvs=vless_srvs,
+        rows=rows, alerted_rows=alerted_rows, summary=summary, groups=groups_list, plans=plans_list, vless_srvs=vless_srvs,
         err=err, ok_msg=ok_msg, new_vless=new_vless, new_client=new_client, new_code=new_code, base=base_url(),
     )
 
