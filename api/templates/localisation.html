@@ -188,9 +188,12 @@ function renderGeoTable(){
   }
   tb.innerHTML = list.map(function(x){
     var loc = x.city ? (x.city + (x.country ? ', ' + x.country : '')) : (x.country || 'En attente de sync');
+    var vpnLine = (x.vpn_ip || x.vpn_city || x.vpn_country)
+      ? ('<br><span class="m" style="font-size:11px;color:#7dd3fc">🛡️ Sortie VPN : ' + esc(x.vpn_flag || '🌐') + ' ' + esc(x.vpn_city ? (x.vpn_city + (x.vpn_country ? ', ' + x.vpn_country : '')) : (x.vpn_country || x.vpn_ip)) + '</span>')
+      : '';
     return '<tr>'
       + '<td>' + (x.online ? '<span class="dot-on"></span><b style="color:#4ade80">En ligne</b>' : '<span class="dot-off"></span><span class="m">Hors ligne</span>') + '</td>'
-      + '<td><span style="font-size:15px">' + esc(x.flag || '🌐') + '</span> <b>' + esc(loc) + '</b>' + (x.region ? ' <span class="m">(' + esc(x.region) + ')</span>' : '') + '</td>'
+      + '<td><span style="font-size:15px">' + esc(x.flag || '🌐') + '</span> <b>' + esc(loc) + '</b>' + (x.region ? ' <span class="m">(' + esc(x.region) + ')</span>' : '') + vpnLine + '</td>'
       + '<td><b>' + esc(x.model || 'Appareil') + '</b><br><a href="/hwid/' + encodeURIComponent(x.hwid) + '" class="m mono" style="color:#7dd3fc;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,.5)" title="Voir les forfaits actifs">' + esc(x.hwid) + '</a></td>'
       + '<td><b>' + esc(x.client) + '</b>' + (x.group_name ? ' <span class="pill" style="font-size:10px">👥 ' + esc(x.group_name) + '</span>' : '') + '<br><span class="m">' + esc(x.server_name) + '</span></td>'
       + '<td class="mono m">' + esc(x.ip || '—') + '</td>'

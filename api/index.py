@@ -2121,26 +2121,54 @@ def _extract_request_geo():
     return {"ip": ip_clean, "country": cc, "city": city, "region": region, "lat": lat, "lon": lon}
 
 
-def _save_device_geo(hwid, geo=None):
-    """Met à jour la dernière localisation connue de l'appareil sans échouer en cas de colonne absente."""
+def _vps_ip_set():
+    """Retourne l'ensemble des IPs connues de nos VPS (pour distinguer IP réelle vs sortie VPN)."""
+    ips = set()
+    try:
+        for r in query_all("SELECT ip FROM vps_nodes"):
+            v = (r["ip"] or "").strip()
+            if v:
+                ips.add(v)
+    except Exception:
+        pass
+    return ips
+
+
+def _save_device_geo(hwid, geo=None, is_connected=False):
+    """Met à jour la dernière localisation réelle connue de l'appareil (ne l'écrase pas par l'IP de sortie VPN)."""
     hw = (hwid or "").strip().upper()
     if not HWID_RE.match(hw):
         return geo or _extract_request_geo()
     g = geo or _extract_request_geo()
     if not (g.get("ip") or g.get("country") or g.get("city")):
         return g
+    via_vps = g.get("ip") in _vps_ip_set()
+    # Si la requête passe par le VPN (ou est marquée connectée), on ne remplace pas la position réelle déjà connue
     try:
-        db().execute(
-            "UPDATE devices SET "
-            "last_ip=CASE WHEN %s!='' THEN %s ELSE last_ip END, "
-            "last_country=CASE WHEN %s!='' THEN %s ELSE last_country END, "
-            "last_city=CASE WHEN %s!='' THEN %s ELSE last_city END, "
-            "last_region=CASE WHEN %s!='' THEN %s ELSE last_region END, "
-            "last_lat=COALESCE(%s, last_lat), "
-            "last_lon=COALESCE(%s, last_lon) "
-            "WHERE hwid=%s",
-            (g["ip"], g["ip"], g["country"], g["country"], g["city"], g["city"], g["region"], g["region"], g["lat"], g["lon"], hw),
-        )
+        if via_vps or is_connected:
+            db().execute(
+                "UPDATE devices SET "
+                "last_ip=CASE WHEN COALESCE(last_ip,'')='' AND %s!='' THEN %s ELSE last_ip END, "
+                "last_country=CASE WHEN COALESCE(last_country,'')='' AND %s!='' THEN %s ELSE last_country END, "
+                "last_city=CASE WHEN COALESCE(last_city,'')='' AND %s!='' THEN %s ELSE last_city END, "
+                "last_region=CASE WHEN COALESCE(last_region,'')='' AND %s!='' THEN %s ELSE last_region END, "
+                "last_lat=COALESCE(last_lat, %s), "
+                "last_lon=COALESCE(last_lon, %s) "
+                "WHERE hwid=%s",
+                (g["ip"], g["ip"], g["country"], g["country"], g["city"], g["city"], g["region"], g["region"], g["lat"], g["lon"], hw),
+            )
+        else:
+            db().execute(
+                "UPDATE devices SET "
+                "last_ip=CASE WHEN %s!='' THEN %s ELSE last_ip END, "
+                "last_country=CASE WHEN %s!='' THEN %s ELSE last_country END, "
+                "last_city=CASE WHEN %s!='' THEN %s ELSE last_city END, "
+                "last_region=CASE WHEN %s!='' THEN %s ELSE last_region END, "
+                "last_lat=COALESCE(%s, last_lat), "
+                "last_lon=COALESCE(%s, last_lon) "
+                "WHERE hwid=%s",
+                (g["ip"], g["ip"], g["country"], g["country"], g["city"], g["city"], g["region"], g["region"], g["lat"], g["lon"], hw),
+            )
     except Exception:
         try:
             db().rollback()
@@ -2425,7 +2453,7 @@ def api_sync():
             "sync_count=traffic_logs.sync_count+1",
             (bucket, day_s, hr, used),
         )
-    req_geo = _save_device_geo(hwid)
+    req_geo = _save_device_geo(hwid, is_connected=bool(j.get("connected")))
     if own:
         dev = re.sub(r"[^\w .\-+/()]", "", str(j.get("device") or ""))[:60].strip()
         online_until = int(time.time()) + 180 if j.get("connected") else 0
@@ -4680,13 +4708,16 @@ def _collect_geo_devices():
         if not is_sup and int(c["admin_id"] or 0) != cur_aid:
             continue
         cfg_map[int(c["id"])] = c
+    vps_ips = _vps_ip_set()
     raw_o = query_all(
         "SELECT o.config_id, o.hwid, o.model, o.online_ts, o.last_seen, "
-        "COALESCE(NULLIF(o.ip,''), d.last_ip, '') AS eff_ip, "
-        "COALESCE(NULLIF(o.country,''), d.last_country, '') AS eff_country, "
-        "COALESCE(NULLIF(o.city,''), d.last_city, '') AS eff_city, "
-        "COALESCE(NULLIF(o.region,''), d.last_region, '') AS eff_region, "
-        "COALESCE(o.lat, d.last_lat) AS eff_lat, COALESCE(o.lon, d.last_lon) AS eff_lon, "
+        "o.ip AS ses_ip, o.country AS ses_country, o.city AS ses_city, o.region AS ses_region, o.lat AS ses_lat, o.lon AS ses_lon, "
+        "d.last_ip AS real_ip, d.last_country AS real_country, d.last_city AS real_city, d.last_region AS real_region, d.last_lat AS real_lat, d.last_lon AS real_lon, "
+        "COALESCE(NULLIF(d.last_ip,''), NULLIF(o.ip,''), '') AS eff_ip, "
+        "COALESCE(NULLIF(d.last_country,''), NULLIF(o.country,''), '') AS eff_country, "
+        "COALESCE(NULLIF(d.last_city,''), NULLIF(o.city,''), '') AS eff_city, "
+        "COALESCE(NULLIF(d.last_region,''), NULLIF(o.region,''), '') AS eff_region, "
+        "COALESCE(d.last_lat, o.lat) AS eff_lat, COALESCE(d.last_lon, o.lon) AS eff_lon, "
         "COALESCE(d.used_bytes, 0) AS dev_used "
         "FROM config_online o LEFT JOIN devices d ON d.hwid=o.hwid "
         "ORDER BY (o.online_ts>%s) DESC, o.last_seen DESC LIMIT 300",
@@ -4710,6 +4741,10 @@ def _collect_geo_devices():
             countries_set.add(cc)
         if city:
             cities_cnt[city] = cities_cnt.get(city, 0) + 1
+        ses_ip = (r["ses_ip"] or "").strip()
+        ses_cc = (r["ses_country"] or "").upper()
+        ses_city = (r["ses_city"] or "").strip()
+        via_vpn = bool(ses_ip and (ses_ip in vps_ips or (cc and ses_cc and ses_cc != cc)))
         items.append({
             "config_id": cid_o,
             "client": c_row["client"] or f"Config #{cid_o}",
@@ -4726,6 +4761,10 @@ def _collect_geo_devices():
             "region": r["eff_region"] or "",
             "lat": r["eff_lat"],
             "lon": r["eff_lon"],
+            "vpn_ip": ses_ip if via_vpn else "",
+            "vpn_country": ses_cc if via_vpn else "",
+            "vpn_flag": _country_flag(ses_cc) if via_vpn else "",
+            "vpn_city": ses_city if via_vpn else "",
             "used": int(r["dev_used"] or 0),
         })
     top_city = max(cities_cnt.items(), key=lambda kv: kv[1])[0] if cities_cnt else "—"
