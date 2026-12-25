@@ -4791,6 +4791,30 @@ def api_online_geo():
     return jsonify(ok=True, **_collect_geo_devices())
 
 
+@app.post("/localisation/kick-all")
+@admin
+def localisation_kick_all():
+    """Déconnecte proprement tous les appareils en ligne du VPS actif (auto-réinitialisé dès leur reconnexion)."""
+    if not is_superadmin():
+        return "Accès réservé au Super Admin", 403
+    if not verify_csrf():
+        return "CSRF invalide", 403
+    cur_vid = current_vps_id()
+    vps_sids = vps_server_ids(cur_vid)
+    nowts = int(time.time())
+    all_cfgs = query_all("SELECT id, server_id FROM configs")
+    vps_cids = {int(c["id"]) for c in all_cfgs if is_cfg_in_vps(c, cur_vid, vps_sids)}
+    online_rows = query_all("SELECT DISTINCT config_id, hwid FROM config_online WHERE online_ts > %s", (nowts,))
+    hwids = sorted({(r["hwid"] or "").strip().upper() for r in online_rows if int(r["config_id"] or 0) in vps_cids and (r["hwid"] or "").strip()})
+    for hw in hwids:
+        db().execute("UPDATE config_online SET online_ts=0 WHERE hwid=%s", (hw,))
+        db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (nowts, hw))
+    if hwids:
+        audit("Kick global (VPS)", f"VPS #{cur_vid}", f"{len(hwids)} appareil(s) déconnecté(s) pour reconnexion/localisation")
+        db().commit()
+    return redirect(url_for("localisation", kicked=len(hwids)))
+
+
 @app.route("/codes", methods=["GET", "POST"])
 @admin
 def codes():

@@ -59,10 +59,22 @@
     <h1>🌍 Localisation des appareils</h1>
     <p class="sub">Position géographique en direct (ville, pays, IP) des appareils connectés et récemment actifs sur le VPS sélectionné.</p>
   </div>
-  <div class="act">
+  <div class="act" style="display:flex;gap:8px;flex-wrap:wrap">
     <button type="button" class="btn" id="geo-refresh-btn" onclick="refreshGeo()">🔄 Actualiser</button>
+    {% if is_superadmin() %}
+    <form method="post" action="{{ url_for('localisation_kick_all') }}" data-confirm="Déconnecter temporairement tous les appareils en ligne de ce VPS ? Ils pourront se reconnecter immédiatement (et leur vraie localisation sera capturée)." style="margin:0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button type="submit" class="btn sec" style="border-color:rgba(239,68,68,.45);color:#fca5a5">⚡ Kick tous (reconnecter)</button>
+    </form>
+    {% endif %}
   </div>
 </div>
+
+{% if request.args.get('kicked') is not none %}
+<div class="card" style="padding:12px 16px;margin-bottom:14px;border-color:rgba(16,185,129,.4);background:rgba(16,185,129,.1);color:#6ee7b7">
+  ✅ Signal de déconnexion envoyé à <b>{{ request.args.get('kicked') }}</b> appareil(s). Le verrou se libère automatiquement dès leur prochaine sync pour qu'ils puissent se reconnecter aussitôt.
+</div>
+{% endif %}
 
 <div class="geo-kpis">
   <div class="geo-kpi"><span>🟢 En ligne maintenant</span><b id="gk-on" style="color:#4ade80">{{ online_count }}</b></div>
