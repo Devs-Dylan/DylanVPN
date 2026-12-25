@@ -2603,7 +2603,6 @@ def api_sync():
     )
 
 
-@app.post("/api/vps/npv-sync")
 def _ip_cgnat_bucket(ip_str):
     """Regroupe les IPs d'un même pool CGNAT mobile (/20 IPv4) pour éviter les faux positifs 4G."""
     s = (ip_str or "").strip()
@@ -2629,6 +2628,7 @@ def _validate_srv_relay(srv, raw_relay):
     return rh if allowed else ""
 
 
+@app.post("/api/vps/npv-sync")
 def api_vps_npv_sync():
     """Synchronisation bidirectionnelle ultra-rapide (delta hash + batch) avec le gardien Xray sur le VPS."""
     _ensure_config_admin_col()
