@@ -136,18 +136,27 @@
   <!-- Répartition par état + Formulaire rapide -->
   <div class="rp-mid">
     <div class="card" id="rp-gen" style="margin:0">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0">⚡ Créer une config client</h2>
-        <div class="rp-presets" style="margin:0">
-          {% for p in plans %}
-          <button type="button" class="rp-chip {{ 'on' if loop.first else '' }}"
-                  onclick="presetPlan({{ p.gb }}, {{ p.duration_days or 0 }}, {{ p.duration_hours or 0 }}, {{ p.duration_minutes or 0 }}, {{ p.name|tojson }}, this)">{{ '%g'|format(p.gb) }} Go · {% if p.duration_days %}{{ p.duration_days }}j{% elif p.duration_hours %}{{ p.duration_hours }}h{% else %}{{ p.duration_minutes }}m{% endif %}</button>
-          {% else %}
-          <button type="button" class="rp-chip on" onclick="presetPlan(10,3,0,0,'Forfait 10 Go',this)">10 Go·3j</button>
-          <button type="button" class="rp-chip" onclick="presetPlan(15,7,0,0,'Forfait 15 Go',this)">15 Go·7j</button>
-          <button type="button" class="rp-chip" onclick="presetPlan(35,30,0,0,'Forfait 35 Go',this)">35 Go·30j</button>
-          {% endfor %}
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+        <h2 style="margin:0">⚡ Vendre un forfait client</h2>
+      </div>
+      <div style="margin-bottom:12px">
+        <div class="m" style="font-size:12px;margin-bottom:6px;font-weight:700">1. Choisissez d'abord l'opérateur :</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px" id="rp-op-btns">
+          <button type="button" class="ib" data-op="orange" onclick="pickOperator('orange')" style="padding:10px 8px;font-weight:800;border-radius:11px;justify-content:center">🟠 Orange</button>
+          <button type="button" class="ib" data-op="mtn" onclick="pickOperator('mtn')" style="padding:10px 8px;font-weight:800;border-radius:11px;justify-content:center">🟡 MTN</button>
+          <button type="button" class="ib" data-op="npv" onclick="pickOperator('npv')" style="padding:10px 8px;font-weight:800;border-radius:11px;justify-content:center">📱 NPV (vless)</button>
         </div>
+      </div>
+      <div class="rp-presets" style="margin:0 0 12px">
+        {% for p in plans %}
+        {% set pc = (p.carrier or 'all')|lower %}
+        <button type="button" class="rp-chip {{ 'on' if loop.first else '' }}" data-carrier="{{ pc }}"
+                onclick="presetPlan({{ p.gb }}, {{ p.duration_days or 0 }}, {{ p.duration_hours or 0 }}, {{ p.duration_minutes or 0 }}, {{ p.name|tojson }}, this, {{ pc|tojson }})">{{ '🟡 ' if pc == 'mtn' else ('🟠 ' if pc == 'orange' else '') }}{{ '%g'|format(p.gb) }} Go · {% if p.duration_days %}{{ p.duration_days }}j{% elif p.duration_hours %}{{ p.duration_hours }}h{% else %}{{ p.duration_minutes }}m{% endif %}</button>
+        {% else %}
+        <button type="button" class="rp-chip on" data-carrier="all" onclick="presetPlan(10,3,0,0,'Forfait 10 Go',this,'all')">10 Go·3j</button>
+        <button type="button" class="rp-chip" data-carrier="all" onclick="presetPlan(15,7,0,0,'Forfait 15 Go',this,'all')">15 Go·7j</button>
+        <button type="button" class="rp-chip" data-carrier="all" onclick="presetPlan(35,30,0,0,'Forfait 35 Go',this,'all')">35 Go·30j</button>
+        {% endfor %}
       </div>
       <form method="post">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -163,8 +172,8 @@
             <label>Opérateur / Type</label>
             <select id="rp-carrier" name="carrier_mode" onchange="toggleMtnOpt(true)">
               <option value="npv">📱 NPV Tunnel — Orange (lien vless://)</option>
-              <option value="orange">🟠 App Devs-Vpn — Orange (+ Bonus MTN 1 Go gratuit)</option>
-              <option value="mtn">🟡 App Devs-Vpn — Bonus MTN 1 Go gratuit (0 Go débité)</option>
+              <option value="orange">🟠 App Devs-Vpn — Orange</option>
+              <option value="mtn">🟡 App Devs-Vpn — MTN (forfait dédié)</option>
             </select>
           </div>
           <div class="f"><label>Appareils max / Quantité / Quota</label>
@@ -395,10 +404,26 @@
     }).join("");
     el.innerHTML = '<svg viewBox="0 0 '+w+' '+h+'"><line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>'+bars+'</svg>';
   }
+  function pickOperator(op){
+    const sel = document.getElementById("rp-carrier");
+    if(sel){ sel.value = op; }
+    toggleMtnOpt(true);
+  }
   function toggleMtnOpt(savePref){
     const mode = document.getElementById("rp-carrier").value;
     const isMtn = (mode === "mtn");
     const isNpv = (mode === "npv");
+    document.querySelectorAll("#rp-op-btns button").forEach(function(b){
+      const act = b.dataset.op === mode;
+      b.style.borderColor = act ? (mode === "mtn" ? "#facc15" : (mode === "orange" ? "#fb923c" : "#38bdf8")) : "";
+      b.style.background = act ? (mode === "mtn" ? "rgba(250,204,21,.22)" : (mode === "orange" ? "rgba(249,115,22,.22)" : "rgba(56,189,248,.22)")) : "";
+      b.style.color = act ? "#fff" : "";
+    });
+    document.querySelectorAll(".rp-presets .rp-chip").forEach(function(ch){
+      const cc = ch.dataset.carrier || "all";
+      const show = (cc === "all") || (mode === "mtn" ? cc === "mtn" : cc !== "mtn");
+      ch.style.display = show ? "" : "none";
+    });
     document.getElementById("rp-opts-box").style.display = isMtn ? "none" : "flex";
     const mtnLbl = document.getElementById("rp-mtn-lbl");
     const mtnChk = document.getElementById("rp-mtn");
@@ -417,9 +442,9 @@
       if(isNpv){
         btn.textContent = "📱 Générer le lien NPV Tunnel (vless://)";
       } else if(isMtn){
-        btn.textContent = "🟡 Générer le Bonus MTN (1 Go gratuit · 0 Go débité)";
+        btn.textContent = "🟡 Vendre & générer le forfait MTN";
       } else {
-        btn.textContent = "🟠 Générer la configuration Devs-Vpn (Orange + Bonus MTN 1 Go)";
+        btn.textContent = "🟠 Vendre & générer le forfait Orange";
       }
     }
     calcCost();
@@ -439,7 +464,7 @@
     const mode = (document.getElementById("rp-carrier")?.value || "orange");
     const isMtn = (mode === "mtn");
     const gbEl = document.getElementById("rp-gb");
-    const gb = isMtn ? 1.0 : Math.max(0, parseFloat(gbEl.value || "0"));
+    const gb = Math.max(0, parseFloat(gbEl.value || "0"));
     const hwid = (document.getElementById("rp-hwid").value || "").trim();
     const uEl = document.getElementById("rp-users");
     const qEl = document.getElementById("rp-qty");
@@ -449,10 +474,10 @@
     qEl.disabled = !!hwid;
     const qmEl = document.getElementById("rp-qmode");
     const isCommon = (qmEl && qmEl.value === "common" && users > 1 && mode !== "npv");
-    const cost = isMtn ? 0.0 : (isCommon ? (gb * qty) : (gb * users * qty));
+    const cost = isCommon ? (gb * qty) : (gb * users * qty);
     const after = REM_GB - cost;
     const box = document.getElementById("rp-cost-box");
-    document.getElementById("rp-cost-val").textContent = isMtn ? "0.0 Go (Bonus MTN 1 Go gratuit)" : (cost.toFixed(1) + " Go");
+    document.getElementById("rp-cost-val").textContent = cost.toFixed(1) + " Go" + (isMtn ? " (MTN)" : "");
     if(after < 0){
       box.classList.add("bad");
       document.getElementById("rp-after-val").innerHTML = "Crédit insuffisant (manque <b class='mono'>" + Math.abs(after).toFixed(1) + " Go</b>)";
@@ -461,7 +486,8 @@
       document.getElementById("rp-after-val").innerHTML = "Solde après vente : <b class='mono'>" + after.toFixed(1) + " Go</b>";
     }
   }
-  function presetPlan(gb, days, hours, mins, name, btn){
+  function presetPlan(gb, days, hours, mins, name, btn, carrier){
+    if(carrier === "mtn" || carrier === "orange"){ pickOperator(carrier); }
     document.getElementById("rp-gb").value = gb;
     document.getElementById("rp-days").value = days || 0;
     document.getElementById("rp-hours").value = hours || 0;

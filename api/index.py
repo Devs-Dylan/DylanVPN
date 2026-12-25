@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS plans (
   gb REAL NOT NULL DEFAULT 0, down_mbps REAL NOT NULL DEFAULT 0, up_mbps REAL NOT NULL DEFAULT 0,
   max_users INTEGER NOT NULL DEFAULT 1, server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
   protocols TEXT NOT NULL DEFAULT 'SSH,WS,TLS,UDP', block_p2p INTEGER NOT NULL DEFAULT 1,
+  carrier TEXT NOT NULL DEFAULT 'all',
   image_b64 TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
 );
@@ -3999,6 +4000,9 @@ def plans():
             sid = parse_int(f.get("server_id"), 0) or None
             protos = ",".join(request.form.getlist("protocols")) or (f.get("protocols") or "SSH,WS,TLS,UDP").strip()
             block_p2p = bool(f.get("block_p2p"))
+            p_carrier = (f.get("carrier") or "all").strip().lower()
+            if p_carrier not in ("all", "orange", "mtn"):
+                p_carrier = "all"
             img_b64 = (f.get("image_b64") or "").strip()
             if img_b64 and (not img_b64.startswith("data:image/") or len(img_b64) > 300_000):
                 img_b64 = ""
@@ -4008,32 +4012,32 @@ def plans():
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,image_b64='' WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64='' WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
                     )
                 elif img_b64:
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,image_b64=%s WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, img_b64, pid),
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, pid),
                     )
                 else:
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, pid),
+                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
                     )
                 audit("Forfait modifié", name)
             else:
                 db().execute(
                     "INSERT INTO plans(name,price,badge_color,description,duration_days,duration_hours,"
-                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,image_b64,created) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, img_b64, now()),
+                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,carrier,image_b64,created) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, now()),
                 )
-                audit("Forfait créé", name, f"{dd}j {dh}h {dm}m {ds}s · {gb} Go · {down_m}/{up_m} Mbps")
+                audit("Forfait créé", name, f"{p_carrier.upper()} · {dd}j {dh}h {dm}m {ds}s · {gb} Go · {down_m}/{up_m} Mbps")
         db().commit()
         return redirect(url_for("plans"))
 
@@ -6482,7 +6486,8 @@ def reseller_portal():
                 used_b = int(cur["used"] or 0)
                 cli_s = (cur["client"] or "").strip()
                 car_s = (cur["carrier"] or "").strip().lower()
-                if car_s == "mtn":
+                is_free_bonus = (car_s == "mtn") and ((cur["plan_name"] or "").strip().lower() == "bonus mtn 1 go")
+                if is_free_bonus:
                     err = "Les fichiers Bonus MTN (1 Go gratuit) ne débitent pas votre crédit : annulez le forfait Orange associé pour récupérer vos Go."
                 elif age_sec > 300:
                     err = "Délai d'annulation dépassé (maximum 5 minutes après la création)."
@@ -6552,9 +6557,10 @@ def reseller_portal():
         if f.get("addgb"):
             cid = parse_int(f["addgb"], 0)
             g_add = max(0.0, parse_float(f.get("gbv"), 0.0))
-            cur = query_one("SELECT max_users, quota_mode, carrier FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            cur = query_one("SELECT max_users, quota_mode, carrier, plan_name FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            if cur and ((cur["carrier"] or "").strip().lower() == "mtn"):
+            is_free_mtn_bonus = cur and ((cur["carrier"] or "").strip().lower() == "mtn") and ((cur["plan_name"] or "").strip().lower() == "bonus mtn 1 go")
+            if is_free_mtn_bonus:
                 err = "Le Bonus MTN est plafonné à 1 Go gratuit (non rechargeable côté revendeur)."
             elif cur and g_add > 0:
                 cost_gb = g_add * int(cur["max_users"] or 1) if (cur["quota_mode"] or "common") == "individual" else g_add
@@ -6651,11 +6657,9 @@ def reseller_portal():
             qmode_in = (f.get("quota_mode") or "individual").strip().lower()
             qmode = "common" if (qmode_in == "common" and nusers > 1 and not npv_mode) else "individual"
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
-            if carrier_mode == "mtn":
-                gb = 1.0  # Bonus MTN toujours 1 Go gratuit (0 Go débité du crédit revendeur)
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = 0.0 if carrier_mode == "mtn" else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
+            cost_gb = (gb * qty) if qmode == "common" else (gb * nusers * qty)
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
             all_best = [
                 x for x in pick_best_servers(limit=20, ensure_fresh=True)
@@ -6762,7 +6766,7 @@ def reseller_portal():
         rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
         c_ts_r = ts_of(rd.get("created"))
         rem_cancel = max(0, 300 - (now_t - c_ts_r)) if c_ts_r > 0 else 0
-        _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn")
+        _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn") and ((rd.get("plan_name") or "").strip().lower() == "bonus mtn 1 go")
         rd["cancel_rem_sec"] = rem_cancel
         _rd_qm = (rd.get("quota_mode") or "individual").strip().lower()
         rd["refund_gb"] = 0.0 if _is_mtn_cfg else round(float(rd.get("gb") or 0) * (1 if _rd_qm == "common" else max(1, int(rd.get("max_users") or 1))), 2)

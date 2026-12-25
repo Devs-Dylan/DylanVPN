@@ -18,8 +18,17 @@
   <form method="post">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     {% if e %}<input type="hidden" name="pid" value="{{ e.id }}">{% endif %}
-    <div class="grid g3">
+    <div class="grid g4">
       <div class="f"><label>Nom du forfait</label><input name="name" value="{{ e.name if e else '' }}" placeholder="Ex. VIP Gaming 30J" required></div>
+      <div class="f">
+        <label>Opérateur</label>
+        {% set ec = (e.carrier if (e and e.carrier) else 'all')|lower %}
+        <select name="carrier">
+          <option value="all" {{ 'selected' if ec == 'all' else '' }}>🌐 Orange & MTN</option>
+          <option value="orange" {{ 'selected' if ec == 'orange' else '' }}>🟠 Orange uniquement</option>
+          <option value="mtn" {{ 'selected' if ec == 'mtn' else '' }}>🟡 MTN uniquement</option>
+        </select>
+      </div>
       <div class="f"><label>Prix affiché</label><input name="price" value="{{ e.price if e else '' }}" placeholder="Ex. 2000 FCFA / 5 €"></div>
       <div class="f"><label>Couleur badge</label><input name="badge_color" type="color" value="{{ e.badge_color if e else '#00e5ff' }}" style="height:44px;padding:4px"></div>
     </div>
@@ -96,7 +105,11 @@
           <b style="font-size:17px">{{ p.name }}</b>
           {% if p.price %}<div class="m" style="color:var(--ac);font-weight:700">{{ p.price }}</div>{% endif %}
         </div>
-        <span class="badge {{ 'b-ok' if p.enabled else 'b-bad' }}">{{ 'Actif' if p.enabled else 'Inactif' }}</span>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+          {% set pc = (p.carrier or 'all')|lower %}
+          {% if pc == 'mtn' %}<span class="badge b-mtn">🟡 MTN</span>{% elif pc == 'orange' %}<span class="badge" style="background:rgba(249,115,22,.2);color:#fdba74;border:1px solid rgba(249,115,22,.4)">🟠 Orange</span>{% else %}<span class="badge" style="background:rgba(56,189,248,.16);color:#7dd3fc">🌐 Tous</span>{% endif %}
+          <span class="badge {{ 'b-ok' if p.enabled else 'b-bad' }}">{{ 'Actif' if p.enabled else 'Inactif' }}</span>
+        </div>
       </div>
       {% if p.description %}<p class="m" style="margin:0 0 12px">{{ p.description }}</p>{% endif %}
       <div style="display:grid;gap:6px;font-size:13px;background:var(--card2);padding:12px;border-radius:12px;border:1px solid var(--line);margin-bottom:14px">
