@@ -682,6 +682,50 @@ document.addEventListener('submit',function(ev){
     openConfirmModal(f.getAttribute('data-confirm'),f,sub);
   }
 });
+document.addEventListener('submit',function(ev){
+  var f=ev.target;
+  if(!f||!f.tagName||f.tagName!=='FORM') return;
+  if(ev.defaultPrevented||f.dataset.noLock==='1') return;
+  if((f.method||'get').toLowerCase()!=='post') return;
+  if(typeof f.checkValidity==='function'&&!f.checkValidity()) return;
+  if(f.dataset.submitting==='1'){ ev.preventDefault(); return; }
+  f.dataset.submitting='1';
+  var btns=f.querySelectorAll('button[type="submit"],button:not([type]),input[type="submit"]');
+  var sub=ev.submitter||null;
+  if(sub&&sub.classList){
+    sub.dataset.origHtml=sub.innerHTML||'';
+    if(sub.tagName==='BUTTON'&&sub.classList.contains('btn')){
+      sub.innerHTML='⏳ Traitement…';
+    }
+  }
+  btns.forEach(function(b){
+    b.style.pointerEvents='none';
+    b.style.opacity='0.68';
+    b.style.cursor='not-allowed';
+    b.style.background='#475569';
+    b.style.borderColor='#64748b';
+    b.style.color='#e2e8f0';
+  });
+  setTimeout(function(){
+    btns.forEach(function(b){ b.disabled=true; });
+  },0);
+});
+window.addEventListener('pageshow',function(ev){
+  if(!ev.persisted) return;
+  document.querySelectorAll('form[data-submitting="1"]').forEach(function(f){
+    delete f.dataset.submitting;
+    f.querySelectorAll('button,input[type="submit"]').forEach(function(b){
+      b.disabled=false;
+      b.style.pointerEvents='';
+      b.style.opacity='';
+      b.style.cursor='';
+      b.style.background='';
+      b.style.borderColor='';
+      b.style.color='';
+      if(b.dataset.origHtml!==undefined){ b.innerHTML=b.dataset.origHtml; delete b.dataset.origHtml; }
+    });
+  });
+});
 function toggleAllChk(master, cls){
   document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
   syncBulk(cls);
