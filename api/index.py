@@ -67,6 +67,11 @@ CODE_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # Base de données (Supabase PostgreSQL + adaptateur SQLite pour aperçu local)
 # ---------------------------------------------------------------------------
 _SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS vps_nodes (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT 'Europe', specs TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS servers (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, country TEXT NOT NULL,
   host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, ssh_user TEXT NOT NULL,
@@ -78,6 +83,7 @@ CREATE TABLE IF NOT EXISTS servers (
   protocol TEXT NOT NULL DEFAULT 'ssh', vless_cfg TEXT NOT NULL DEFAULT '',
   carrier TEXT NOT NULL DEFAULT 'all',
   admin_id INTEGER NOT NULL DEFAULT 0,
+  vps_id INTEGER NOT NULL DEFAULT 1,
   rev INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -104,12 +110,13 @@ CREATE TABLE IF NOT EXISTS resellers (
   password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   credit_gb REAL NOT NULL DEFAULT 0, used_gb REAL NOT NULL DEFAULT 0,
   max_codes INTEGER NOT NULL DEFAULT 100, enabled INTEGER NOT NULL DEFAULT 1,
-  note TEXT NOT NULL DEFAULT '', admin_id INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL
+  note TEXT NOT NULL DEFAULT '', admin_id INTEGER NOT NULL DEFAULT 0, vps_id INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
+  vps_id INTEGER NOT NULL DEFAULT 1,
   last_login TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS admin_servers (
@@ -139,7 +146,7 @@ CREATE TABLE IF NOT EXISTS configs (
 );
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT '', admin_id INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '', admin_id INTEGER NOT NULL DEFAULT 0, vps_id INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL,
   UNIQUE(admin_id, name)
 );
 CREATE TABLE IF NOT EXISTS group_members (
@@ -755,6 +762,77 @@ def is_superadmin():
     return bool(session.get("a")) and session.get("a_role", "super") == "super"
 
 
+def get_vps_nodes():
+    try:
+        rows = query_all("SELECT id, name, ip, region, specs, enabled FROM vps_nodes WHERE enabled=TRUE ORDER BY id ASC")
+        if rows:
+            return [dict(r) for r in rows]
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+    return [
+        {"id": 1, "name": "VPS #1 · DevsVpn1", "ip": "77.216.180.202", "region": "Europe", "specs": "4 vCPU · 8 Go RAM", "enabled": True},
+        {"id": 2, "name": "VPS #2 · DevsVpn2", "ip": "109.199.123.171", "region": "Europe", "specs": "6 vCPU · 12 Go RAM · 205 Mbps", "enabled": True},
+    ]
+
+
+def current_vps_id():
+    try:
+        v = parse_int(session.get("a_vps_id"), 0)
+        if v > 0:
+            return v
+    except Exception:
+        pass
+    return 1
+
+
+def current_vps():
+    vid = current_vps_id()
+    for n in get_vps_nodes():
+        if int(n["id"]) == vid:
+            return n
+    return {"id": vid, "name": f"VPS #{vid}", "ip": "", "region": "Europe", "specs": ""}
+
+
+def vps_server_ids(vid=None):
+    target_v = int(vid) if vid is not None else current_vps_id()
+    try:
+        rows = query_all("SELECT id FROM servers WHERE COALESCE(vps_id, 1)=%s", (target_v,))
+        return {int(r["id"]) for r in rows}
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        return set()
+
+
+def is_cfg_in_vps(r, vid=None, sids_cache=None):
+    if not r:
+        return False
+    target_v = int(vid) if vid is not None else current_vps_id()
+    sids = sids_cache if sids_cache is not None else vps_server_ids(target_v)
+    sid = r["server_id"] if isinstance(r, dict) else (r["server_id"] if "server_id" in r.keys() else None)
+    if sid and int(sid) in sids:
+        return True
+    # Configs sans serveur rattachées par défaut au VPS #1
+    if not sid and target_v == 1:
+        return True
+    return False
+
+
+def npv_global_block_key(vid=None):
+    target_v = int(vid) if vid is not None else current_vps_id()
+    return "npv_global_blocked" if target_v == 1 else f"npv_global_blocked_{target_v}"
+
+
+def vps_sync_ts_key(vid=None):
+    target_v = int(vid) if vid is not None else current_vps_id()
+    return "vps_last_sync_ts" if target_v == 1 else f"vps_last_sync_ts_{target_v}"
+
+
 def admin(f):
     @wraps(f)
     def w(*a, **k):
@@ -1260,8 +1338,8 @@ def _probe_single_relay(host, path="/vless", timeout=3.2):
     return res
 
 
-def rank_all_relays(force=False, server_id=0):
-    """Teste en parallèle tous les relais VLESS actifs et retourne le classement du meilleur au moins bon."""
+def rank_all_relays(force=False, server_id=0, vps_id=0):
+    """Teste en parallèle tous les relais VLESS actifs (filtrés par server_id ou vps_id) et retourne le classement."""
     from concurrent.futures import ThreadPoolExecutor
 
     now_t = int(time.time())
@@ -1274,6 +1352,8 @@ def rank_all_relays(force=False, server_id=0):
                     items = cached.get("relays") or []
                     if server_id:
                         items = [x for x in items if int(x.get("server_id") or 0) == int(server_id)]
+                    elif vps_id:
+                        items = [x for x in items if int(x.get("vps_id") or 1) == int(vps_id)]
                     best_item = next((x for x in items if x.get("ok")), (items[0] if items else None))
                     return {
                         "ok": True,
@@ -1286,7 +1366,7 @@ def rank_all_relays(force=False, server_id=0):
         except Exception:
             pass
 
-    srvs = query_all("SELECT id, name, country, protocol, vless_cfg, enabled FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY id ASC")
+    srvs = query_all("SELECT id, name, country, protocol, vless_cfg, enabled, vps_id FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY id ASC")
     tasks = []
     seen_pairs = set()
     for s in srvs:
@@ -1295,19 +1375,20 @@ def rank_all_relays(force=False, server_id=0):
         except Exception:
             vc = {}
         wpath = (vc.get("path") or "/vless") if isinstance(vc, dict) else "/vless"
+        s_vid = int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1)
         hosts = _srv_relay_hosts(s)
         for idx_h, rh in enumerate(hosts):
             key = (int(s["id"]), rh.lower())
             if key in seen_pairs:
                 continue
             seen_pairs.add(key)
-            tasks.append((int(s["id"]), s["name"] or f"Serveur #{s['id']}", rh, wpath, idx_h == 0))
+            tasks.append((int(s["id"]), s["name"] or f"Serveur #{s['id']}", rh, wpath, idx_h == 0, s_vid))
 
     if not tasks:
         return {"ok": True, "cached": False, "checked_at": now_t, "best": "", "best_info": None, "relays": []}
 
     unique_probes = {}
-    for _, _, rh, wpath, _ in tasks:
+    for _, _, rh, wpath, _, _ in tasks:
         k = (rh.lower(), wpath)
         if k not in unique_probes:
             unique_probes[k] = (rh, wpath)
@@ -1322,11 +1403,12 @@ def rank_all_relays(force=False, server_id=0):
                 probe_results[k] = {"host": unique_probes[k][0], "ok": False, "status": 0, "ms": 9999.0, "engine": "", "active": None, "rss_mb": None, "rx_mb": None, "tx_mb": None, "uptime_s": None, "err": str(ex_e)[:80]}
 
     ranked = []
-    for sid, sname, rh, wpath, is_prim in tasks:
+    for sid, sname, rh, wpath, is_prim, s_vid in tasks:
         pr = dict(probe_results.get((rh.lower(), wpath)) or {})
         pr["server_id"] = sid
         pr["server_name"] = sname
         pr["is_primary"] = is_prim
+        pr["vps_id"] = s_vid
         if pr.get("ok"):
             ms = float(pr.get("ms") or 999.0)
             act = pr.get("active")
@@ -1353,7 +1435,11 @@ def rank_all_relays(force=False, server_id=0):
         except Exception:
             pass
 
-    out_items = [dict(x) for x in ranked if (not server_id or int(x["server_id"]) == int(server_id))]
+    out_items = [
+        dict(x) for x in ranked
+        if (not server_id or int(x["server_id"]) == int(server_id))
+        and (server_id or not vps_id or int(x.get("vps_id") or 1) == int(vps_id))
+    ]
     for i, item in enumerate(out_items, 1):
         item["rank"] = i
     best_item = next((x for x in out_items if x.get("ok")), (out_items[0] if out_items else None))
@@ -1373,7 +1459,14 @@ def api_relays_rank():
         return jsonify(ok=False, error="Authentification requise"), 401
     force = request.args.get("fresh") in ("1", "true", "yes")
     sid = parse_int(request.args.get("server_id"), 0)
-    data = rank_all_relays(force=force, server_id=sid)
+    vid = parse_int(request.args.get("vps_id"), 0)
+    if not vid and not sid:
+        if session.get("a"):
+            vid = current_vps_id()
+        elif session.get("reseller_id"):
+            r_row = query_one("SELECT vps_id FROM resellers WHERE id=%s", (session.get("reseller_id"),))
+            vid = int((r_row["vps_id"] if r_row and "vps_id" in r_row.keys() else 1) or 1)
+    data = rank_all_relays(force=force, server_id=sid, vps_id=vid)
     return jsonify(data)
 
 
@@ -1692,17 +1785,20 @@ def get_site_config():
         }
 
 
-def is_npv_global_blocked():
+def is_npv_global_blocked(vid=None):
     try:
-        return get_setting("npv_global_blocked", "0") == "1"
+        return get_setting(npv_global_block_key(vid), "0") == "1"
     except Exception:
         return False
 
 
 def npv_sidebar_stats():
     try:
-        blocked = is_npv_global_blocked()
+        vid = current_vps_id()
+        sids = vps_server_ids(vid)
+        blocked = is_npv_global_blocked(vid)
         rows = query_all("SELECT id, admin_id, reseller_id, server_id, state, revoked, expires, gb, used, online_ts FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+        rows = [r for r in rows if is_cfg_in_vps(r, vid, sids)]
         if not is_superadmin():
             rows = [r for r in rows if can_admin_access_cfg(r)]
         now_t = int(time.time())
@@ -1728,6 +1824,9 @@ app.jinja_env.globals.update(
     site_cfg=get_site_config,
     carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
+    current_vps_id=current_vps_id,
+    current_vps=current_vps,
+    vps_nodes=get_vps_nodes,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
     ADMIN_USER=ADMIN_USER,
@@ -2320,6 +2419,8 @@ def api_vps_npv_sync():
     if not got or not secrets.compare_digest(got, expected):
         return jsonify(ok=False, error="Unauthorized"), 403
     j = request.get_json(silent=True) or {}
+    req_vps_id = parse_int(j.get("vps_id"), 1, 1, 99)
+    vps_sids = vps_server_ids(req_vps_id)
     usage = j.get("usage") or {}
     share_alerts = j.get("share_alerts") or {}
     online_list = [str(x).strip().lower() for x in (j.get("online") or []) if str(x).strip()]
@@ -2331,8 +2432,11 @@ def api_vps_npv_sync():
     hr = now_utc.hour
     bucket = f"{day_s} {hr:02d}"
 
-    # Charge les configs NPV en une seule requête (évite N+1 SELECT)
-    npv_rows = query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+    # Charge uniquement les configs NPV appartenant à CE VPS (isolation stricte VPS #1 / VPS #2)
+    npv_rows = [
+        r for r in query_all("SELECT * FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''")
+        if is_cfg_in_vps(r, req_vps_id, vps_sids)
+    ]
     uuid_to_row = {(r["client_uuid"] or "").strip().lower(): dict(r) for r in npv_rows if (r["client_uuid"] or "").strip()}
 
     # Traitement des alertes anti-partage multi-IP remontées par le gardien VPS
@@ -2399,8 +2503,11 @@ def api_vps_npv_sync():
 
     active_users = []
     seen_uuids = set()
-    # 1. Toujours conserver les UUIDs principaux des serveurs VLESS actifs (pour l'app Devs-Vpn)
-    for srv in query_all("SELECT id, name, ssh_user, protocol, vless_cfg FROM servers WHERE enabled=TRUE"):
+    # 1. Toujours conserver les UUIDs principaux des serveurs VLESS actifs de CE VPS (app Devs-Vpn)
+    for srv in query_all("SELECT id, name, ssh_user, protocol, vless_cfg, vps_id FROM servers WHERE enabled=TRUE"):
+        s_vid = int((srv["vps_id"] if "vps_id" in srv.keys() else 1) or 1)
+        if s_vid != req_vps_id:
+            continue
         if ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless":
             mu = ""
             try:
@@ -2413,8 +2520,8 @@ def api_vps_npv_sync():
                 seen_uuids.add(mu)
                 active_users.append({"id": mu, "email": f"master_{srv['id']}@devsvpn", "master": True})
 
-    # 2. Autoriser uniquement les clients NPV actifs et non épuisés (sauf si blocage global NPV actif)
-    npv_blocked = is_npv_global_blocked()
+    # 2. Autoriser uniquement les clients NPV actifs et non épuisés de CE VPS (sauf si blocage global NPV actif sur ce VPS)
+    npv_blocked = is_npv_global_blocked(req_vps_id)
     online_cids = []
     offline_cids = []
     for cu, r in uuid_to_row.items():
@@ -2446,7 +2553,7 @@ def api_vps_npv_sync():
         db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (now_ts + 90, cid_on))
     for cid_off in offline_cids:
         db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid_off,))
-    set_setting("vps_last_sync_ts", str(now_ts))
+    set_setting(vps_sync_ts_key(req_vps_id), str(now_ts))
     db().commit()
 
     active_users.sort(key=lambda x: x["id"])
@@ -2454,12 +2561,12 @@ def api_vps_npv_sync():
     active_hash = hashlib.sha256(sig_src.encode("utf-8")).hexdigest()[:16]
     if client_hash and client_hash == active_hash and alerts_processed == 0:
         return jsonify(
-            ok=True, unchanged=True, active_hash=active_hash,
+            ok=True, unchanged=True, active_hash=active_hash, vps_id=req_vps_id,
             count=len(active_users), synced_bytes=total_added,
             alerts_processed=alerts_processed, npv_global_blocked=npv_blocked,
         )
     return jsonify(
-        ok=True, unchanged=False, active_hash=active_hash, active_users=active_users,
+        ok=True, unchanged=False, active_hash=active_hash, active_users=active_users, vps_id=req_vps_id,
         count=len(active_users), synced_bytes=total_added,
         alerts_processed=alerts_processed, npv_global_blocked=npv_blocked,
     )
@@ -2642,14 +2749,19 @@ def collect_stats():
 
     is_sup = is_superadmin()
     cur_aid = current_admin_id()
-    all_cf = query_all("SELECT * FROM configs")
-    all_srvs = query_all("SELECT id, name, country, enabled, last_ok, fail_streak, admin_id FROM servers")
+    vid = current_vps_id()
+    v_sids = vps_server_ids(vid)
+    all_cf = [r for r in query_all("SELECT * FROM configs") if is_cfg_in_vps(r, vid, v_sids)]
+    all_srvs = [
+        s for s in query_all("SELECT id, name, country, enabled, last_ok, fail_streak, admin_id, vps_id FROM servers")
+        if int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) == vid
+    ]
     if is_sup:
         cf = all_cf
         srvs = all_srvs
-        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers") or {"c": 0})["c"])
+        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE COALESCE(vps_id,1)=%s", (vid,)) or {"c": 0})["c"])
     else:
-        my_res = query_all("SELECT id FROM resellers WHERE admin_id=%s", (cur_aid,))
+        my_res = query_all("SELECT id FROM resellers WHERE admin_id=%s AND COALESCE(vps_id,1)=%s", (cur_aid, vid))
         my_res_ids = {int(x["id"]) for x in my_res}
         allowed_sids = allowed_server_ids_for_admin(cur_aid)
         my_own_sids = {int(s["id"]) for s in all_srvs if int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == cur_aid}
@@ -2679,9 +2791,9 @@ def collect_stats():
                 high_quota.append({"id": r["id"], "client": r["client"] or r["code9"] or f"#{r['id']}", "pct": min(100, round(p_v, 1))})
     down_servers = [{"id": s["id"], "name": s["name"], "streak": s["fail_streak"] or 1} for s in srvs if s["enabled"] and not s["last_ok"]]
     if is_sup:
-        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE enabled=TRUE") or {"c": 0})["c"])
+        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s", (vid,)) or {"c": 0})["c"])
     else:
-        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE enabled=TRUE AND admin_id=%s", (cur_aid,)) or {"c": 0})["c"])
+        res_cnt = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE enabled=TRUE AND admin_id=%s AND COALESCE(vps_id,1)=%s", (cur_aid, vid)) or {"c": 0})["c"])
     real = sum((r["used"] or 0) for r in cf)
     alloc = int(sum((r["gb"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]) * 1024**3)
     used = int(sum((r["used"] or 0) for r in cf if (r["gb"] or 0) > 0 and not r["revoked"]))
@@ -2811,7 +2923,7 @@ def api_stats():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET" and session.get("a"):
-        return redirect(url_for("home"))
+        return redirect(url_for("select_vps") if (is_superadmin() and not session.get("a_vps_id")) else url_for("home"))
     err = ""
     if request.method == "POST":
         if not verify_csrf():
@@ -2828,24 +2940,73 @@ def login():
                 session["a_id"] = 0
                 session["a_user"] = ADMIN_USER
                 session["a_name"] = ADMIN_USER
+                session.pop("a_vps_id", None)
                 session.pop("impersonated_by", None)
-                return redirect(url_for("home"))
+                return redirect(url_for("select_vps"))
             _ensure_admins_table()
             adm = query_one("SELECT * FROM admins WHERE username=%s AND enabled=TRUE", (u_in.lower(),))
             if adm and _verify_pw(p_in, adm["password_hash"]):
+                adm_vid = int((adm["vps_id"] if "vps_id" in adm.keys() else 1) or 1)
                 session.permanent = bool(request.form.get("remember"))
                 session["a"] = True
                 session["a_role"] = "admin"
                 session["a_id"] = adm["id"]
                 session["a_user"] = adm["username"]
                 session["a_name"] = adm["display_name"] or adm["username"]
+                session["a_vps_id"] = adm_vid
                 session.pop("impersonated_by", None)
                 db().execute("UPDATE admins SET last_login=%s WHERE id=%s", (now(), adm["id"]))
-                audit("Connexion admin", adm["username"], "portail")
+                audit("Connexion admin", adm["username"], f"portail · VPS #{adm_vid}")
                 db().commit()
                 return redirect(url_for("home"))
             err = "Identifiant ou mot de passe incorrect"
     return render_template("login.html", err=err)
+
+
+@app.route("/select-vps", methods=["GET", "POST"])
+@superadmin
+def select_vps():
+    nodes = get_vps_nodes()
+    valid_ids = {int(n["id"]) for n in nodes}
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        picked = parse_int(request.form.get("vps_id"), 1)
+        if picked not in valid_ids:
+            picked = 1
+        session["a_vps_id"] = picked
+        nxt = (request.form.get("next") or request.args.get("next") or "").strip()
+        if nxt.startswith("/") and not nxt.startswith("//"):
+            return redirect(nxt)
+        return redirect(url_for("home"))
+    now_t = int(time.time())
+    all_srvs = query_all("SELECT id, name, protocol, carrier, enabled, vps_id FROM servers")
+    all_cfgs = query_all("SELECT id, server_id, client_uuid, state, revoked, expires, gb, used, online_ts FROM configs")
+    cards = []
+    for n in nodes:
+        vid = int(n["id"])
+        sids = {int(s["id"]) for s in all_srvs if int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) == vid}
+        n_cfgs = [c for c in all_cfgs if is_cfg_in_vps(c, vid, sids)]
+        n_online = sum(1 for c in n_cfgs if int(c["online_ts"] or 0) > now_t and cstatus(c) == "actif")
+        n_npv = sum(1 for c in n_cfgs if (c["client_uuid"] or "").strip())
+        n_res = int((query_one("SELECT COUNT(*) AS c FROM resellers WHERE COALESCE(vps_id,1)=%s AND enabled=TRUE", (vid,)) or {"c": 0})["c"])
+        n_adm = int((query_one("SELECT COUNT(*) AS c FROM admins WHERE COALESCE(vps_id,1)=%s AND enabled=TRUE", (vid,)) or {"c": 0})["c"])
+        last_ts = parse_int(get_setting(vps_sync_ts_key(vid), "0"), 0)
+        sync_age = (now_t - last_ts) if last_ts > 0 else -1
+        cards.append({
+            **n,
+            "servers_count": len(sids),
+            "configs_count": len(n_cfgs),
+            "npv_count": n_npv,
+            "online_count": n_online,
+            "resellers_count": n_res,
+            "admins_count": n_adm,
+            "sync_age": sync_age,
+            "sync_ok": (0 <= sync_age <= 120),
+            "blocked": is_npv_global_blocked(vid),
+            "is_current": (current_vps_id() == vid and bool(session.get("a_vps_id"))),
+        })
+    return render_template("select_vps.html", cards=cards, next_url=(request.args.get("next") or ""))
 
 
 @app.route("/logout")
@@ -2857,18 +3018,22 @@ def logout():
 @app.route("/")
 @admin
 def home():
+    if is_superadmin() and not session.get("a_vps_id"):
+        return redirect(url_for("select_vps"))
     st = collect_stats()
     is_sup = is_superadmin()
+    vid = current_vps_id()
+    v_sids = vps_server_ids(vid)
     my_cids = None if is_sup else admin_scope(current_admin_id())["cfg_ids"]
     low_all = query_all(
-        "SELECT id, COALESCE(NULLIF(client,''), 'Client') AS hwid, "
+        "SELECT id, server_id, COALESCE(NULLIF(client,''), 'Client') AS hwid, "
         "GREATEST(0, 100.0*(gb*1073741824.0 - COALESCE(used,0))/(gb*1073741824.0)) AS p "
         "FROM configs WHERE gb>0 AND revoked=FALSE AND (gb*1073741824.0 - COALESCE(used,0))*10 < gb*1073741824.0 "
         "ORDER BY p LIMIT 50"
     )
-    low = [r for r in low_all if is_sup or int(r["id"]) in my_cids][:3]
+    low = [r for r in low_all if is_cfg_in_vps(r, vid, v_sids) and (is_sup or int(r["id"]) in my_cids)][:3]
     rec_all = query_all("SELECT * FROM configs ORDER BY id DESC LIMIT 100")
-    recent = [r for r in rec_all if is_sup or int(r["id"]) in my_cids][:5]
+    recent = [r for r in rec_all if is_cfg_in_vps(r, vid, v_sids) and (is_sup or int(r["id"]) in my_cids)][:5]
     return render_template("dashboard.html", st=st, low=low, recent=recent, st_json=json.dumps(st))
 
 
@@ -3003,27 +3168,32 @@ def servers():
                 )
                 audit("Serveur mis à jour (doublon évité)", f["name"].strip(), f"{h_clean}:{p_clean}")
             elif not existing:
+                cur_vid = current_vps_id()
                 db().execute(
-                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg,carrier,admin_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO servers(name,country,host,port,ssh_user,ssh_pass,payload,sni,mode,allow_failover,protocol,vless_cfg,carrier,admin_id,vps_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         f["name"].strip(), f["country"].strip(), h_clean,
                         p_clean, u_clean, p_val,
-                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, cur_aid,
+                        f.get("payload", ""), f.get("sni", ""), "tcp" if f.get("mode") == "tcp" else "", allow_fo, proto, vcfg, car, cur_aid, cur_vid,
                     ),
                 )
-                audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean}")
+                audit("Serveur ajouté", f["name"].strip(), f"{h_clean}:{p_clean} · VPS #{cur_vid}")
         db().commit()
         return redirect(url_for("servers"))
 
+    cur_vid = current_vps_id()
     if is_sup:
         raw_rows = query_all(
             "SELECT s.*, a.username AS owner_username, a.display_name AS owner_display_name "
             "FROM servers s LEFT JOIN admins a ON a.id = s.admin_id "
-            "ORDER BY s.enabled DESC, s.last_ok DESC, s.fail_streak ASC, s.last_ms ASC, s.id ASC"
+            "WHERE COALESCE(s.vps_id, 1)=%s "
+            "ORDER BY s.enabled DESC, s.last_ok DESC, s.fail_streak ASC, s.last_ms ASC, s.id ASC",
+            (cur_vid,),
         )
     else:
         raw_rows = query_all(
-            "SELECT * FROM servers ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC"
+            "SELECT * FROM servers WHERE COALESCE(vps_id, 1)=%s ORDER BY enabled DESC, last_ok DESC, fail_streak ASC, last_ms ASC, id ASC",
+            (cur_vid,),
         )
     allowed_sids = set() if is_sup else allowed_server_ids_for_admin(cur_aid)
     now_t = int(time.time())
@@ -3966,6 +4136,8 @@ def configs():
             audit("Code(s) généré(s)", f"{g_lbl}{qty}x {cname or new}{n_lbl}", f"{s['name']}{b_lbl}{m_lbl} · {gb} Go · {days}j {hours}h {minutes}m {seconds}s")
             db().commit()
 
+    cur_vid_c = current_vps_id()
+    v_sids_c = vps_server_ids(cur_vid_c)
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
     _is_sup_c = is_superadmin()
     _aid_c = current_admin_id()
@@ -3974,15 +4146,17 @@ def configs():
         [
             {"id": s["id"], "name": s["name"], "country": s["country"], "last_ok": s["last_ok"], "last_ms": s["last_ms"]}
             for s in srv_map.values()
-            if s["enabled"] and (_is_sup_c or int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == _aid_c or int(s["id"]) in _allow_c)
+            if s["enabled"]
+            and int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) == cur_vid_c
+            and (_is_sup_c or int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == _aid_c or int(s["id"]) in _allow_c)
         ],
         key=lambda x: (0 if x["last_ok"] else 1, float(x["last_ms"] or 9999), x["id"]),
     )
     plan_list = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id DESC")
     if _is_sup_c:
-        group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g ORDER BY g.id DESC")
+        group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g WHERE COALESCE(g.vps_id,1)=%s ORDER BY g.id DESC", (cur_vid_c,))
     else:
-        group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g WHERE g.admin_id=%s ORDER BY g.id DESC", (_aid_c,))
+        group_list = query_all("SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count FROM groups g WHERE g.admin_id=%s AND COALESCE(g.vps_id,1)=%s ORDER BY g.id DESC", (_aid_c, cur_vid_c))
     adm_map = {}
     try:
         for ar in query_all("SELECT id, username, display_name, enabled FROM admins"):
@@ -3995,11 +4169,13 @@ def configs():
     raw_rows = query_all(
         "SELECT c.*, (SELECT COUNT(*) FROM config_devices d WHERE d.config_id=c.id) AS nusers, "
         "(SELECT COUNT(*) FROM config_online o WHERE o.config_id=c.id AND o.online_ts>%s) AS non "
-        "FROM configs c ORDER BY c.id DESC LIMIT 300",
+        "FROM configs c ORDER BY c.id DESC LIMIT 400",
         (int(time.time()),),
     )
     rows = []
     for r in raw_rows:
+        if not is_cfg_in_vps(r, cur_vid_c, v_sids_c):
+            continue
         owner_aid = config_owner_admin_id(r)
         if not _is_sup_c:
             if owner_aid != _aid_c and not (r["server_id"] and int(r["server_id"]) in _my_srv_ids_c):
@@ -4413,7 +4589,7 @@ def groups():
             if existing:
                 err = "Un groupe avec ce nom existe déjà"
             else:
-                db().execute("INSERT INTO groups(name,note,admin_id,created) VALUES(%s,%s,%s,%s)", (gname, gnote, cur_aid, now()))
+                db().execute("INSERT INTO groups(name,note,admin_id,vps_id,created) VALUES(%s,%s,%s,%s,%s)", (gname, gnote, cur_aid, current_vps_id(), now()))
                 db().commit()
                 new_g = query_one("SELECT id FROM groups WHERE name=%s AND admin_id=%s", (gname, cur_aid))
                 tokens = [t.strip().upper() for t in re.split(r"[\s,;]+", f.get("hwids") or "") if t.strip()]
@@ -4431,18 +4607,20 @@ def groups():
                 audit("Groupe créé", gname, f"{added} membre(s)")
                 return redirect(url_for("groups", edit=new_g["id"] if new_g else None))
 
+    cur_vid_g = current_vps_id()
     if is_sup:
         rows = query_all(
             "SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count, "
             "(SELECT COUNT(*) FROM configs c WHERE c.group_id=g.id AND c.revoked=FALSE) AS config_count "
-            "FROM groups g ORDER BY g.id DESC"
+            "FROM groups g WHERE COALESCE(g.vps_id,1)=%s ORDER BY g.id DESC",
+            (cur_vid_g,),
         )
     else:
         rows = query_all(
             "SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS member_count, "
             "(SELECT COUNT(*) FROM configs c WHERE c.group_id=g.id AND c.revoked=FALSE) AS config_count "
-            "FROM groups g WHERE g.admin_id=%s ORDER BY g.id DESC",
-            (cur_aid,),
+            "FROM groups g WHERE g.admin_id=%s AND COALESCE(g.vps_id,1)=%s ORDER BY g.id DESC",
+            (cur_aid, cur_vid_g),
         )
     edit_id = parse_int(request.args.get("edit"), 0)
     edit_grp = query_one("SELECT * FROM groups WHERE id=%s", (edit_id,)) if (edit_id and _owns_group(edit_id)) else None
@@ -4851,14 +5029,18 @@ def npv_users():
             return "CSRF invalide", 403
         f = request.form
         if f.get("toggle_global_block") and is_sup:
-            cur_b = is_npv_global_blocked()
+            cur_vid_b = current_vps_id()
+            v_sids_b = vps_server_ids(cur_vid_b)
+            cur_b = is_npv_global_blocked(cur_vid_b)
             new_v = "0" if cur_b else "1"
-            set_setting("npv_global_blocked", new_v)
+            set_setting(npv_global_block_key(cur_vid_b), new_v)
             if new_v == "1":
-                db().execute("UPDATE configs SET online_ts=0 WHERE client_uuid IS NOT NULL AND client_uuid != ''")
-            audit("Blocage global NPV", "BLOQUÉ" if new_v == "1" else "DÉBLOQUÉ")
+                for rc_b in query_all("SELECT id, server_id FROM configs WHERE client_uuid IS NOT NULL AND client_uuid != ''"):
+                    if is_cfg_in_vps(rc_b, cur_vid_b, v_sids_b):
+                        db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (rc_b["id"],))
+            audit(f"Blocage global NPV (VPS #{cur_vid_b})", "BLOQUÉ" if new_v == "1" else "DÉBLOQUÉ")
             db().commit()
-            return redirect(url_for("npv_users", msg=("Tous les utilisateurs NPV sont maintenant BLOQUÉS (coupure VPS < 20s)." if new_v == "1" else "Utilisateurs NPV débloqués (reconnexion auto < 20s).")))
+            return redirect(url_for("npv_users", msg=(f"Tous les utilisateurs NPV de VPS #{cur_vid_b} sont BLOQUÉS (coupure < 15s)." if new_v == "1" else f"Utilisateurs NPV de VPS #{cur_vid_b} débloqués (reconnexion auto < 15s).")))
 
         if f.get("bulk_npv_state") in ("pause_all", "resume_all"):
             want_pause = f["bulk_npv_state"] == "pause_all"
@@ -5033,10 +5215,11 @@ def npv_users():
             plan_lbl = (f.get("plan_name") or "").strip()[:60]
             gid = parse_int(f.get("group_id"), 0)
             grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
+            cur_vid_cn = current_vps_id()
             srv_id_in = parse_int(f.get("server_id"), 0)
-            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
+            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in, cur_vid_cn)) if srv_id_in else None
             if not srv:
-                all_v = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
+                all_v = query_all("SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC", (cur_vid_cn,))
                 srv = all_v[0] if all_v else None
             if hwid_n and not HWID_RE.match(hwid_n):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
@@ -5074,9 +5257,16 @@ def npv_users():
 
     ok_msg = ok_msg or (request.args.get("msg") or "").strip()[:160]
     now_t = int(time.time())
-    global_blocked = is_npv_global_blocked()
+    cur_vid_n = current_vps_id()
+    v_sids_n = vps_server_ids(cur_vid_n)
+    global_blocked = is_npv_global_blocked(cur_vid_n)
     srv_map = {s["id"]: s for s in query_all("SELECT * FROM servers")}
-    vless_srvs = [s for s in srv_map.values() if s["enabled"] and (s["protocol"] or "").lower() == "vless"]
+    vless_srvs = [
+        s for s in srv_map.values()
+        if s["enabled"]
+        and (s["protocol"] or "").lower() == "vless"
+        and int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) == cur_vid_n
+    ]
     if not is_sup:
         allow_s = allowed_server_ids_for_admin(cur_aid)
         vless_srvs = [s for s in vless_srvs if int((s["admin_id"] if "admin_id" in s.keys() else 0) or 0) == cur_aid or int(s["id"]) in allow_s]
@@ -5086,6 +5276,8 @@ def npv_users():
     sum_online = sum_active = sum_paused = sum_revoked = 0
     sum_used = 0
     for r in raw_npv:
+        if not is_cfg_in_vps(r, cur_vid_n, v_sids_n):
+            continue
         if not can_admin_access_cfg(r):
             continue
         rd = dict(r)
@@ -5141,9 +5333,9 @@ def npv_users():
 
     alerted_rows = [x for x in rows if x.get("share_info")]
     rows.sort(key=lambda x: (2 if x.get("share_info") else (1 if x["is_online"] else 0), x["id"]), reverse=True)
-    groups_list = query_all("SELECT id, name FROM groups ORDER BY id DESC") if is_sup else query_all("SELECT id, name FROM groups WHERE admin_id=%s ORDER BY id DESC", (cur_aid,))
+    groups_list = query_all("SELECT id, name FROM groups WHERE COALESCE(vps_id,1)=%s ORDER BY id DESC", (cur_vid_n,)) if is_sup else query_all("SELECT id, name FROM groups WHERE admin_id=%s AND COALESCE(vps_id,1)=%s ORDER BY id DESC", (cur_aid, cur_vid_n))
     plans_list = query_all("SELECT id, name, price, gb, duration_days, duration_hours, duration_minutes FROM plans WHERE enabled=TRUE ORDER BY id ASC")
-    last_sync_ts = parse_int(get_setting("vps_last_sync_ts", "0"), 0)
+    last_sync_ts = parse_int(get_setting(vps_sync_ts_key(cur_vid_n), "0"), 0)
     sync_age = (now_t - last_sync_ts) if last_sync_ts > 0 else -1
     summary = {
         "total": len(rows),
@@ -5836,28 +6028,32 @@ def resellers():
         elif query_one("SELECT 1 FROM resellers WHERE username=%s", (uname,)):
             err = "Cet identifiant revendeur existe déjà."
         else:
+            cur_vid_r = current_vps_id()
             db().execute(
-                "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,admin_id,created) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-                (uname, _hash_pw(pw), dname, cgb, mcodes, note, cur_aid, now()),
+                "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,admin_id,vps_id,created) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (uname, _hash_pw(pw), dname, cgb, mcodes, note, cur_aid, cur_vid_r, now()),
             )
-            audit("Revendeur créé", uname, f"{cgb} Go · max {mcodes} codes · par {session.get('a_user') or ADMIN_USER}")
+            audit("Revendeur créé", uname, f"{cgb} Go · max {mcodes} codes · VPS #{cur_vid_r} · par {session.get('a_user') or ADMIN_USER}")
             db().commit()
             return redirect(url_for("resellers"))
+    cur_vid_r = current_vps_id()
     if is_sup:
         rows = query_all(
             "SELECT r.*, a.username AS owner_username, a.display_name AS owner_display_name, "
             "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r LEFT JOIN admins a ON a.id = r.admin_id "
-            "ORDER BY r.id DESC"
+            "WHERE COALESCE(r.vps_id, 1)=%s "
+            "ORDER BY r.id DESC",
+            (cur_vid_r,),
         )
-        all_admins = query_all("SELECT id, username, display_name FROM admins ORDER BY id DESC")
+        all_admins = query_all("SELECT id, username, display_name FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (cur_vid_r,))
     else:
         rows = query_all(
             "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
-            "FROM resellers r WHERE r.admin_id=%s ORDER BY r.id DESC",
-            (cur_aid,),
+            "FROM resellers r WHERE r.admin_id=%s AND COALESCE(r.vps_id, 1)=%s ORDER BY r.id DESC",
+            (cur_aid, cur_vid_r),
         )
         all_admins = []
     edit_id = parse_int(request.args.get("edit"), 0)
@@ -6100,11 +6296,15 @@ def reseller_portal():
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = 0.0 if carrier_mode == "mtn" else (gb * nusers * qty)
-            all_best = pick_best_servers(limit=10, ensure_fresh=True)
+            res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
+            all_best = [
+                x for x in pick_best_servers(limit=20, ensure_fresh=True)
+                if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == res_vps_id
+            ]
             if npv_mode:
                 vless_pool = [x for x in all_best if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
                 if not vless_pool:
-                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
+                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC", (res_vps_id,))
                 pick_pool = vless_pool
             elif carrier_mode == "mtn":
                 pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
@@ -6127,8 +6327,9 @@ def reseller_portal():
                 mtn_srv_r = None
                 if include_mtn:
                     mtn_srv_r = query_one(
-                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
-                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                        "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(carrier,''))='mtn' "
+                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1",
+                        (res_vps_id,),
                     )
                     if mtn_srv_r and mtn_srv_r["id"] == srv["id"]:
                         mtn_srv_r = None
@@ -6364,19 +6565,20 @@ def admins_mgmt():
                 elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
                     err = "Cet identifiant administrateur existe déjà."
                 else:
+                    cur_vid_a = current_vps_id()
                     db().execute(
-                        "INSERT INTO admins(username,password_hash,display_name,enabled,note,last_login,created) VALUES(%s,%s,%s,TRUE,%s,'',%s)",
-                        (uname, _hash_pw(pw), dname, note, now()),
+                        "INSERT INTO admins(username,password_hash,display_name,enabled,note,vps_id,last_login,created) VALUES(%s,%s,%s,TRUE,%s,%s,'',%s)",
+                        (uname, _hash_pw(pw), dname, note, cur_vid_a, now()),
                     )
                     new_row = query_one("SELECT id FROM admins WHERE username=%s", (uname,))
                     if new_row:
                         for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
                             if s_id > 0:
                                 db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (new_row["id"], s_id))
-                    audit("Admin créé", uname, dname)
+                    audit("Admin créé", uname, f"{dname} · VPS #{cur_vid_a}")
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
-            rows = query_all("SELECT * FROM admins ORDER BY id DESC")
+            rows = query_all("SELECT * FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (current_vps_id(),))
             edit_id = parse_int(request.args.get("edit"), 0)
             edit_adm = query_one("SELECT * FROM admins WHERE id=%s", (edit_id,)) if edit_id else None
         except Exception as ex:

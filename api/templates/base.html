@@ -428,7 +428,7 @@
   {% block head %}{% endblock %}
 </head>
 <body>
-{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login') %}
+{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login','select_vps') %}
 <div class="shell">
   <div class="ov" onclick="menu(0)"></div>
   <aside>
@@ -437,6 +437,32 @@
       <div><b>{{ BRAND_NAME }}</b><span>Cyber Control Center</span></div>
       <button class="ib" onclick="menu(0)">✕</button>
     </div>
+    {% set _cur_v = current_vps() %}
+    {% if is_superadmin() %}
+    <div style="margin:6px 12px 10px;padding:8px;border-radius:12px;background:rgba(14,165,233,.08);border:1px solid rgba(56,189,248,.28)">
+      <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:5px;display:flex;justify-content:space-between;align-items:center">
+        <span>Serveur actif</span>
+        <a href="{{ url_for('select_vps', next=request.path) }}" style="color:#7dd3fc;text-decoration:none;font-size:10.5px">Changer</a>
+      </div>
+      <div style="display:flex;gap:5px">
+        {% for vn in vps_nodes() %}
+        <form method="post" action="{{ url_for('select_vps') }}" style="flex:1;margin:0">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="vps_id" value="{{ vn.id }}">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <button type="submit" style="width:100%;padding:5px 4px;border-radius:8px;border:1px solid {{ 'rgba(56,189,248,.8)' if _cur_v.id == vn.id else 'rgba(148,163,184,.25)' }};background:{{ 'linear-gradient(135deg,rgba(14,165,233,.35),rgba(124,58,237,.3))' if _cur_v.id == vn.id else 'rgba(15,23,42,.5)' }};color:{{ '#fff' if _cur_v.id == vn.id else 'var(--mut)' }};font-size:11.5px;font-weight:700;cursor:pointer">
+            VPS #{{ vn.id }}
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+      <div style="font-size:10.5px;color:#7dd3fc;margin-top:4px;text-align:center;font-family:ui-monospace,monospace">{{ _cur_v.ip }}</div>
+    </div>
+    {% else %}
+    <div style="margin:6px 12px 10px;padding:6px 10px;border-radius:10px;background:rgba(14,165,233,.08);border:1px solid rgba(56,189,248,.22);font-size:11.5px;color:#7dd3fc;text-align:center;font-weight:700">
+      🖥️ {{ _cur_v.name }}
+    </div>
+    {% endif %}
     <nav>
       <div class="grp">Supervision</div>
       <a href="{{ url_for('home') }}" class="{{ 'on' if request.endpoint == 'home' }}"><span>📊</span><span>Tableau de bord</span></a>
@@ -662,7 +688,7 @@ function syncBulk(cls){
     if(d&&d.ok&&d.counts) el.textContent=d.counts.online+' en ligne · '+d.counts.servers_active+'/'+d.counts.servers_total+' srv';
   }).catch(function(){});
 })();
-{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login') %}
+{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login','select_vps') %}
 function autoHealthCheck(){
   fetch('/api/cron/health?auto=1',{credentials:'same-origin'}).catch(function(){});
 }
