@@ -908,10 +908,15 @@ def promo_of(hwid):
 def device(hwid):
     d = query_one("SELECT * FROM devices WHERE hwid=%s", (hwid,))
     if not d:
+        try:
+            welcome_mb = max(0, parse_int(get_setting("welcome_mb", "100"), 100, 0, 10240))
+        except Exception:
+            welcome_mb = 100
+        welcome_b = welcome_mb * MB
         db().execute(
             'INSERT INTO devices(hwid, promo, total, "left", created, referred_by) '
-            "VALUES(%s,%s,0,0,%s,NULL) ON CONFLICT(hwid) DO NOTHING",
-            (hwid, promo_of(hwid), now()),
+            "VALUES(%s,%s,%s,%s,%s,NULL) ON CONFLICT(hwid) DO NOTHING",
+            (hwid, promo_of(hwid), welcome_b, welcome_b, now()),
         )
         db().commit()
         d = query_one("SELECT * FROM devices WHERE hwid=%s", (hwid,))
