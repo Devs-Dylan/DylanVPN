@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS config_devices (
   used INTEGER NOT NULL DEFAULT 0,
   blob_base_used INTEGER NOT NULL DEFAULT 0,
   blob_rev INTEGER NOT NULL DEFAULT 0,
+  delivered_at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (config_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS codes (
@@ -534,7 +535,7 @@ def _ensure_config_admin_col():
         if not DATABASE_URL.startswith("sqlite:///"):
             try:
                 db().execute("SELECT admin_id, client_uuid, relay_host, npv_id, share_alert FROM devs_vpn.configs LIMIT 0")
-                db().execute("SELECT blob_base_used, blob_rev FROM devs_vpn.config_devices LIMIT 0")
+                db().execute("SELECT blob_base_used, blob_rev, delivered_at FROM devs_vpn.config_devices LIMIT 0")
                 _CFG_ADMIN_COL_OK = True
                 return None
             except Exception:
@@ -559,6 +560,8 @@ def _ensure_config_admin_col():
                 db().execute("ALTER TABLE config_devices ADD COLUMN blob_base_used INTEGER NOT NULL DEFAULT 0")
             if "blob_rev" not in cd_cols:
                 db().execute("ALTER TABLE config_devices ADD COLUMN blob_rev INTEGER NOT NULL DEFAULT 0")
+            if "delivered_at" not in cd_cols:
+                db().execute("ALTER TABLE config_devices ADD COLUMN delivered_at TEXT NOT NULL DEFAULT ''")
             db().commit()
         else:
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS admin_id BIGINT NOT NULL DEFAULT 0")
@@ -566,6 +569,7 @@ def _ensure_config_admin_col():
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS relay_host TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS npv_id TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.configs ADD COLUMN IF NOT EXISTS share_alert TEXT NOT NULL DEFAULT ''")
+            db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS delivered_at TEXT NOT NULL DEFAULT ''")
             db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_base_used BIGINT NOT NULL DEFAULT 0")
             db().execute("ALTER TABLE devs_vpn.config_devices ADD COLUMN IF NOT EXISTS blob_rev INTEGER NOT NULL DEFAULT 0")
             db().commit()
@@ -2221,6 +2225,75 @@ def api_redeem():
     return jsonify(ok=True, **dj(device(hwid)))
 
 
+def _mark_config_delivered(hwid, cids, platform=""):
+    """Enregistre la confirmation de réception d'une ou plusieurs configs sur l'appareil (hwid)."""
+    hw = (hwid or "").strip().upper()
+    if not HWID_RE.match(hw) or not cids:
+        return 0
+    ts_now = now_sec()
+    kind = device_kind(platform)
+    marked = 0
+    for raw_c in cids[:50]:
+        c_id = parse_int(raw_c, default=0, min_val=1)
+        if not c_id:
+            continue
+        r_cfg = get_cfg(c_id, hw)
+        if not r_cfg:
+            continue
+        db().execute(
+            "INSERT INTO config_devices(config_id,hwid,created,device_type,delivered_at) VALUES(%s,%s,%s,%s,%s) "
+            "ON CONFLICT(config_id,hwid) DO UPDATE SET "
+            "delivered_at=CASE WHEN COALESCE(config_devices.delivered_at,'')='' THEN EXCLUDED.delivered_at ELSE config_devices.delivered_at END",
+            (c_id, hw, now(), kind, ts_now),
+        )
+        marked += 1
+    if marked:
+        db().commit()
+    return marked
+
+
+def get_delivery_map(cids):
+    """Retourne {config_id: delivered_at_str} pour afficher le badge Reçue / En attente dans le panel."""
+    ids = [int(x) for x in (cids or []) if x]
+    if not ids:
+        return {}
+    try:
+        ph = ",".join(["%s"] * len(ids))
+        rows = query_all(
+            f"SELECT config_id, MAX(COALESCE(delivered_at,'')) AS ack_at FROM config_devices "
+            f"WHERE config_id IN ({ph}) AND COALESCE(delivered_at,'') != '' GROUP BY config_id",
+            tuple(ids),
+        )
+        return {int(r["config_id"]): (r["ack_at"] or "") for r in rows if r["ack_at"]}
+    except Exception:
+        return {}
+
+
+@app.post("/api/ack-config")
+def api_ack_config():
+    """Confirmation explicite de réception de config par l'application (après actualisation/sync)."""
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").upper().strip()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("ack:" + hwid, 60):
+        return jsonify(ok=False, error="Trop de requêtes"), 429
+    blk = device_block_response(device(hwid))
+    if blk:
+        return blk
+    raw_cids = j.get("cids") or []
+    if not isinstance(raw_cids, list):
+        single = parse_int(j.get("cid"), default=0, min_val=1)
+        raw_cids = [single] if single else []
+    elif j.get("cid"):
+        single = parse_int(j.get("cid"), default=0, min_val=1)
+        if single:
+            raw_cids = list(raw_cids) + [single]
+    plat = (j.get("platform") or "").strip().lower()
+    marked = _mark_config_delivered(hwid, raw_cids, platform=plat)
+    return jsonify(ok=True, acked=marked)
+
+
 @app.post("/api/sync")
 def api_sync():
     j = request.get_json(silent=True) or {}
@@ -2291,6 +2364,12 @@ def api_sync():
         elif not is_shared(own):
             db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid,))
     db().commit()
+
+    # Confirmation de réception (ACK) : toute config présente dans `cids` ou `ack_cids` est marquée comme reçue
+    ack_in = [v for x in (j.get("ack_cids") or [])[:50] if (v := parse_int(x, default=None)) is not None]
+    confirm_cids = list(dict.fromkeys([c_id for c_id in (list(cids) + ack_in) if c_id > 0]))
+    if confirm_cids:
+        _mark_config_delivered(hwid, confirm_cids, platform=plat_in)
 
     # Durcissement anti-contournement :
     # 1. Toujours évaluer le cid actif même si un client modifié l'a omis de `cids`
@@ -4292,6 +4371,9 @@ def configs():
             else ""
         )
         rows.append(rd)
+    _ack_map_c = get_delivery_map([x["id"] for x in rows if x.get("hwid") and not x.get("client_uuid")])
+    for _x in rows:
+        _x["delivered_at"] = _ack_map_c.get(int(_x["id"]), "")
     return render_template(
         "configs.html", srv=srv, plans=plan_list, groups=group_list, rows=rows, new=new, err=err,
         nowts=int(time.time()), newlink=newlink, new_vless=new_vless, new_vless_list=new_vless_list, base=base_url(),
@@ -6489,6 +6571,9 @@ def reseller_portal():
             and rd["refund_gb"] > 0
         )
         rows.append(rd)
+    _ack_map_r = get_delivery_map([x["id"] for x in rows if x.get("hwid") and not x.get("client_uuid")])
+    for _x in rows:
+        _x["delivered_at"] = _ack_map_r.get(int(_x["id"]), "")
     active_cnt = paused_cnt = expired_cnt = revoked_cnt = online_cnt = 0
     total_clients_used = 0.0
     low_clients = []

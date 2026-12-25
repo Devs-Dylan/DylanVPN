@@ -203,6 +203,9 @@
         </td>
         <td class="m mono">
           {% if r.group_name %}<span class="pill" style="background:rgba(108,92,231,.25);color:#c4b5fd">👥 {{ r.group_name }}</span>{% elif r.hwid %}{{ r.hwid }}{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}
+          {% if r.hwid and not r.client_uuid %}
+            {% if r.delivered_at %}<br><span class="pill" style="background:rgba(16,185,129,.18);color:#6ee7b7;font-size:10px" title="Reçue le {{ r.delivered_at|cmr }}">✅ Reçue</span>{% else %}<br><span class="pill" style="background:rgba(245,158,11,.18);color:#fcd34d;font-size:10px" title="En attente de confirmation par l'app">⏳ En attente</span>{% endif %}
+          {% endif %}
           {% if (r.max_users or 1) > 1 or r.is_broadcast or r.group_id %}
           <br><span class="pill" style="font-size:10px">{{ 'Individuel' if r.quota_mode == 'individual' else 'Commun' }}</span>
           {% endif %}
