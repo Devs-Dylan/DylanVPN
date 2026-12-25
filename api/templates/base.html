@@ -695,7 +695,7 @@ document.addEventListener('submit',function(ev){
   if(sub&&sub.classList){
     sub.dataset.origHtml=sub.innerHTML||'';
     if(sub.tagName==='BUTTON'&&sub.classList.contains('btn')){
-      sub.innerHTML='⏳ Traitement…';
+      sub.innerHTML='⏳ Attendez…';
     }
   }
   btns.forEach(function(b){

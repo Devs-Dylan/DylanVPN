@@ -2428,6 +2428,8 @@ def api_sync():
                 "total_bytes": qv["total_bytes"],
                 "left_bytes": qv["left_bytes"],
                 "used_bytes": qv["used_bytes"],
+                "consumed_bytes": qv["real_used_bytes"],
+                "original_total_bytes": qv["real_total_bytes"],
                 "real_total_bytes": qv["real_total_bytes"],
                 "real_used_bytes": qv["real_used_bytes"],
                 "unlimited": qv["unlimited"],
@@ -2467,8 +2469,9 @@ def api_sync():
                 cur_rev = (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev
                 revs[str(c)] = cur_rev
                 rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
-                if want_refresh or rev_changed:
-                    # Recalcule toujours le fichier avec la connexion restante exacte
+                drift_rebase = (c == cid and cid > 0 and float(r["gb"] or 0) > 0 and (u_val - base_u) >= 1048576)
+                if want_refresh or rev_changed or drift_rebase:
+                    # Recalcule toujours le fichier avec la connexion restante exacte (anti-reset / anti-fraude)
                     if float(r["gb"] or 0) > 0:
                         base_u, dev_brev = _rebase_device_blob(r, hwid, u_val, platform=plat_in)
                         did_sync_rebase = True
@@ -2479,6 +2482,8 @@ def api_sync():
                         "total_bytes": qv["total_bytes"],
                         "left_bytes": qv["left_bytes"],
                         "used_bytes": qv["used_bytes"],
+                        "consumed_bytes": qv["real_used_bytes"],
+                        "original_total_bytes": qv["real_total_bytes"],
                         "real_total_bytes": qv["real_total_bytes"],
                         "real_used_bytes": qv["real_used_bytes"],
                         "unlimited": qv["unlimited"],
