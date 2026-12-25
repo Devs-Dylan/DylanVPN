@@ -2628,13 +2628,15 @@ def api_sync():
 
 
 def _ip_cgnat_bucket(ip_str):
-    """Regroupe les IPs d'un même pool CGNAT mobile (/20 IPv4) pour éviter les faux positifs 4G."""
+    """Regroupe les IPs d'un même pool CGNAT mobile (/20 IPv4, ou /15 pour Orange CM 102.244-245.x) pour éviter les faux positifs 4G."""
     s = (ip_str or "").strip()
     parts = s.split(".")
     if len(parts) == 4:
         try:
             a, b, c, d = (int(x) for x in parts)
             if all(0 <= v <= 255 for v in (a, b, c, d)):
+                if a == 102 and b in (244, 245):
+                    return "102.244.0.0/15"
                 return f"{a}.{b}.{c & 0xF0}.0/20"
         except Exception:
             pass
