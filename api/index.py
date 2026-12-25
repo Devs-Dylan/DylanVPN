@@ -833,6 +833,28 @@ def vps_sync_ts_key(vid=None):
     return "vps_last_sync_ts" if target_v == 1 else f"vps_last_sync_ts_{target_v}"
 
 
+def vps_metrics_key(vid=None):
+    target_v = int(vid) if vid is not None else current_vps_id()
+    return f"vps_metrics_{target_v}"
+
+
+def get_vps_metrics(vid=None):
+    try:
+        raw = get_setting(vps_metrics_key(vid), "")
+        if not raw:
+            return None
+        d = json.loads(raw)
+        if not isinstance(d, dict):
+            return None
+        now_t = int(time.time())
+        ts = parse_int(d.get("ts"), 0)
+        d["age_sec"] = max(0, now_t - ts) if ts > 0 else 9999
+        d["stale"] = d["age_sec"] > 120
+        return d
+    except Exception:
+        return None
+
+
 def admin(f):
     @wraps(f)
     def w(*a, **k):
@@ -1827,6 +1849,7 @@ app.jinja_env.globals.update(
     current_vps_id=current_vps_id,
     current_vps=current_vps,
     vps_nodes=get_vps_nodes,
+    get_vps_metrics=get_vps_metrics,
     BRAND_NAME=BRAND_NAME,
     SITE_VERSION=SITE_VERSION,
     ADMIN_USER=ADMIN_USER,
@@ -2554,6 +2577,24 @@ def api_vps_npv_sync():
     for cid_off in offline_cids:
         db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid_off,))
     set_setting(vps_sync_ts_key(req_vps_id), str(now_ts))
+    raw_metrics = j.get("metrics")
+    if isinstance(raw_metrics, dict):
+        clean_m = {
+            "cpu_pct": round(max(0.0, min(100.0, parse_float(raw_metrics.get("cpu_pct"), 0.0))), 1),
+            "cores": parse_int(raw_metrics.get("cores"), 1, 1, 256),
+            "ram_used_mb": parse_int(raw_metrics.get("ram_used_mb"), 0, 0),
+            "ram_total_mb": parse_int(raw_metrics.get("ram_total_mb"), 0, 0),
+            "ram_pct": round(max(0.0, min(100.0, parse_float(raw_metrics.get("ram_pct"), 0.0))), 1),
+            "disk_pct": round(max(0.0, min(100.0, parse_float(raw_metrics.get("disk_pct"), 0.0))), 1),
+            "load1": round(max(0.0, parse_float(raw_metrics.get("load1"), 0.0)), 2),
+            "load5": round(max(0.0, parse_float(raw_metrics.get("load5"), 0.0)), 2),
+            "load15": round(max(0.0, parse_float(raw_metrics.get("load15"), 0.0)), 2),
+            "estab": parse_int(raw_metrics.get("estab"), 0, 0),
+            "uptime_s": parse_int(raw_metrics.get("uptime_s"), 0, 0),
+            "xray_rss_mb": parse_int(raw_metrics.get("xray_rss_mb"), 0, 0),
+            "ts": now_ts,
+        }
+        set_setting(vps_metrics_key(req_vps_id), json.dumps(clean_m, separators=(",", ":")))
     db().commit()
 
     active_users.sort(key=lambda x: x["id"])
@@ -3003,6 +3044,7 @@ def select_vps():
             "admins_count": n_adm,
             "sync_age": sync_age,
             "sync_ok": (0 <= sync_age <= 120),
+            "metrics": get_vps_metrics(vid),
             "blocked": is_npv_global_blocked(vid),
             "is_current": (current_vps_id() == vid and bool(session.get("a_vps_id"))),
         })

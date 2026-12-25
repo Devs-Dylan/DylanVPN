@@ -63,6 +63,37 @@
             <div class="vps-kpi"><b>{{ c.resellers_count }}</b><span>Revendeurs</span></div>
           </div>
 
+          {% if c.metrics %}
+          {% set m = c.metrics %}
+          {% set cpu_col = '#ef4444' if m.cpu_pct >= 80 else ('#f59e0b' if m.cpu_pct >= 55 else '#10b981') %}
+          {% set ram_col = '#ef4444' if m.ram_pct >= 85 else ('#f59e0b' if m.ram_pct >= 65 else '#38bdf8') %}
+          {% set up_d = (m.uptime_s // 86400) %}
+          {% set up_h = ((m.uptime_s % 86400) // 3600) %}
+          {% set up_m = ((m.uptime_s % 3600) // 60) %}
+          <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(2,6,23,.55);border:1px solid rgba(148,163,184,.16);font-size:11.5px">
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+              <span style="color:#cbd5e1;font-weight:700">CPU ({{ m.cores }} vCPU)</span>
+              <span class="mono" style="color:{{ cpu_col }};font-weight:800">{{ '%.1f'|format(m.cpu_pct) }} %</span>
+            </div>
+            <div style="height:6px;border-radius:99px;background:rgba(148,163,184,.16);overflow:hidden;margin-bottom:8px">
+              <div style="height:100%;width:{{ m.cpu_pct }}%;background:{{ cpu_col }};border-radius:99px"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+              <span style="color:#cbd5e1;font-weight:700">RAM</span>
+              <span class="mono" style="color:{{ ram_col }};font-weight:800">{{ m.ram_used_mb }} / {{ m.ram_total_mb }} Mo ({{ '%.1f'|format(m.ram_pct) }} %)</span>
+            </div>
+            <div style="height:6px;border-radius:99px;background:rgba(148,163,184,.16);overflow:hidden;margin-bottom:8px">
+              <div style="height:100%;width:{{ m.ram_pct }}%;background:{{ ram_col }};border-radius:99px"></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;color:var(--mut);font-size:11px" class="mono">
+              <span>Load {{ '%.2f'|format(m.load1) }}</span>
+              <span>{{ m.estab }} sock</span>
+              <span>SSD {{ '%.0f'|format(m.disk_pct) }}%</span>
+              <span>Up {% if up_d %}{{ up_d }}j {% endif %}{{ up_h }}h{{ '%02d'|format(up_m) }}</span>
+            </div>
+          </div>
+          {% endif %}
+
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:12px;color:var(--mut)">
             <span>🛡️ {{ c.admins_count }} admin(s) · 🖥️ {{ c.servers_count }} serveur(s)</span>
             <span style="color:#7dd3fc;font-weight:700">Ouvrir →</span>
