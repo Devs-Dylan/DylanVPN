@@ -1309,6 +1309,8 @@ def _probe_single_relay(host, path="/vless", timeout=3.2):
                             res["rx_mb"] = round(float(hj.get("rx_mb") or 0), 2)
                         if hj.get("tx_mb") is not None:
                             res["tx_mb"] = round(float(hj.get("tx_mb") or 0), 2)
+                        if "real_ip_pp" in hj:
+                            res["real_ip_pp"] = bool(hj.get("real_ip_pp"))
                         if hj.get("uptime_s") is not None:
                             res["uptime_s"] = int(hj.get("uptime_s") or 0)
         except Exception:
@@ -1435,9 +1437,11 @@ def rank_all_relays(force=False, server_id=0, vps_id=0):
             ms = float(pr.get("ms") or 999.0)
             act = pr.get("active")
             eng = pr.get("engine") or ""
-            load_pen = (int(act) * 25.0) if act is not None else 30.0
-            eng_bonus = -25.0 if eng == "node-turbo-v4" else (-15.0 if eng in ("node-turbo-v3", "go-native") else 0.0)
-            pr["score"] = max(1.0, round(ms + load_pen + eng_bonus, 1))
+            # Pénalité légère et réaliste sur la charge ; forte pénalité si relais ancien sans télémétrie
+            load_pen = (int(act) * 1.5) if act is not None else 800.0
+            pp_pen = 120.0 if (eng == "node-turbo-v4" and pr.get("real_ip_pp") is False) else 0.0
+            eng_bonus = -150.0 if eng == "node-turbo-v4" else (-60.0 if eng in ("node-turbo-v3", "go-native") else 0.0)
+            pr["score"] = max(1.0, round(ms + load_pen + pp_pen + eng_bonus, 1))
             pr["grade"] = "fast" if ms < 400 else ("medium" if ms < 850 else "slow")
         else:
             pr["score"] = 99999.0
@@ -2434,6 +2438,31 @@ def api_sync():
 
 
 @app.post("/api/vps/npv-sync")
+def _ip_cgnat_bucket(ip_str):
+    """Regroupe les IPs d'un même pool CGNAT mobile (/20 IPv4) pour éviter les faux positifs 4G."""
+    s = (ip_str or "").strip()
+    parts = s.split(".")
+    if len(parts) == 4:
+        try:
+            a, b, c, d = (int(x) for x in parts)
+            if all(0 <= v <= 255 for v in (a, b, c, d)):
+                return f"{a}.{b}.{c & 0xF0}.0/20"
+        except Exception:
+            pass
+    return s
+
+
+def _validate_srv_relay(srv, raw_relay):
+    """Retourne le relai uniquement s'il appartient à ce serveur (évite toute fuite VPS #1 <-> VPS #2)."""
+    rh = _clean_relay_host(raw_relay or "")
+    if not rh or not srv:
+        return ""
+    allowed = {x.lower() for x in _srv_relay_hosts(srv)}
+    if allowed and rh not in allowed:
+        return ""
+    return rh if allowed else ""
+
+
 def api_vps_npv_sync():
     """Synchronisation bidirectionnelle ultra-rapide (delta hash + batch) avec le gardien Xray sur le VPS."""
     _ensure_config_admin_col()
@@ -2479,9 +2508,11 @@ def api_vps_npv_sync():
                 if ip_c and not ip_c.startswith(("127.", "::1", "34.", "35."))
             ][:8]
             max_ip_v = parse_int(info.get("max_ip") if isinstance(info, dict) else 1, 1, 1, 50)
-            if len(clean_ips) <= max_ip_v:
+            # Regroupe par sous-réseau CGNAT /20 (ex: 102.244.43.x et 102.244.45.x = même opérateur 4G)
+            distinct_buckets = {_ip_cgnat_bucket(x) for x in clean_ips}
+            if len(distinct_buckets) <= max_ip_v:
                 continue
-            cnt_ips = len(clean_ips)
+            cnt_ips = len(distinct_buckets)
             ts_v = parse_int(info.get("ts") if isinstance(info, dict) else now_ts, now_ts)
             alert_payload = json.dumps({
                 "ips": clean_ips,
@@ -4124,7 +4155,7 @@ def configs():
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
             npv_id_c = _clean_npv_id(f.get("npv_id") or "")
-            picked_relay = _clean_relay_host(f.get("relay_host") or "")
+            picked_relay = _validate_srv_relay(s, f.get("relay_host") or "")
             if not picked_relay and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless":
                 try:
                     rk_c = rank_all_relays(force=False, server_id=int(s["id"]))
@@ -4135,9 +4166,11 @@ def configs():
             s_car = _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False)
             mtn_srv = None
             if include_mtn and s_car != "mtn" and cfg_carrier != "mtn":
+                s_vid_c = int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1)
                 mtn_srv = query_one(
-                    "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
-                    "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                    "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(carrier,''))='mtn' "
+                    "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1",
+                    (s_vid_c,),
                 )
             for idx in range(qty):
                 code_i = gen_code9()
@@ -5275,7 +5308,7 @@ def npv_users():
                 tok_i = secrets.token_urlsafe(16)
                 cu_i = str(uuid.uuid4())
                 lbl_i = cname or (f"Groupe {grp['name']} · NPV" if grp else f"Client NPV")
-                picked_relay_n = _clean_relay_host(f.get("relay_host") or "")
+                picked_relay_n = _validate_srv_relay(srv, f.get("relay_host") or "")
                 if not picked_relay_n:
                     try:
                         rk_n = rank_all_relays(force=False, server_id=int(srv["id"]))
@@ -6376,7 +6409,7 @@ def reseller_portal():
                     if mtn_srv_r and mtn_srv_r["id"] == srv["id"]:
                         mtn_srv_r = None
                 eff_car = "mtn" if carrier_mode == "mtn" else "orange"
-                picked_relay_r = _clean_relay_host(f.get("relay_host") or "")
+                picked_relay_r = _validate_srv_relay(srv, f.get("relay_host") or "")
                 if not picked_relay_r and ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless":
                     try:
                         rk_r = rank_all_relays(force=False, server_id=int(srv["id"]))
