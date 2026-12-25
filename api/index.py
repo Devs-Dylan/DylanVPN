@@ -2547,13 +2547,12 @@ def api_sync():
                 cur_rev = (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev
                 revs[str(c)] = cur_rev
                 rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
-                is_common_pool = ((r["quota_mode"] if "quota_mode" in r.keys() else "common") or "common") == "common"
-                drift_rebase = (
-                    float(r["gb"] or 0) > 0
-                    and (u_val - base_u) >= 1048576
-                    and ((c == cid and cid > 0) or is_common_pool)
-                )
-                if want_refresh or rev_changed or drift_rebase:
+                # Ne JAMAIS renvoyer `codes[c]` (ni incrémenter `blob_rev`) pendant une session active pour un simple écart de trafic,
+                # sinon les apps Android/Linux/Windows coupent et reconnectent le tunnel (« Nouvelle configuration serveur reçue »).
+                # Le quota exact (y compris pool commun 50->49->44 Go) est mis à jour en continu via `quotas[c]`.
+                # Le rebase chiffré du blob reste actif sur : Actualiser (`refresh`), changement réel serveur/config (`rev_changed`),
+                # `/api/hello` (lancement), `/api/redeem` et ré-import (`missing_assigned_cids`).
+                if want_refresh or rev_changed:
                     # Recalcule toujours le fichier avec la connexion restante exacte (anti-reset / anti-fraude)
                     if float(r["gb"] or 0) > 0:
                         base_u, dev_brev = _rebase_device_blob(r, hwid, u_val, platform=plat_in)
