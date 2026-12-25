@@ -167,10 +167,14 @@
               <option value="mtn">🟡 App Devs-Vpn — Bonus MTN 1 Go gratuit (0 Go débité)</option>
             </select>
           </div>
-          <div class="f"><label>Appareils max / Quantité</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <div class="f"><label>Appareils max / Quantité / Quota</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:6px">
               <input id="rp-users" name="users" type="number" min="1" max="10" value="1" title="Appareils max" oninput="calcCost()">
               <input id="rp-qty" name="qty" type="number" min="1" max="20" value="1" title="Quantité de codes" oninput="calcCost()">
+              <select id="rp-qmode" name="quota_mode" title="Mode de quota multi-appareils" onchange="calcCost()">
+                <option value="individual">Individuel</option>
+                <option value="common">Commun (partagé)</option>
+              </select>
             </div>
           </div>
         </div>
@@ -443,7 +447,9 @@
     const qty = hwid ? 1 : Math.max(1, parseInt(qEl.value || "1", 10));
     uEl.disabled = !!hwid;
     qEl.disabled = !!hwid;
-    const cost = isMtn ? 0.0 : (gb * users * qty);
+    const qmEl = document.getElementById("rp-qmode");
+    const isCommon = (qmEl && qmEl.value === "common" && users > 1 && mode !== "npv");
+    const cost = isMtn ? 0.0 : (isCommon ? (gb * qty) : (gb * users * qty));
     const after = REM_GB - cost;
     const box = document.getElementById("rp-cost-box");
     document.getElementById("rp-cost-val").textContent = isMtn ? "0.0 Go (Bonus MTN 1 Go gratuit)" : (cost.toFixed(1) + " Go");

@@ -80,6 +80,7 @@
       <div class="f">
         <label>Mode de quota (multi-appareils)</label>
         <select name="quota_mode">
+          <option value="common">Quota commun (pool partagé : ex. 50 Go déduits pour tout le groupe)</option>
           <option value="individual" selected>Quota individuel (chacun reçoit ce quota)</option>
           <option value="split">Diviser également entre les membres (individuel)</option>
         </select>
@@ -327,7 +328,9 @@ function so(id){
       l.forEach(function(x){
         var d=document.createElement('div');
         d.style.cssText='padding:10px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px';
-        d.innerHTML='<div><b>'+(x.model||'Appareil inconnu')+'</b> <span style="color:'+(x.online?'var(--ok)':'var(--mut)')+'">· '+(x.online?'En ligne':'Hors ligne')+'</span><div class="m mono">'+x.hwid+' · vu '+x.last+'</div></div>'
+        var locTxt = (x.city || x.country) ? (' · ' + (x.flag || '🌐') + ' ' + (x.city ? x.city + (x.country ? ', ' + x.country : '') : x.country)) : '';
+        var ipTxt = x.ip ? (' · ' + x.ip) : '';
+        d.innerHTML='<div><b>'+(x.model||'Appareil inconnu')+'</b> <span style="color:'+(x.online?'var(--ok)':'var(--mut)')+'">· '+(x.online?'En ligne':'Hors ligne')+'</span><div class="m mono"><a href="/hwid/'+encodeURIComponent(x.hwid)+'" style="color:#7dd3fc;text-decoration:none">'+x.hwid+'</a>'+locTxt+ipTxt+' · vu '+x.last+'</div></div>'
           +'<div class="act"><button type="button" class="ib" onclick="devAct(\'kick\',\''+x.hwid+'\','+id+')">Kick</button>'
           +'<button type="button" class="ib" onclick="devAct(\'unshare\',\''+x.hwid+'\','+id+')">Retirer</button>'
           +'<button type="button" class="ib red" onclick="devAct(\'ban\',\''+x.hwid+'\','+id+')">Ban</button></div>';

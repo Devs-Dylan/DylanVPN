@@ -1,0 +1,236 @@
+{% extends "base.html" %}
+{% block title %}Localisation des appareils · {{ BRAND_NAME }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  #geo-map {
+    height: 410px;
+    width: 100%;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: #0b101d;
+    z-index: 1;
+  }
+  .geo-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .geo-kpi {
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+  }
+  .geo-kpi span { font-size: 12px; color: var(--mut); display: block; }
+  .geo-kpi b { font-size: 24px; color: #fff; display: block; margin-top: 2px; }
+  .geo-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .dot-on {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 8px #22c55e;
+    margin-right: 6px;
+  }
+  .dot-off {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #64748b;
+    margin-right: 6px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="hd">
+  <div>
+    <h1>🌍 Localisation des appareils</h1>
+    <p class="sub">Position géographique en direct (ville, pays, IP) des appareils connectés et récemment actifs sur le VPS sélectionné.</p>
+  </div>
+  <div class="act">
+    <button type="button" class="btn" id="geo-refresh-btn" onclick="refreshGeo()">🔄 Actualiser</button>
+  </div>
+</div>
+
+<div class="geo-kpis">
+  <div class="geo-kpi"><span>🟢 En ligne maintenant</span><b id="gk-on" style="color:#4ade80">{{ online_count }}</b></div>
+  <div class="geo-kpi"><span>📱 Appareils suivis</span><b id="gk-tot">{{ total_count }}</b></div>
+  <div class="geo-kpi"><span>🏙️ Villes détectées</span><b id="gk-cities" style="color:#7dd3fc">{{ cities_count }}</b></div>
+  <div class="geo-kpi"><span>🌍 Pays · Ville principale</span><b id="gk-top" style="font-size:18px;margin-top:6px">{{ countries_count }} · {{ top_city }}</b></div>
+</div>
+
+<div class="card" style="padding:14px;margin-bottom:16px">
+  <div id="geo-map"></div>
+  <div class="m" style="margin-top:8px;font-size:12px">
+    🟢 Vert = connecté actuellement · ⚪ Gris = dernière position connue. La localisation est capturée automatiquement (0 ms de latence) à chaque connexion / sync de l'app.
+  </div>
+</div>
+
+<div class="card">
+  <div class="geo-bar">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="ib on" id="gf-all" onclick="setGeoFilter('all')">Tous</button>
+      <button type="button" class="ib" id="gf-on" onclick="setGeoFilter('on')">🟢 En ligne uniquement</button>
+    </div>
+    <input id="geo-q" type="text" placeholder="Rechercher ville, pays, IP, HWID, client…" oninput="renderGeoTable()" style="max-width:300px;margin:0">
+  </div>
+  <div style="overflow:auto">
+    <table>
+      <thead>
+        <tr>
+          <th>Statut</th>
+          <th>Localisation</th>
+          <th>Appareil / HWID</th>
+          <th>Client / Serveur</th>
+          <th>Adresse IP</th>
+          <th>Dernière activité (CMR)</th>
+        </tr>
+      </thead>
+      <tbody id="geo-tbody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+var GEO_ITEMS = {{ items|tojson }};
+var GEO_FILTER = 'all';
+var geoMap = null;
+var geoLayer = null;
+
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+function initGeoMap(){
+  if(typeof L === 'undefined') return;
+  geoMap = L.map('geo-map', { zoomControl: true }).setView([5.5, 12.0], 5);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 18
+  }).addTo(geoMap);
+  geoLayer = L.layerGroup().addTo(geoMap);
+  renderGeoMarkers();
+}
+
+function renderGeoMarkers(){
+  if(!geoMap || !geoLayer) return;
+  geoLayer.clearLayers();
+  var pts = [];
+  var filtered = getFilteredGeo();
+  filtered.forEach(function(x){
+    if(x.lat === null || x.lat === undefined || x.lon === null || x.lon === undefined) return;
+    var lt = Number(x.lat), ln = Number(x.lon);
+    if(isNaN(lt) || isNaN(ln)) return;
+    pts.push([lt, ln]);
+    var col = x.online ? '#22c55e' : '#94a3b8';
+    var mk = L.circleMarker([lt, ln], {
+      radius: x.online ? 8 : 6,
+      color: '#ffffff',
+      weight: x.online ? 2 : 1,
+      fillColor: col,
+      fillOpacity: x.online ? 0.92 : 0.55
+    });
+    var loc = (x.flag || '🌐') + ' ' + (x.city ? x.city + (x.country ? ', ' + x.country : '') : (x.country || 'Inconnue'));
+    mk.bindPopup(
+      '<div style="color:#0f172a;font-size:12.5px;line-height:1.45">'
+      + '<b>' + esc(x.client) + '</b> (' + (x.online ? '🟢 En ligne' : 'Hors ligne') + ')<br>'
+      + '<b>' + esc(loc) + '</b><br>'
+      + 'Appareil : ' + esc(x.model) + '<br>'
+      + 'HWID : <a href="/hwid/' + encodeURIComponent(x.hwid) + '">' + esc(x.hwid) + '</a><br>'
+      + 'IP : <code>' + esc(x.ip || '—') + '</code><br>'
+      + 'Vu : ' + esc(x.last || '—')
+      + '</div>'
+    );
+    mk.addTo(geoLayer);
+  });
+  if(pts.length === 1){
+    geoMap.setView(pts[0], 10);
+  } else if(pts.length > 1){
+    geoMap.fitBounds(pts, { padding: [36, 36], maxZoom: 11 });
+  }
+}
+
+function getFilteredGeo(){
+  var q = (document.getElementById('geo-q')?.value || '').trim().toLowerCase();
+  return GEO_ITEMS.filter(function(x){
+    if(GEO_FILTER === 'on' && !x.online) return false;
+    if(!q) return true;
+    var hay = [x.city, x.country, x.region, x.ip, x.hwid, x.model, x.client, x.server_name, x.group_name].join(' ').toLowerCase();
+    return hay.indexOf(q) !== -1;
+  });
+}
+
+function renderGeoTable(){
+  var tb = document.getElementById('geo-tbody');
+  if(!tb) return;
+  var list = getFilteredGeo();
+  if(!list.length){
+    tb.innerHTML = '<tr><td colspan="6" class="empty">Aucun appareil géolocalisé pour le moment. Les positions apparaîtront dès la prochaine connexion/sync des clients.</td></tr>';
+    renderGeoMarkers();
+    return;
+  }
+  tb.innerHTML = list.map(function(x){
+    var loc = x.city ? (x.city + (x.country ? ', ' + x.country : '')) : (x.country || 'En attente de sync');
+    return '<tr>'
+      + '<td>' + (x.online ? '<span class="dot-on"></span><b style="color:#4ade80">En ligne</b>' : '<span class="dot-off"></span><span class="m">Hors ligne</span>') + '</td>'
+      + '<td><span style="font-size:15px">' + esc(x.flag || '🌐') + '</span> <b>' + esc(loc) + '</b>' + (x.region ? ' <span class="m">(' + esc(x.region) + ')</span>' : '') + '</td>'
+      + '<td><b>' + esc(x.model || 'Appareil') + '</b><br><a href="/hwid/' + encodeURIComponent(x.hwid) + '" class="m mono" style="color:#7dd3fc;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,.5)" title="Voir les forfaits actifs">' + esc(x.hwid) + '</a></td>'
+      + '<td><b>' + esc(x.client) + '</b>' + (x.group_name ? ' <span class="pill" style="font-size:10px">👥 ' + esc(x.group_name) + '</span>' : '') + '<br><span class="m">' + esc(x.server_name) + '</span></td>'
+      + '<td class="mono m">' + esc(x.ip || '—') + '</td>'
+      + '<td class="m mono">' + esc(x.last || '—') + '</td>'
+      + '</tr>';
+  }).join('');
+  renderGeoMarkers();
+}
+
+function setGeoFilter(mode){
+  GEO_FILTER = mode;
+  document.getElementById('gf-all').classList.toggle('on', mode === 'all');
+  document.getElementById('gf-on').classList.toggle('on', mode === 'on');
+  renderGeoTable();
+}
+
+function refreshGeo(){
+  var btn = document.getElementById('geo-refresh-btn');
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Attendez…'; }
+  fetch('/api/online-geo', { credentials: 'same-origin' })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(d && d.ok){
+        GEO_ITEMS = d.items || [];
+        document.getElementById('gk-on').textContent = d.online_count || 0;
+        document.getElementById('gk-tot').textContent = d.total_count || 0;
+        document.getElementById('gk-cities').textContent = d.cities_count || 0;
+        document.getElementById('gk-top').textContent = (d.countries_count || 0) + ' · ' + (d.top_city || '—');
+        renderGeoTable();
+      }
+    })
+    .finally(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Actualiser'; }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function(){
+  initGeoMap();
+  renderGeoTable();
+  setInterval(refreshGeo, 30000);
+});
+</script>
+{% endblock %}

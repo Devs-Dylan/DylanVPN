@@ -92,7 +92,10 @@ CREATE TABLE IF NOT EXISTS devices (
   "left" INTEGER NOT NULL DEFAULT 0, used_bytes INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, referred_by TEXT,
   banned INTEGER NOT NULL DEFAULT 0, suspend_until TEXT NOT NULL DEFAULT '',
   device_message TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
-  force_kick INTEGER NOT NULL DEFAULT 0
+  force_kick INTEGER NOT NULL DEFAULT 0,
+  last_ip TEXT NOT NULL DEFAULT '', last_country TEXT NOT NULL DEFAULT '',
+  last_city TEXT NOT NULL DEFAULT '', last_region TEXT NOT NULL DEFAULT '',
+  last_lat REAL, last_lon REAL
 );
 CREATE TABLE IF NOT EXISTS plans (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price TEXT NOT NULL DEFAULT '',
@@ -157,6 +160,9 @@ CREATE TABLE IF NOT EXISTS group_members (
 CREATE TABLE IF NOT EXISTS config_online (
   config_id INTEGER NOT NULL, hwid TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
   online_ts INTEGER NOT NULL DEFAULT 0, last_seen TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '',
+  lat REAL, lon REAL,
   PRIMARY KEY (config_id, hwid)
 );
 CREATE TABLE IF NOT EXISTS config_devices (
@@ -2075,6 +2081,68 @@ def get_socials():
     }
 
 
+def _country_flag(cc):
+    """Convertit un code pays ISO-2 ('CM', 'FR') en emoji drapeau."""
+    s = re.sub(r"[^A-Za-z]", "", str(cc or "")).upper()
+    if len(s) != 2:
+        return "🌐"
+    return chr(0x1F1E6 + ord(s[0]) - 65) + chr(0x1F1E6 + ord(s[1]) - 65)
+
+
+def _extract_request_geo():
+    """Extrait l'IP et la géolocalisation depuis les en-têtes Edge Vercel/Cloudflare (latence 0 ms)."""
+    from urllib.parse import unquote
+    h = request.headers
+    ip_raw = (h.get("CF-Connecting-IP") or h.get("X-Real-IP") or (h.get("X-Forwarded-For") or "").split(",")[0] or request.remote_addr or "").strip()
+    ip_clean = re.sub(r"[^0-9a-fA-F:.]", "", ip_raw)[:45]
+    cc = re.sub(r"[^A-Za-z]", "", (h.get("X-Vercel-IP-Country") or h.get("CF-IPCountry") or "")).upper()[:2]
+    city_raw = (h.get("X-Vercel-IP-City") or h.get("CF-IPCity") or "").strip()
+    try:
+        city = unquote(city_raw)[:60].strip()
+    except Exception:
+        city = city_raw[:60].strip()
+    region = re.sub(r"[^\w \-]", "", (h.get("X-Vercel-IP-Country-Region") or "").strip())[:32]
+    lat = lon = None
+    try:
+        lt_s = (h.get("X-Vercel-IP-Latitude") or h.get("CF-IPLatitude") or "").strip()
+        ln_s = (h.get("X-Vercel-IP-Longitude") or h.get("CF-IPLongitude") or "").strip()
+        if lt_s and ln_s:
+            lt_v, ln_v = float(lt_s), float(ln_s)
+            if -90.0 <= lt_v <= 90.0 and -180.0 <= ln_v <= 180.0:
+                lat, lon = round(lt_v, 4), round(ln_v, 4)
+    except Exception:
+        lat = lon = None
+    return {"ip": ip_clean, "country": cc, "city": city, "region": region, "lat": lat, "lon": lon}
+
+
+def _save_device_geo(hwid, geo=None):
+    """Met à jour la dernière localisation connue de l'appareil sans échouer en cas de colonne absente."""
+    hw = (hwid or "").strip().upper()
+    if not HWID_RE.match(hw):
+        return geo or _extract_request_geo()
+    g = geo or _extract_request_geo()
+    if not (g.get("ip") or g.get("country") or g.get("city")):
+        return g
+    try:
+        db().execute(
+            "UPDATE devices SET "
+            "last_ip=CASE WHEN %s!='' THEN %s ELSE last_ip END, "
+            "last_country=CASE WHEN %s!='' THEN %s ELSE last_country END, "
+            "last_city=CASE WHEN %s!='' THEN %s ELSE last_city END, "
+            "last_region=CASE WHEN %s!='' THEN %s ELSE last_region END, "
+            "last_lat=COALESCE(%s, last_lat), "
+            "last_lon=COALESCE(%s, last_lon) "
+            "WHERE hwid=%s",
+            (g["ip"], g["ip"], g["country"], g["country"], g["city"], g["city"], g["region"], g["region"], g["lat"], g["lon"], hw),
+        )
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+    return g
+
+
 @app.post("/api/hello")
 def api_hello():
     """Appelé au lancement du VPN (Android/Ubuntu/Windows): enregistre l'appareil, vérifie les MAJ obligatoires et pousse les configs assignées."""
@@ -2085,6 +2153,8 @@ def api_hello():
     if limited("h:" + hwid, 30):
         return jsonify(ok=False, error="Trop de requêtes"), 429
     d = device(hwid)
+    _save_device_geo(hwid)
+    db().commit()
     blk = device_block_response(d)
     if blk:
         return blk
@@ -2349,15 +2419,23 @@ def api_sync():
             "sync_count=traffic_logs.sync_count+1",
             (bucket, day_s, hr, used),
         )
+    req_geo = _save_device_geo(hwid)
     if own:
         dev = re.sub(r"[^\w .\-+/()]", "", str(j.get("device") or ""))[:60].strip()
         online_until = int(time.time()) + 180 if j.get("connected") else 0
         db().execute(
-            "INSERT INTO config_online(config_id,hwid,model,online_ts,last_seen) VALUES(%s,%s,%s,%s,%s) "
+            "INSERT INTO config_online(config_id,hwid,model,online_ts,last_seen,ip,country,city,region,lat,lon) "
+            "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT(config_id,hwid) DO UPDATE SET "
             "model=CASE WHEN EXCLUDED.model!='' THEN EXCLUDED.model ELSE config_online.model END, "
-            "online_ts=EXCLUDED.online_ts, last_seen=EXCLUDED.last_seen",
-            (cid, hwid, dev, online_until, now()),
+            "online_ts=EXCLUDED.online_ts, last_seen=EXCLUDED.last_seen, "
+            "ip=CASE WHEN EXCLUDED.ip!='' THEN EXCLUDED.ip ELSE config_online.ip END, "
+            "country=CASE WHEN EXCLUDED.country!='' THEN EXCLUDED.country ELSE config_online.country END, "
+            "city=CASE WHEN EXCLUDED.city!='' THEN EXCLUDED.city ELSE config_online.city END, "
+            "region=CASE WHEN EXCLUDED.region!='' THEN EXCLUDED.region ELSE config_online.region END, "
+            "lat=COALESCE(EXCLUDED.lat, config_online.lat), "
+            "lon=COALESCE(EXCLUDED.lon, config_online.lon)",
+            (cid, hwid, dev, online_until, now(), req_geo["ip"], req_geo["country"], req_geo["city"], req_geo["region"], req_geo["lat"], req_geo["lon"]),
         )
         if j.get("connected"):
             db().execute("UPDATE configs SET online_ts=%s WHERE id=%s", (online_until, cid))
@@ -2469,7 +2547,12 @@ def api_sync():
                 cur_rev = (r["rev"] or 1) + (srv["rev"] or 1) + dev_brev
                 revs[str(c)] = cur_rev
                 rev_changed = str(c) in known_revs and parse_int(known_revs.get(str(c)), 0) != cur_rev
-                drift_rebase = (c == cid and cid > 0 and float(r["gb"] or 0) > 0 and (u_val - base_u) >= 1048576)
+                is_common_pool = ((r["quota_mode"] if "quota_mode" in r.keys() else "common") or "common") == "common"
+                drift_rebase = (
+                    float(r["gb"] or 0) > 0
+                    and (u_val - base_u) >= 1048576
+                    and ((c == cid and cid > 0) or is_common_pool)
+                )
                 if want_refresh or rev_changed or drift_rebase:
                     # Recalcule toujours le fichier avec la connexion restante exacte (anti-reset / anti-fraude)
                     if float(r["gb"] or 0) > 0:
@@ -4220,8 +4303,10 @@ def configs():
             group_name = grp_row["name"] if grp_row else ""
             if not grp_row:
                 group_id = None
-            qmode_raw = f.get("quota_mode") or "individual"
-            if qmode_raw == "split" and gb > 0:
+            qmode_raw = (f.get("quota_mode") or "common").strip().lower()
+            if qmode_raw == "common":
+                qmode = "common"
+            elif qmode_raw == "split" and gb > 0:
                 if grp_row:
                     cnt_row = query_one("SELECT COUNT(*) AS c FROM group_members WHERE group_id=%s", (grp_row["id"],))
                 else:
@@ -4449,7 +4534,7 @@ def edit_config(cid):
         hwid_new = (f.get("hwid") or "").strip().upper()
         if hwid_new and not HWID_RE.match(hwid_new):
             hwid_new = r["hwid"] or ""
-        qmode_new = "individual"
+        qmode_new = "common" if (f.get("quota_mode") or "").strip().lower() == "common" else "individual"
         is_bcast_new = bool(f.get("is_broadcast")) and is_superadmin()
         gid_new = parse_int(f.get("group_id"), 0)
         if gid_new:
@@ -4544,12 +4629,119 @@ def config_online_list(cid):
         return jsonify([]), 403
     nowts = int(time.time())
     rows = query_all(
-        "SELECT * FROM config_online WHERE config_id=%s ORDER BY (online_ts>%s) DESC, last_seen DESC",
+        "SELECT o.*, COALESCE(NULLIF(o.ip,''), d.last_ip, '') AS eff_ip, "
+        "COALESCE(NULLIF(o.country,''), d.last_country, '') AS eff_country, "
+        "COALESCE(NULLIF(o.city,''), d.last_city, '') AS eff_city, "
+        "COALESCE(NULLIF(o.region,''), d.last_region, '') AS eff_region, "
+        "COALESCE(o.lat, d.last_lat) AS eff_lat, COALESCE(o.lon, d.last_lon) AS eff_lon "
+        "FROM config_online o LEFT JOIN devices d ON d.hwid=o.hwid "
+        "WHERE o.config_id=%s ORDER BY (o.online_ts>%s) DESC, o.last_seen DESC",
         (cid, nowts),
     )
-    return jsonify(
-        [{"model": r["model"] or "", "hwid": r["hwid"], "online": (r["online_ts"] or 0) > nowts, "last": to_cmr(r["last_seen"] or "")} for r in rows]
+    out = []
+    for r in rows:
+        cc = (r["eff_country"] or "").upper()
+        out.append({
+            "model": r["model"] or "",
+            "hwid": r["hwid"],
+            "online": (r["online_ts"] or 0) > nowts,
+            "last": to_cmr(r["last_seen"] or ""),
+            "ip": r["eff_ip"] or "",
+            "country": cc,
+            "flag": _country_flag(cc),
+            "city": r["eff_city"] or "",
+            "region": r["eff_region"] or "",
+            "lat": r["eff_lat"],
+            "lon": r["eff_lon"],
+        })
+    return jsonify(out)
+
+
+def _collect_geo_devices():
+    """Collecte les appareils connectés et récemment actifs avec géolocalisation (filtrés par VPS actif & admin)."""
+    is_sup = is_superadmin()
+    cur_aid = current_admin_id()
+    cur_vid = current_vps_id()
+    vps_sids = vps_server_ids(cur_vid)
+    nowts = int(time.time())
+    all_cfgs = query_all("SELECT id, client, server_id, server_name, group_name, quota_mode, gb, used, admin_id FROM configs")
+    cfg_map = {}
+    for c in all_cfgs:
+        if not is_cfg_in_vps(c, cur_vid, vps_sids):
+            continue
+        if not is_sup and int(c["admin_id"] or 0) != cur_aid:
+            continue
+        cfg_map[int(c["id"])] = c
+    raw_o = query_all(
+        "SELECT o.config_id, o.hwid, o.model, o.online_ts, o.last_seen, "
+        "COALESCE(NULLIF(o.ip,''), d.last_ip, '') AS eff_ip, "
+        "COALESCE(NULLIF(o.country,''), d.last_country, '') AS eff_country, "
+        "COALESCE(NULLIF(o.city,''), d.last_city, '') AS eff_city, "
+        "COALESCE(NULLIF(o.region,''), d.last_region, '') AS eff_region, "
+        "COALESCE(o.lat, d.last_lat) AS eff_lat, COALESCE(o.lon, d.last_lon) AS eff_lon, "
+        "COALESCE(d.used_bytes, 0) AS dev_used "
+        "FROM config_online o LEFT JOIN devices d ON d.hwid=o.hwid "
+        "ORDER BY (o.online_ts>%s) DESC, o.last_seen DESC LIMIT 300",
+        (nowts,),
     )
+    items = []
+    cities_cnt = {}
+    countries_set = set()
+    online_cnt = 0
+    for r in raw_o:
+        cid_o = int(r["config_id"] or 0)
+        c_row = cfg_map.get(cid_o)
+        if not c_row:
+            continue
+        is_on = int(r["online_ts"] or 0) > nowts
+        if is_on:
+            online_cnt += 1
+        cc = (r["eff_country"] or "").upper()
+        city = (r["eff_city"] or "").strip()
+        if cc:
+            countries_set.add(cc)
+        if city:
+            cities_cnt[city] = cities_cnt.get(city, 0) + 1
+        items.append({
+            "config_id": cid_o,
+            "client": c_row["client"] or f"Config #{cid_o}",
+            "server_name": c_row["server_name"] or "",
+            "group_name": c_row["group_name"] or "",
+            "hwid": r["hwid"] or "",
+            "model": r["model"] or "Appareil",
+            "online": is_on,
+            "last": to_cmr(r["last_seen"] or ""),
+            "ip": r["eff_ip"] or "",
+            "country": cc,
+            "flag": _country_flag(cc),
+            "city": city,
+            "region": r["eff_region"] or "",
+            "lat": r["eff_lat"],
+            "lon": r["eff_lon"],
+            "used": int(r["dev_used"] or 0),
+        })
+    top_city = max(cities_cnt.items(), key=lambda kv: kv[1])[0] if cities_cnt else "—"
+    return {
+        "items": items,
+        "online_count": online_cnt,
+        "total_count": len(items),
+        "cities_count": len(cities_cnt),
+        "countries_count": len(countries_set),
+        "top_city": top_city,
+    }
+
+
+@app.get("/localisation")
+@admin
+def localisation():
+    data = _collect_geo_devices()
+    return render_template("localisation.html", **data)
+
+
+@app.get("/api/online-geo")
+@admin
+def api_online_geo():
+    return jsonify(ok=True, **_collect_geo_devices())
 
 
 @app.route("/codes", methods=["GET", "POST"])
@@ -6293,7 +6485,8 @@ def reseller_portal():
                 elif used_b > 1048576:
                     err = "Impossible d'annuler : ce compte a déjà consommé plus de 1 Mo."
                 else:
-                    refund_gb = round(float(cur["gb"] or 0) * max(1, int(cur["max_users"] or 1)), 2)
+                    _cur_qm = ((cur["quota_mode"] if "quota_mode" in cur.keys() else "individual") or "individual").strip().lower()
+                    refund_gb = round(float(cur["gb"] or 0) * (1 if _cur_qm == "common" else max(1, int(cur["max_users"] or 1))), 2)
                     new_lbl = cli_s if cli_s.startswith("[ANNULÉ]") else f"[ANNULÉ] {cli_s or cur['code9']}"
                     upd = db().execute(
                         "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, client=%s "
@@ -6450,14 +6643,15 @@ def reseller_portal():
             qty = 1 if hwid_r else max(1, parse_int(f.get("qty"), 1, 1, 20))
             plan_lbl = (f.get("plan_name") or "").strip()[:60]
             carrier_mode = (f.get("carrier_mode") or "orange").strip().lower()
-            qmode = "individual"
             npv_mode = (carrier_mode == "npv") or (bool(f.get("npv_mode")) and carrier_mode != "mtn")
+            qmode_in = (f.get("quota_mode") or "individual").strip().lower()
+            qmode = "common" if (qmode_in == "common" and nusers > 1 and not npv_mode) else "individual"
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
             if carrier_mode == "mtn":
                 gb = 1.0  # Bonus MTN toujours 1 Go gratuit (0 Go débité du crédit revendeur)
             cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = 0.0 if carrier_mode == "mtn" else (gb * nusers * qty)
+            cost_gb = 0.0 if carrier_mode == "mtn" else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
             all_best = [
                 x for x in pick_best_servers(limit=20, ensure_fresh=True)
@@ -6566,7 +6760,8 @@ def reseller_portal():
         rem_cancel = max(0, 300 - (now_t - c_ts_r)) if c_ts_r > 0 else 0
         _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn")
         rd["cancel_rem_sec"] = rem_cancel
-        rd["refund_gb"] = 0.0 if _is_mtn_cfg else round(float(rd.get("gb") or 0) * max(1, int(rd.get("max_users") or 1)), 2)
+        _rd_qm = (rd.get("quota_mode") or "individual").strip().lower()
+        rd["refund_gb"] = 0.0 if _is_mtn_cfg else round(float(rd.get("gb") or 0) * (1 if _rd_qm == "common" else max(1, int(rd.get("max_users") or 1))), 2)
         rd["can_cancel_refund"] = bool(
             rem_cancel > 0
             and not _is_mtn_cfg

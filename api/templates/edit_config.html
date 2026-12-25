@@ -40,7 +40,8 @@
       <div class="f">
         <label>Mode de quota</label>
         <select name="quota_mode">
-          <option value="individual" selected>Quota individuel (par appareil)</option>
+          <option value="common" {{ 'selected' if r.quota_mode == 'common' }}>Quota commun (pool partagé entre tous les appareils)</option>
+          <option value="individual" {{ 'selected' if r.quota_mode != 'common' }}>Quota individuel (par appareil)</option>
         </select>
       </div>
       <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
