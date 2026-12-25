@@ -2146,17 +2146,7 @@ def _save_device_geo(hwid, geo=None, is_connected=False):
     # Si la requête passe par le VPN (ou est marquée connectée), on ne remplace pas la position réelle déjà connue
     try:
         if via_vps or is_connected:
-            db().execute(
-                "UPDATE devices SET "
-                "last_ip=CASE WHEN COALESCE(last_ip,'')='' AND %s!='' THEN %s ELSE last_ip END, "
-                "last_country=CASE WHEN COALESCE(last_country,'')='' AND %s!='' THEN %s ELSE last_country END, "
-                "last_city=CASE WHEN COALESCE(last_city,'')='' AND %s!='' THEN %s ELSE last_city END, "
-                "last_region=CASE WHEN COALESCE(last_region,'')='' AND %s!='' THEN %s ELSE last_region END, "
-                "last_lat=COALESCE(last_lat, %s), "
-                "last_lon=COALESCE(last_lon, %s) "
-                "WHERE hwid=%s",
-                (g["ip"], g["ip"], g["country"], g["country"], g["city"], g["city"], g["region"], g["region"], g["lat"], g["lon"], hw),
-            )
+            return g
         else:
             db().execute(
                 "UPDATE devices SET "
@@ -4713,11 +4703,6 @@ def _collect_geo_devices():
         "SELECT o.config_id, o.hwid, o.model, o.online_ts, o.last_seen, "
         "o.ip AS ses_ip, o.country AS ses_country, o.city AS ses_city, o.region AS ses_region, o.lat AS ses_lat, o.lon AS ses_lon, "
         "d.last_ip AS real_ip, d.last_country AS real_country, d.last_city AS real_city, d.last_region AS real_region, d.last_lat AS real_lat, d.last_lon AS real_lon, "
-        "COALESCE(NULLIF(d.last_ip,''), NULLIF(o.ip,''), '') AS eff_ip, "
-        "COALESCE(NULLIF(d.last_country,''), NULLIF(o.country,''), '') AS eff_country, "
-        "COALESCE(NULLIF(d.last_city,''), NULLIF(o.city,''), '') AS eff_city, "
-        "COALESCE(NULLIF(d.last_region,''), NULLIF(o.region,''), '') AS eff_region, "
-        "COALESCE(d.last_lat, o.lat) AS eff_lat, COALESCE(d.last_lon, o.lon) AS eff_lon, "
         "COALESCE(d.used_bytes, 0) AS dev_used "
         "FROM config_online o LEFT JOIN devices d ON d.hwid=o.hwid "
         "ORDER BY (o.online_ts>%s) DESC, o.last_seen DESC LIMIT 300",
@@ -4735,15 +4720,21 @@ def _collect_geo_devices():
         is_on = int(r["online_ts"] or 0) > nowts
         if is_on:
             online_cnt += 1
-        cc = (r["eff_country"] or "").upper()
-        city = (r["eff_city"] or "").strip()
+        real_ip = (r["real_ip"] or "").strip()
+        if real_ip in vps_ips:
+            real_ip = ""
+        cc = (r["real_country"] or "").upper() if real_ip else ""
+        city = (r["real_city"] or "").strip() if real_ip else ""
+        reg = (r["real_region"] or "").strip() if real_ip else ""
+        lt_e = r["real_lat"] if real_ip else None
+        ln_e = r["real_lon"] if real_ip else None
+        ses_ip = (r["ses_ip"] or "").strip()
+        ses_cc = (r["ses_country"] or "").upper()
+        ses_city = (r["ses_city"] or "").strip()
         if cc:
             countries_set.add(cc)
         if city:
             cities_cnt[city] = cities_cnt.get(city, 0) + 1
-        ses_ip = (r["ses_ip"] or "").strip()
-        ses_cc = (r["ses_country"] or "").upper()
-        ses_city = (r["ses_city"] or "").strip()
         via_vpn = bool(ses_ip and (ses_ip in vps_ips or (cc and ses_cc and ses_cc != cc)))
         items.append({
             "config_id": cid_o,
@@ -4754,13 +4745,13 @@ def _collect_geo_devices():
             "model": r["model"] or "Appareil",
             "online": is_on,
             "last": to_cmr(r["last_seen"] or ""),
-            "ip": r["eff_ip"] or "",
+            "ip": real_ip,
             "country": cc,
-            "flag": _country_flag(cc),
+            "flag": _country_flag(cc) if cc else "⏳",
             "city": city,
-            "region": r["eff_region"] or "",
-            "lat": r["eff_lat"],
-            "lon": r["eff_lon"],
+            "region": reg,
+            "lat": lt_e if lt_e is not None else r["ses_lat"],
+            "lon": ln_e if ln_e is not None else r["ses_lon"],
             "vpn_ip": ses_ip if via_vpn else "",
             "vpn_country": ses_cc if via_vpn else "",
             "vpn_flag": _country_flag(ses_cc) if via_vpn else "",

@@ -199,7 +199,7 @@ function renderGeoTable(){
     return;
   }
   tb.innerHTML = list.map(function(x){
-    var loc = x.city ? (x.city + (x.country ? ', ' + x.country : '')) : (x.country || 'En attente de sync');
+    var loc = x.city ? (x.city + (x.country ? ', ' + x.country : '')) : (x.country || 'En attente (hors VPN)');
     var vpnLine = (x.vpn_ip || x.vpn_city || x.vpn_country)
       ? ('<br><span class="m" style="font-size:11px;color:#7dd3fc">🛡️ Sortie VPN : ' + esc(x.vpn_flag || '🌐') + ' ' + esc(x.vpn_city ? (x.vpn_city + (x.vpn_country ? ', ' + x.vpn_country : '')) : (x.vpn_country || x.vpn_ip)) + '</span>')
       : '';
