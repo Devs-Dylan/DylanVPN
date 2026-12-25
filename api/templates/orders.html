@@ -14,6 +14,7 @@
   <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px">
     <span>🟠 <b>OM :</b> <span class="mono">{{ pay.om_number or '—' }}</span>{% if pay.om_name %} ({{ pay.om_name }}){% endif %}</span>
     <span>🟡 <b>MoMo :</b> <span class="mono">{{ pay.momo_number or '—' }}</span>{% if pay.momo_name %} ({{ pay.momo_name }}){% endif %}</span>
+    <span>🎁 <b>Bonus parrain :</b> <span class="mono" style="color:var(--ok)">+{{ pay.referral_bonus_gb or '1' }} Go</span></span>
   </div>
   <button type="button" class="ib" onclick="tg('pay-cfg')">✏️ Éditer</button>
 </div>
@@ -30,7 +31,10 @@
       <div class="f"><label>🟡 Numéro MTN Mobile Money</label><input name="momo_number" value="{{ pay.momo_number }}" placeholder="Ex. 677 00 00 00"></div>
       <div class="f"><label>Nom du compte MTN MoMo</label><input name="momo_name" value="{{ pay.momo_name }}" placeholder="Ex. Devs-Dylan"></div>
     </div>
-    <div class="f"><label>Consignes affichées au client</label><input name="payment_instructions" value="{{ pay.instructions }}" placeholder="Envoyez le montant exact puis importez la capture de confirmation."></div>
+    <div class="grid g2">
+      <div class="f"><label>Consignes affichées au client</label><input name="payment_instructions" value="{{ pay.instructions }}" placeholder="Envoyez le montant exact puis importez la capture de confirmation."></div>
+      <div class="f"><label>🎁 Bonus parrainage (Go offerts au parrain par paiement validé)</label><input name="referral_bonus_gb" type="number" step="0.1" min="0.1" max="500" value="{{ pay.referral_bonus_gb or '1' }}" placeholder="1"></div>
+    </div>
     <button class="btn full">Enregistrer les coordonnées de paiement</button>
   </form>
 </div>
@@ -60,6 +64,7 @@
         <td>
           <b>#{{ o.id }}</b> · <span class="mono">{{ o.hwid }}</span>
           {% if o.dev_note %}<div style="color:var(--ac);font-size:12px;font-weight:600">{{ o.dev_note }}</div>{% endif %}
+          {% if o.ref_promo %}<div style="color:var(--ok);font-size:11.5px;font-weight:600">🎁 Parrainé · code <span class="mono">{{ o.ref_promo }}</span></div>{% endif %}
           <div class="m">{{ o.created|cmr }}</div>
         </td>
         <td>

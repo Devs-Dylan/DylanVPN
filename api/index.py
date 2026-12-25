@@ -6266,8 +6266,9 @@ def telecharger():
     plat = (request.args.get("platform") or "").strip().lower()
     if plat not in ("ubuntu", "android", "windows"):
         plat = ""
+    ref_code = re.sub(r"[^A-Z0-9]", "", (request.args.get("ref") or "").strip().upper())[:12]
     rows = {r["platform"]: dict(r) for r in query_all("SELECT * FROM app_updates")}
-    return render_template("download.html", rows=rows, only_plat=plat)
+    return render_template("download.html", rows=rows, only_plat=plat, ref_code=ref_code, bonus_gb=_get_referral_bonus_gb())
 
 
 # ---------------------------------------------------------------------------
@@ -7075,6 +7076,71 @@ def admins_exit_view():
 # ---------------------------------------------------------------------------
 # Commandes & Paiements Mobile Money (Orange Money / MTN MoMo)
 # ---------------------------------------------------------------------------
+def _get_referral_bonus_gb():
+    try:
+        val = float(str(get_setting("referral_bonus_gb", "1") or "1").replace(",", "."))
+        return max(0.1, min(500.0, round(val, 2)))
+    except Exception:
+        return 1.0
+
+
+def _grant_referral_bonus(buyer_hwid, order_id, plan_name=""):
+    buyer = query_one("SELECT hwid, referred_by FROM devices WHERE hwid=%s", (buyer_hwid,))
+    ref_hwid = ((buyer["referred_by"] if buyer else "") or "").strip().upper()
+    if not ref_hwid or ref_hwid == buyer_hwid:
+        return None
+    ref_dev = query_one("SELECT * FROM devices WHERE hwid=%s", (ref_hwid,))
+    if not ref_dev:
+        return None
+    bonus_gb = _get_referral_bonus_gb()
+    bonus_bytes = int(bonus_gb * 1024**3)
+    db().execute(
+        'UPDATE devices SET total = total + %s, "left" = "left" + %s WHERE hwid=%s',
+        (bonus_bytes, bonus_bytes, ref_hwid),
+    )
+    active_cfg = query_one(
+        "SELECT * FROM configs WHERE hwid=%s AND revoked=FALSE AND state='actif' "
+        "AND is_broadcast=FALSE AND gb > 0 AND (expires IS NULL OR expires='' OR expires > %s) "
+        "ORDER BY id DESC LIMIT 1",
+        (ref_hwid, now_sec()),
+    )
+    if active_cfg:
+        db().execute(
+            "UPDATE configs SET gb = gb + %s, rev = COALESCE(rev, 1) + 1 WHERE id=%s",
+            (bonus_gb, active_cfg["id"]),
+        )
+    else:
+        top = pick_best_servers(limit=1, ensure_fresh=False)
+        srv = top[0] if top else None
+        if srv:
+            db().execute(
+                "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
+                "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',%s,%s)",
+                (
+                    ref_hwid,
+                    srv["id"],
+                    srv["name"],
+                    now_sec(),
+                    calc_expires(30, 0, 0, 0),
+                    bonus_gb,
+                    f"Bonus Parrainage (+{bonus_gb:g} Go)",
+                    "🎁 Bonus Parrainage",
+                    gen_code9(),
+                    current_admin_id(),
+                    secrets.token_urlsafe(16),
+                ),
+            )
+    db().execute(
+        "UPDATE devices SET device_message=%s WHERE hwid=%s",
+        (
+            f"🎁 Bonus Parrainage ! Votre filleul a validé son forfait ({plan_name or 'Forfait'}) : +{bonus_gb:g} Go de connexion ajoutés !",
+            ref_hwid,
+        ),
+    )
+    audit("Bonus parrainage", ref_hwid, f"+{bonus_gb:g} Go (filleul {buyer_hwid}, commande #{order_id})")
+    return (ref_hwid, ref_dev["promo"], bonus_gb)
+
+
 def get_payment_settings():
     return {
         "om_number": get_setting("om_number", ""),
@@ -7085,7 +7151,77 @@ def get_payment_settings():
             "payment_instructions",
             "Effectuez le transfert du montant exact sur le numéro affiché, puis envoyez la capture d'écran de confirmation.",
         ),
+        "referral_bonus_gb": f"{_get_referral_bonus_gb():g}",
     }
+
+
+@app.get("/api/referral/status")
+def api_referral_status():
+    hwid = (request.args.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    d = device(hwid)
+    ref_hwid = (d["referred_by"] or "").strip().upper()
+    ref_promo = ""
+    if ref_hwid:
+        rd = query_one("SELECT promo FROM devices WHERE hwid=%s", (ref_hwid,))
+        ref_promo = (rd["promo"] if rd else "") or ""
+    c_all = query_one("SELECT COUNT(*) AS c FROM devices WHERE referred_by=%s", (hwid,))
+    c_paid = query_one(
+        "SELECT COUNT(*) AS c FROM orders o JOIN devices d ON d.hwid=o.hwid WHERE d.referred_by=%s AND o.status='approved'",
+        (hwid,),
+    )
+    refs_cnt = int((c_all["c"] if c_all else 0) or 0)
+    paid_cnt = int((c_paid["c"] if c_paid else 0) or 0)
+    bonus_gb = _get_referral_bonus_gb()
+    base_url = (get_setting("referral_site_url", "") or "").strip()
+    if not base_url:
+        base_url = request.url_root.rstrip("/") + "/telecharger"
+    sep = "&" if "?" in base_url else "?"
+    invite_url = f"{base_url}{sep}ref={d['promo']}"
+    return jsonify(
+        ok=True,
+        hwid=hwid,
+        promo=d["promo"],
+        invite_url=invite_url,
+        referred_by=ref_hwid,
+        referred_by_promo=ref_promo,
+        bonus_gb=bonus_gb,
+        referrals_count=refs_cnt,
+        paid_referrals_count=paid_cnt,
+        total_bonus_gb=round(paid_cnt * bonus_gb, 2),
+    )
+
+
+@app.post("/api/referral/apply")
+def api_referral_apply():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("ref:" + hwid, 15):
+        return jsonify(ok=False, error="Trop de tentatives, patientez une minute."), 429
+    promo = re.sub(r"[^A-Z0-9]", "", (j.get("promo") or "").strip().upper())
+    if not promo or len(promo) < 3:
+        return jsonify(ok=False, error="Veuillez saisir un code promo parrain valide."), 400
+    d = device(hwid)
+    if (d["referred_by"] or "").strip():
+        return jsonify(ok=False, error="Vous avez déjà un code parrain enregistré sur cet appareil."), 400
+    ref = query_one("SELECT hwid, promo FROM devices WHERE UPPER(promo)=%s LIMIT 1", (promo,))
+    if not ref:
+        return jsonify(ok=False, error="Code promo parrain introuvable. Vérifiez l'orthographe."), 404
+    if ref["hwid"] == hwid:
+        return jsonify(ok=False, error="Vous ne pouvez pas utiliser votre propre code promo."), 400
+    db().execute("UPDATE devices SET referred_by=%s WHERE hwid=%s", (ref["hwid"], hwid))
+    audit("Parrainage validé", hwid, f"Parrain {ref['hwid']} (code {ref['promo']})")
+    db().commit()
+    bonus_gb = _get_referral_bonus_gb()
+    return jsonify(
+        ok=True,
+        referred_by_promo=ref["promo"],
+        bonus_gb=bonus_gb,
+        message=f"Code parrain {ref['promo']} validé ! Dès votre paiement, votre parrain recevra +{bonus_gb:g} Go de connexion.",
+    )
 
 
 @app.get("/api/plans")
@@ -7179,7 +7315,14 @@ def orders():
             set_setting("momo_number", mm_n)
             set_setting("momo_name", mm_nm)
             set_setting("payment_instructions", (f.get("payment_instructions") or "").strip()[:300])
-            audit("Paiements configurés", f"par {session.get('a_user') or ADMIN_USER}", f"OM={om_n} ({om_nm}) · MoMo={mm_n} ({mm_nm})")
+            ref_gb_raw = (f.get("referral_bonus_gb") or "").strip().replace(",", ".")
+            if ref_gb_raw:
+                try:
+                    ref_gb_v = max(0.1, min(500.0, round(float(ref_gb_raw), 2)))
+                    set_setting("referral_bonus_gb", f"{ref_gb_v:g}")
+                except Exception:
+                    pass
+            audit("Paiements configurés", f"par {session.get('a_user') or ADMIN_USER}", f"OM={om_n} ({om_nm}) · MoMo={mm_n} ({mm_nm}) · Bonus parrain={get_setting('referral_bonus_gb','1')} Go")
             db().commit()
             return redirect(url_for("orders"))
         oid = parse_int(f.get("oid"), 0)
@@ -7245,7 +7388,9 @@ def orders():
                         "UPDATE devices SET device_message=%s WHERE hwid=%s",
                         (f"✅ Paiement validé ! Votre forfait {plan_name} est prêt dans l'application.", ord_row["hwid"]),
                     )
-                    audit("Commande validée", f"#{oid} · {ord_row['hwid']}", f"{plan_name} -> {s['name']}")
+                    ref_res = _grant_referral_bonus(ord_row["hwid"], oid, plan_name)
+                    ref_txt = f" · Bonus parrain +{ref_res[2]:g} Go -> {ref_res[1]}" if ref_res else ""
+                    audit("Commande validée", f"#{oid} · {ord_row['hwid']}", f"{plan_name} -> {s['name']}{ref_txt}")
                     db().commit()
                 return redirect(url_for("orders"))
             if ord_row and f.get("reject"):
@@ -7263,7 +7408,9 @@ def orders():
                 return redirect(url_for("orders"))
 
     rows = query_all(
-        "SELECT o.*, d.note AS dev_note FROM orders o LEFT JOIN devices d ON d.hwid=o.hwid "
+        "SELECT o.*, d.note AS dev_note, refd.promo AS ref_promo FROM orders o "
+        "LEFT JOIN devices d ON d.hwid=o.hwid "
+        "LEFT JOIN devices refd ON refd.hwid=d.referred_by "
         "ORDER BY CASE WHEN o.status='pending' THEN 0 ELSE 1 END, o.id DESC LIMIT 200"
     )
     return render_template("orders.html", rows=rows, pay=get_payment_settings())

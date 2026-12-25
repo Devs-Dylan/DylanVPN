@@ -27,6 +27,10 @@
     .btn{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(90deg,#8b5cf6,#c084fc);color:#fff;font-weight:800;font-size:14.5px;text-align:center;text-decoration:none;margin-top:auto;box-shadow:0 6px 22px rgba(139,92,246,.32)}
     .btn:hover{filter:brightness(1.08)}
     .btn.dis{opacity:.45;pointer-events:none}
+    .ref-banner{background:linear-gradient(135deg,rgba(139,92,246,.22),rgba(34,197,94,.14));border:1px solid rgba(192,132,252,.45);border-radius:22px;padding:18px 22px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 8px 28px rgba(139,92,246,.22)}
+    .ref-code{font-family:ui-monospace,Menlo,monospace;font-size:22px;font-weight:800;letter-spacing:3px;padding:8px 16px;border-radius:14px;background:rgba(10,10,15,.65);border:1px solid rgba(192,132,252,.45);color:#c084fc}
+    .ref-copy{border:0;border-radius:12px;padding:10px 16px;background:linear-gradient(90deg,#8b5cf6,#c084fc);color:#fff;font-weight:700;font-size:13.5px;cursor:pointer}
+    .ref-copy:hover{filter:brightness(1.08)}
     .foot{text-align:center;color:var(--mut);font-size:12.5px;margin-top:22px}
   </style>
 </head>
@@ -35,14 +39,28 @@
     <div class="hdr">
       <div class="logo"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>
       <h1>{{ BRAND_NAME }}</h1>
-      <p class="sub">Votre connexion. Sécurisée &amp; <span class="bs">Haute Vitesse</span>.</p>
+      <p class="sub">Site officiel de téléchargement · Votre connexion Sécurisée &amp; <span class="bs">Haute Vitesse</span>.</p>
     </div>
+
+    {% if ref_code %}
+    <div class="ref-banner">
+      <div style="flex:1;min-width:220px">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:#4ade80;font-weight:700">🎁 Invitation Parrainage Officielle</div>
+        <div style="font-size:16px;font-weight:700;margin-top:3px">Téléchargez l'application puis saisissez ce code promo lors de l'installation :</div>
+        <div style="font-size:13px;color:var(--mut);margin-top:4px">Une fois validé dans l'app, votre parrain recevra automatiquement son bonus de connexion (+{{ '%g'|format(bonus_gb or 1) }} Go) dès votre paiement.</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="ref-code" id="ref-code-val">{{ ref_code }}</span>
+        <button type="button" class="ref-copy" id="ref-copy-btn" onclick="copyRefCode()">📋 Copier</button>
+      </div>
+    </div>
+    {% endif %}
 
     <div class="grid" {% if only_plat %}style="max-width:440px;margin:0 auto"{% endif %}>
       {% for plat, title, icon, desc in [
-        ('android', 'Android (.apk)', '🤖', 'Installez par-dessus votre application existante pour conserver vos configurations.'),
-        ('ubuntu', 'Linux (.AppImage)', '🐧', 'Remplacez simplement votre ancien fichier .AppImage par la nouvelle version.'),
-        ('windows', 'Windows (.exe)', '🪟', 'Lancez l\'installeur pour mettre à jour votre client Windows.')
+        ('android', 'Android (.apk)', '🤖', 'Installez l\'application sur votre téléphone Android. Conserve vos configurations lors des mises à jour.'),
+        ('ubuntu', 'Linux (.deb / .AppImage)', '🐧', 'Version bureau Linux complète (Ubuntu, Debian, Mint…).'),
+        ('windows', 'Windows (.exe)', '🪟', 'Installeur officiel pour PC Windows 10 / 11.')
       ] if (not only_plat or only_plat == plat) %}
       {% set u = rows.get(plat, {}) %}
       {% set url = u.get('download_url', '') %}
@@ -72,5 +90,19 @@
 
     <p class="foot">{{ BRAND_NAME }} · La mise à jour écrase automatiquement l'ancienne version sans perdre vos configurations.</p>
   </div>
+  {% if ref_code %}
+  <script>
+    function copyRefCode(){
+      var c = document.getElementById('ref-code-val').textContent.trim();
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(c).then(function(){
+          var b = document.getElementById('ref-copy-btn');
+          b.textContent = '✅ Copié !';
+          setTimeout(function(){ b.textContent = '📋 Copier'; }, 2000);
+        });
+      }
+    }
+  </script>
+  {% endif %}
 </body>
 </html>
