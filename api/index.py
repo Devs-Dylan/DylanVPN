@@ -1976,17 +1976,21 @@ def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
         tot_b = int(gb_val * 1024**3) if gb_val > 0 else 0
         eff_st = "quota" if (st == "actif" and gb_val > 0 and u_val >= tot_b) else st
 
-        if eff_st in ("quota", "expire"):
+        if eff_st == "expire":
+            # Dès qu'une config expire, elle disparaît du téléphone ; si l'admin prolonge sa date d'expiration, elle revient automatiquement à la sync suivante.
+            continue
+
+        if eff_st == "quota":
             # Ne pas encombrer avec les anciens cadeaux globaux ou de vieilles configs (>14 jours)
             if r["is_broadcast"]:
                 continue
             ref_ts = max(ts_of(r["expires"]), ts_of(r["created"]))
             if ref_ts > 0 and (now_t - ref_ts) > 14 * 86400 and cid_i not in rebase_set:
                 continue
-            status_txt = "QUOTA ATTEINT" if eff_st == "quota" else "CONFIG EXPIRÉE"
+            status_txt = "QUOTA ATTEINT"
             locked_blob = lock(_locked_status_payload(r, eff_st, u_val), hw)
-            used_disp = max(u_val, tot_b) if (eff_st == "quota" and tot_b > 0) else u_val
-            left_disp = 0 if eff_st == "quota" else max(0, tot_b - u_val)
+            used_disp = max(u_val, tot_b) if tot_b > 0 else u_val
+            left_disp = 0
             out.append({
                 "cid": cid_i,
                 "name": r["client"] or r["plan_name"] or (r["server_name"] or BRAND_NAME),
