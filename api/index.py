@@ -3377,7 +3377,7 @@ def login():
 
 
 @app.route("/select-vps", methods=["GET", "POST"])
-@superadmin
+@admin
 def select_vps():
     nodes = get_vps_nodes()
     valid_ids = {int(n["id"]) for n in nodes}
@@ -6611,17 +6611,16 @@ def resellers():
             "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND LOWER(COALESCE(c.plan_name,''))!='bonus mtn 1 go' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r LEFT JOIN admins a ON a.id = r.admin_id "
-            "WHERE COALESCE(r.vps_id, 1)=%s "
             "ORDER BY r.id DESC",
-            (now_str_r, cur_vid_r),
+            (now_str_r,),
         )
-        all_admins = query_all("SELECT id, username, display_name FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (cur_vid_r,))
+        all_admins = query_all("SELECT id, username, display_name FROM admins ORDER BY id DESC")
     else:
         rows = query_all(
             "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND LOWER(COALESCE(c.plan_name,''))!='bonus mtn 1 go' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
-            "FROM resellers r WHERE r.admin_id=%s AND COALESCE(r.vps_id, 1)=%s ORDER BY r.id DESC",
-            (now_str_r, cur_aid, cur_vid_r),
+            "FROM resellers r WHERE r.admin_id=%s ORDER BY r.id DESC",
+            (now_str_r, cur_aid),
         )
         all_admins = []
     edit_id = parse_int(request.args.get("edit"), 0)
@@ -6876,14 +6875,11 @@ def reseller_portal():
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = (gb * qty) if qmode == "common" else (gb * nusers * qty)
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
-            all_best = [
-                x for x in pick_best_servers(limit=20, ensure_fresh=True)
-                if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == res_vps_id
-            ]
+            all_best = pick_best_servers(limit=20, ensure_fresh=True)
             if npv_mode:
                 vless_pool = [x for x in all_best if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
                 if not vless_pool:
-                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC", (res_vps_id,))
+                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
                 pick_pool = vless_pool
             elif carrier_mode == "mtn":
                 pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
