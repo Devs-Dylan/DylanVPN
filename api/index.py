@@ -6575,23 +6575,24 @@ def resellers():
             db().commit()
             return redirect(url_for("resellers"))
     cur_vid_r = current_vps_id()
+    now_str_r = now()
     if is_sup:
         rows = query_all(
             "SELECT r.*, a.username AS owner_username, a.display_name AS owner_display_name, "
-            "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
+            "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r LEFT JOIN admins a ON a.id = r.admin_id "
             "WHERE COALESCE(r.vps_id, 1)=%s "
             "ORDER BY r.id DESC",
-            (cur_vid_r,),
+            (now_str_r, cur_vid_r),
         )
         all_admins = query_all("SELECT id, username, display_name FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (cur_vid_r,))
     else:
         rows = query_all(
-            "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id) AS nb_codes, "
+            "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r WHERE r.admin_id=%s AND COALESCE(r.vps_id, 1)=%s ORDER BY r.id DESC",
-            (cur_aid, cur_vid_r),
+            (now_str_r, cur_aid, cur_vid_r),
         )
         all_admins = []
     edit_id = parse_int(request.args.get("edit"), 0)
@@ -6842,7 +6843,7 @@ def reseller_portal():
             qmode_in = (f.get("quota_mode") or "individual").strip().lower()
             qmode = "common" if (qmode_in == "common" and nusers > 1 and not npv_mode) else "individual"
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
-            cur_cnt = int((query_one("SELECT COUNT(*) AS c FROM configs WHERE reseller_id=%s", (res["id"],)) or {"c": 0})["c"])
+            cur_cnt = sum(1 for _rc in query_all("SELECT * FROM configs WHERE reseller_id=%s", (res["id"],)) if cstatus(_rc) == "actif")
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = (gb * qty) if qmode == "common" else (gb * nusers * qty)
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
@@ -7015,7 +7016,7 @@ def reseller_portal():
     pct_credit_used = min(100.0, (used_gb / credit_gb * 100.0)) if credit_gb > 0 else 0.0
     pct_credit = max(0.0, 100.0 - pct_credit_used)
     max_codes = max(1, int(res["max_codes"] or 100))
-    pct_codes = min(100.0, (len(rows) / max_codes * 100.0))
+    pct_codes = min(100.0, (active_cnt / max_codes * 100.0))
     pct_online = min(100.0, (online_cnt / active_cnt * 100.0)) if active_cnt > 0 else 0.0
     used_clients_gb = total_clients_used / 1073741824.0
     pct_real_used = min(100.0, (used_clients_gb / used_gb * 100.0)) if used_gb > 0 else 0.0

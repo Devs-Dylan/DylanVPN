@@ -73,7 +73,7 @@
       <span class="xpill"><span class="dot"></span>Portail <b>En ligne</b></span>
       <span class="xpill">Compte <b>@{{ res.username }}</b></span>
       <span class="xpill">Crédit restant <b style="color:var(--ok)">{{ '%.1f'|format(rem_gb) }} Go</b></span>
-      <span class="xpill">Limite codes <b>{{ rows|length }} / {{ res.max_codes or 100 }}</b></span>
+      <span class="xpill">Comptes actifs <b>{{ active_cnt }} / {{ res.max_codes or 100 }}</b></span>
       <span class="xpill">En ligne <b>{{ online_cnt }}</b></span>
     </div>
     <span class="m">Données isolées · vos clients</span>
@@ -107,7 +107,7 @@
     </div>
     <div class="gauge-card">
       <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--ac2)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_codes / 100) }}"/></svg><span>{{ '%.0f'|format(pct_codes) }}%</span></div>
-      <div class="gmeta"><small>Codes utilisés</small><b>{{ rows|length }} / {{ res.max_codes or 100 }}</b><em>limite de votre compte</em></div>
+      <div class="gmeta"><small>Comptes actifs</small><b>{{ active_cnt }} / {{ res.max_codes or 100 }}</b><em>sur {{ rows|length }} au total</em></div>
     </div>
     <div class="gauge-card">
       <div class="donut"><svg viewBox="0 0 80 80"><circle class="bg" cx="40" cy="40" r="32"/><circle class="fg" cx="40" cy="40" r="32" stroke="var(--blue)" stroke-dasharray="201" stroke-dashoffset="{{ 201 - (201 * pct_real_used / 100) }}"/></svg><span>{{ '%.0f'|format(pct_real_used) }}%</span></div>
@@ -235,7 +235,7 @@
         <div class="m" style="line-height:1.65">
           • Plafond de codes : <b style="color:var(--txt)">{{ res.max_codes or 100 }}</b> codes maximum<br>
           • Crédit alloué : <b style="color:var(--txt)">{{ '%.1f'|format(credit_gb) }} Go</b><br>
-          • Annulation erreur : <b style="color:var(--ok)">5 min max</b> après création (&lt; 1 Mo utilisé) → Go recrédités<br>
+          • Récupération Go : <b style="color:var(--ok)">à tout moment</b> avant expiration (Go non consommés recrédités)<br>
           • Visibilité : <b style="color:var(--ac)">uniquement vos clients</b> (statistiques isolées)
         </div>
       </div>
