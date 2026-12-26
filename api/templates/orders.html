@@ -46,6 +46,31 @@
   <button class="chip" data-f="rejected" onclick="chip(this,'rejected')">❌ Refusées</button>
 </div>
 
+{% if sup_reqs %}
+<div class="card" style="padding:0;margin-bottom:16px">
+  <div style="padding:12px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
+    <b>📩 Requêtes clients &amp; Demandes de réabonnement ({{ sup_reqs|length }})</b>
+    <span class="m" style="font-size:12px">Depuis Mon Espace dans l'app</span>
+  </div>
+  <table>
+    <thead><tr><th>Client / HWID</th><th>Type &amp; Destinataire</th><th>Message</th><th>Date</th></tr></thead>
+    <tbody>
+      {% for rq in sup_reqs %}
+      <tr>
+        <td><b>{{ rq.sender_name }}</b><div class="m mono" style="font-size:11px">{{ rq.hwid }}</div></td>
+        <td>
+          {% if rq.req_type == 'renewal' %}<span class="badge b-warn">🔄 Réabonnement{% if rq.config_id %} #{{ rq.config_id }}{% endif %}</span>{% else %}<span class="badge">💬 Requête</span>{% endif %}
+          <div class="m" style="margin-top:3px">{{ rq.target_name }}</div>
+        </td>
+        <td style="max-width:340px">{{ rq.message }}</td>
+        <td class="m">{{ rq.created|cmr }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 <div class="card" style="padding:0">
   <table>
     <thead>

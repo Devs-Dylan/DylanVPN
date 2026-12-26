@@ -935,20 +935,48 @@ def is_shared(r):
     return not (r["hwid"] or "").strip()
 
 
-def get_cfg(cid, hwid):
+def _linked_android_for_pc(pc_hwid, platform=""):
+    """Si l'appareil est un PC (Windows/Linux) lié à un compte Android, retourne le HWID Android propriétaire."""
+    if device_kind(platform) != "desktop":
+        return ""
+    try:
+        row = query_one(
+            "SELECT android_hwid FROM user_accounts WHERE linked_pc_hwid=%s AND android_hwid<>'' LIMIT 1",
+            ((pc_hwid or "").strip().upper(),),
+        )
+        return (row["android_hwid"] or "").strip().upper() if row else ""
+    except Exception:
+        return ""
+
+
+def _resolve_owner_hwids(hwid, platform=""):
+    hw = (hwid or "").strip().upper()
+    out = [hw] if hw else []
+    linked = _linked_android_for_pc(hw, platform)
+    if linked and linked not in out:
+        out.append(linked)
+    return out
+
+
+def get_cfg(cid, hwid, platform=""):
     r = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
     if not r:
         return None
     if r["is_broadcast"]:
         return r
+    owners = _resolve_owner_hwids(hwid, platform)
     gid = r["group_id"] if "group_id" in r.keys() else None
     if gid:
-        ok = query_one("SELECT 1 FROM group_members WHERE group_id=%s AND hwid=%s", (gid, hwid))
-        return r if ok else None
+        for oh in owners:
+            if query_one("SELECT 1 FROM group_members WHERE group_id=%s AND hwid=%s", (gid, oh)):
+                return r
+        return None
     if is_shared(r):
-        ok = query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, hwid))
-        return r if ok else None
-    return r if r["hwid"] == hwid else None
+        for oh in owners:
+            if query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND hwid=%s", (cid, oh)):
+                return r
+        return None
+    return r if r["hwid"] in owners else None
 
 
 def dj(d):
@@ -1957,14 +1985,25 @@ def get_assigned_configs(hwid, rebase_all=False, rebase_cids=None, platform=""):
     _ensure_config_admin_col()
     hw = (hwid or "").strip().upper()
     rebase_set = set(int(x) for x in (rebase_cids or []) if x)
-    rows = query_all(
-        "SELECT DISTINCT c.* FROM configs c "
-        "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
-        "LEFT JOIN config_devices cd ON cd.config_id = c.id AND cd.hwid = %s "
-        "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL OR cd.hwid IS NOT NULL "
-        "ORDER BY c.is_broadcast ASC, c.id DESC",
-        (hw, hw, hw),
-    )
+    owners = _resolve_owner_hwids(hw, platform)
+    if len(owners) > 1:
+        rows = query_all(
+            "SELECT DISTINCT c.* FROM configs c "
+            "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid IN (%s, %s) "
+            "LEFT JOIN config_devices cd ON cd.config_id = c.id AND cd.hwid IN (%s, %s) "
+            "WHERE c.hwid IN (%s, %s) OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL OR cd.hwid IS NOT NULL "
+            "ORDER BY c.is_broadcast ASC, c.id DESC",
+            (owners[0], owners[1], owners[0], owners[1], owners[0], owners[1]),
+        )
+    else:
+        rows = query_all(
+            "SELECT DISTINCT c.* FROM configs c "
+            "LEFT JOIN group_members gm ON gm.group_id = c.group_id AND gm.hwid = %s "
+            "LEFT JOIN config_devices cd ON cd.config_id = c.id AND cd.hwid = %s "
+            "WHERE c.hwid=%s OR c.is_broadcast=TRUE OR gm.hwid IS NOT NULL OR cd.hwid IS NOT NULL "
+            "ORDER BY c.is_broadcast ASC, c.id DESC",
+            (hw, hw, hw),
+        )
     out = []
     did_rebase = False
     now_t = int(time.time())
@@ -2187,6 +2226,12 @@ def api_hello():
     if blk:
         return blk
     plat = (j.get("platform") or "").strip().lower()
+    if plat:
+        try:
+            db().execute("UPDATE devices SET platform=%s WHERE hwid=%s", (plat[:20], hwid))
+            db().commit()
+        except Exception:
+            pass
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
     force_disc = bool(upd and upd.get("must_update"))
@@ -2225,18 +2270,29 @@ def api_redeem():
     if blk:
         return blk
 
-    norm = re.sub(r"[^A-Z0-9]", "", code)
+    # Durcissement réception code : extrait automatiquement BLK-USER-XXXX-XXXX-XXXX ou 9 chiffres même collés dans un message WhatsApp
+    code_clean = code.replace("–", "-").replace("—", "-").replace("−", "-")
+    m_blk = re.search(r"BLK[\s\-]*USER[\s\-]*([A-Z0-9]{4})[\s\-]*([A-Z0-9]{4})[\s\-]*([A-Z0-9]{4})", code_clean)
+    norm = re.sub(r"[^A-Z0-9]", "", code_clean)
     prefix_norm = re.sub(r"[^A-Z0-9]", "", CODE_PREFIX.upper())
     lookup = None
-    if len(norm) == 9 and norm.isdigit():
+    if m_blk:
+        lookup = f"{CODE_PREFIX}{m_blk.group(1)}-{m_blk.group(2)}-{m_blk.group(3)}"
+    elif len(norm) == 9 and norm.isdigit():
         lookup = norm
     elif norm.startswith(prefix_norm) and len(norm) == len(prefix_norm) + 12:
         tail = norm[len(prefix_norm):]
         lookup = f"{CODE_PREFIX}{tail[0:4]}-{tail[4:8]}-{tail[8:12]}"
+    else:
+        m_9 = re.search(r"\b(\d{9})\b", code_clean)
+        if m_9:
+            lookup = m_9.group(1)
 
     if lookup:
         r = query_one("SELECT * FROM configs WHERE code9=%s", (lookup,))
-        if r and not is_shared(r) and r["hwid"] != hwid:
+        plat_r = (j.get("platform") or "").strip().lower()
+        owners_r = _resolve_owner_hwids(hwid, plat_r)
+        if r and not is_shared(r) and r["hwid"] not in owners_r:
             r = None
         if not r:
             return jsonify(ok=False, error="Code invalide ou non destiné à cet appareil"), 400
@@ -2560,7 +2616,7 @@ def api_sync():
     active_blocked_reason = ""
     did_sync_rebase = False
     for c in eval_cids:
-        r = get_cfg(c, hwid)
+        r = get_cfg(c, hwid, platform=plat_in)
         st = cstatus(r) if r else "deleted"
         u_val = 0
         qv = None
@@ -2658,6 +2714,12 @@ def api_sync():
     if did_sync_rebase:
         db().commit()
     plat = (j.get("platform") or "").strip().lower()
+    if plat:
+        try:
+            db().execute("UPDATE devices SET platform=%s WHERE hwid=%s", (plat[:20], hwid))
+            db().commit()
+        except Exception:
+            pass
     ver = (j.get("version") or "").strip()
     upd = get_update_info(plat, ver) if plat else None
     if upd and upd.get("must_update"):
@@ -7330,6 +7392,262 @@ def api_speedtest():
     }
 
 
+# ---------------------------------------------------------------------------
+# Comptes Utilisateurs (Inscription site -> Code d'accès Android -> HWID fixe -> Lien PC -> Mon Espace)
+# ---------------------------------------------------------------------------
+def _cors_json(payload, status=200):
+    resp = jsonify(payload)
+    resp.status_code = status
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Methods"] = "GET,POST,OPTIONS"
+    return resp
+
+
+def _gen_access_code():
+    for _ in range(20):
+        c = "DV-" + "".join(secrets.choice(CODE_ALPHA) for _ in range(4)) + "-" + "".join(secrets.choice(CODE_ALPHA) for _ in range(4))
+        if not query_one("SELECT 1 FROM user_accounts WHERE access_code=%s", (c,)):
+            return c
+    return "DV-" + secrets.token_hex(4).upper()
+
+
+def _gen_promo_code():
+    for _ in range(30):
+        p = "".join(secrets.choice(CODE_ALPHA) for _ in range(5))
+        if not query_one("SELECT 1 FROM user_accounts WHERE promo_code=%s", (p,)) and not query_one("SELECT 1 FROM devices WHERE UPPER(promo)=%s", (p,)):
+            return p
+    return secrets.token_hex(3).upper()[:5]
+
+
+def _invite_url_for(promo):
+    base_url_s = (get_setting("referral_site_url", "") or "https://vpn.devs-dylan.site:8443/").strip()
+    sep = "&" if "?" in base_url_s else "?"
+    return f"{base_url_s}{sep}ref={promo}"
+
+
+@app.route("/api/account/register", methods=["POST", "OPTIONS"])
+def api_account_register():
+    if request.method == "OPTIONS":
+        return _cors_json({"ok": True}, 200)
+    j = request.get_json(silent=True) or {}
+    if limited("accreg:" + ip(), 12):
+        return _cors_json({"ok": False, "error": "Trop de tentatives, patientez une minute."}, 429)
+    full_name = (j.get("full_name") or "").strip()[:80]
+    phone_raw = (j.get("phone") or "").strip()
+    phone = re.sub(r"[^0-9]", "", phone_raw)[:20]
+    ref_promo = re.sub(r"[^A-Z0-9]", "", (j.get("ref_promo") or "").strip().upper())[:12]
+    if len(full_name) < 2 or len(phone) < 8:
+        return _cors_json({"ok": False, "error": "Indiquez votre nom complet et votre numéro WhatsApp (min 8 chiffres)."}, 400)
+
+    existing = query_one("SELECT * FROM user_accounts WHERE phone=%s", (phone,))
+    if existing:
+        return _cors_json({
+            "ok": True,
+            "existing": True,
+            "full_name": existing["full_name"],
+            "access_code": existing["access_code"],
+            "promo_code": existing["promo_code"],
+            "invite_url": _invite_url_for(existing["promo_code"]),
+            "message": "Compte déjà inscrit ! Voici votre code d'accès personnel pour l'application Android.",
+        })
+
+    ref_id = 0
+    if ref_promo:
+        ra = query_one("SELECT id FROM user_accounts WHERE UPPER(promo_code)=%s LIMIT 1", (ref_promo,))
+        if ra:
+            ref_id = int(ra["id"])
+
+    acode = _gen_access_code()
+    pcode = _gen_promo_code()
+    db().execute(
+        "INSERT INTO user_accounts(full_name,phone,access_code,android_hwid,linked_pc_hwid,promo_code,referred_by_id,created) "
+        "VALUES(%s,%s,%s,'','',%s,%s,%s)",
+        (full_name, phone, acode, pcode, ref_id, now()),
+    )
+    audit("Compte inscrit", full_name, f"Tel={phone} · Code={acode} · Promo={pcode}" + (f" · Parrain={ref_promo}" if ref_promo else ""))
+    db().commit()
+    return _cors_json({
+        "ok": True,
+        "existing": False,
+        "full_name": full_name,
+        "access_code": acode,
+        "promo_code": pcode,
+        "invite_url": _invite_url_for(pcode),
+        "message": "Inscription réussie ! Saisissez ce code dans l'application Android pour vous connecter.",
+    })
+
+
+@app.post("/api/account/login")
+def api_account_login():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    raw_code = (j.get("access_code") or "").strip().upper().replace("–", "-").replace("—", "-")
+    norm = re.sub(r"[^A-Z0-9]", "", raw_code)
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("acclog:" + hwid, 15):
+        return jsonify(ok=False, error="Trop d'essais, patientez une minute."), 429
+    if norm.startswith("DV") and len(norm) == 10:
+        acode = f"DV-{norm[2:6]}-{norm[6:10]}"
+    else:
+        acode = raw_code
+    acc = query_one("SELECT * FROM user_accounts WHERE UPPER(access_code)=%s", (acode,))
+    if not acc:
+        return jsonify(ok=False, error="Code d'accès invalide. Inscrivez-vous sur le site officiel pour obtenir votre code."), 404
+
+    cur_hw = (acc["android_hwid"] or "").strip().upper()
+    if cur_hw and cur_hw != hwid:
+        return jsonify(ok=False, error="Ce compte est déjà verrouillé sur un autre téléphone Android (HWID fixe)."), 403
+
+    d = device(hwid)
+    if not cur_hw:
+        # Vérifier que ce HWID n'est pas déjà lié à un autre compte
+        other = query_one("SELECT id FROM user_accounts WHERE android_hwid=%s AND id<>%s", (hwid, acc["id"]))
+        if other:
+            return jsonify(ok=False, error="Cet appareil Android est déjà connecté à un autre compte."), 403
+        db().execute("UPDATE user_accounts SET android_hwid=%s WHERE id=%s", (hwid, acc["id"]))
+        # Synchroniser promo_code + referred_by + note sur devices
+        ref_hwid = ""
+        if int(acc["referred_by_id"] or 0) > 0:
+            r_acc = query_one("SELECT android_hwid FROM user_accounts WHERE id=%s", (int(acc["referred_by_id"]),))
+            if r_acc and (r_acc["android_hwid"] or "").strip():
+                ref_hwid = r_acc["android_hwid"].strip().upper()
+        db().execute(
+            "UPDATE devices SET promo=%s, platform='android', note=CASE WHEN COALESCE(note,'')='' THEN %s ELSE note END, "
+            "referred_by=CASE WHEN COALESCE(referred_by,'')='' AND %s<>'' AND %s<>%s THEN %s ELSE referred_by END WHERE hwid=%s",
+            (acc["promo_code"], acc["full_name"], ref_hwid, ref_hwid, hwid, ref_hwid, hwid),
+        )
+        audit("Connexion compte Android", acc["full_name"], f"HWID={hwid} · Code={acc['access_code']}")
+        db().commit()
+
+    return jsonify(
+        ok=True,
+        account={
+            "id": acc["id"],
+            "full_name": acc["full_name"],
+            "phone": acc["phone"],
+            "access_code": acc["access_code"],
+            "promo_code": acc["promo_code"],
+            "invite_url": _invite_url_for(acc["promo_code"]),
+            "android_hwid": hwid,
+            "linked_pc_hwid": acc["linked_pc_hwid"] or "",
+        },
+    )
+
+
+@app.get("/api/account/me")
+def api_account_me():
+    hwid = (request.args.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    acc = query_one("SELECT * FROM user_accounts WHERE android_hwid=%s LIMIT 1", (hwid,))
+    recipients = [{"type": "superadmin", "id": 0, "name": f"👑 Super Admin ({ADMIN_USER})"}]
+    try:
+        for a in query_all("SELECT id, username, display_name FROM admins WHERE enabled=TRUE ORDER BY id ASC"):
+            recipients.append({"type": "admin", "id": int(a["id"]), "name": f"🛡️ Admin · {a['display_name'] or a['username']}"})
+        for r in query_all("SELECT id, username, display_name FROM resellers WHERE enabled=TRUE ORDER BY id ASC LIMIT 50"):
+            recipients.append({"type": "reseller", "id": int(r["id"]), "name": f"🤝 Revendeur · {r['display_name'] or r['username']}"})
+    except Exception:
+        pass
+    my_reqs = []
+    try:
+        my_reqs = [dict(x) for x in query_all("SELECT id, target_name, req_type, config_id, message, status, created FROM support_requests WHERE hwid=%s ORDER BY id DESC LIMIT 10", (hwid,))]
+    except Exception:
+        pass
+    if not acc:
+        return jsonify(ok=True, logged_in=False, account=None, recipients=recipients, my_requests=my_reqs)
+    return jsonify(
+        ok=True,
+        logged_in=True,
+        account={
+            "id": acc["id"],
+            "full_name": acc["full_name"],
+            "phone": acc["phone"],
+            "access_code": acc["access_code"],
+            "promo_code": acc["promo_code"],
+            "invite_url": _invite_url_for(acc["promo_code"]),
+            "android_hwid": acc["android_hwid"],
+            "linked_pc_hwid": acc["linked_pc_hwid"] or "",
+        },
+        recipients=recipients,
+        my_requests=my_reqs,
+    )
+
+
+@app.post("/api/account/link-pc")
+def api_account_link_pc():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    pc_hwid = (j.get("pc_hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID Android invalide"), 400
+    acc = query_one("SELECT * FROM user_accounts WHERE android_hwid=%s LIMIT 1", (hwid,))
+    if not acc:
+        return jsonify(ok=False, error="Connectez d'abord votre compte Android."), 403
+    if not pc_hwid:
+        db().execute("UPDATE user_accounts SET linked_pc_hwid='' WHERE id=%s", (acc["id"],))
+        audit("PC dissocié", acc["full_name"], f"Android={hwid}")
+        db().commit()
+        return jsonify(ok=True, linked_pc_hwid="", message="Ordinateur dissocié.")
+    if not HWID_RE.match(pc_hwid):
+        return jsonify(ok=False, error="Format HWID ordinateur invalide (ex: XXXX-XXXX-XXXX-XXXX)."), 400
+    if pc_hwid == hwid:
+        return jsonify(ok=False, error="Vous ne pouvez pas lier votre propre téléphone Android."), 400
+    # Vérifier que ce HWID n'appartient PAS à un téléphone Android !
+    dev_pc = query_one("SELECT platform FROM devices WHERE hwid=%s", (pc_hwid,))
+    if dev_pc and (dev_pc["platform"] or "").strip().lower() in ("android", "mobile", "ios"):
+        return jsonify(ok=False, error="Refusé : cet HWID appartient à un téléphone Android ! Seul un ordinateur (Windows / Linux) peut être associé."), 400
+    if query_one("SELECT 1 FROM user_accounts WHERE android_hwid=%s", (pc_hwid,)):
+        return jsonify(ok=False, error="Refusé : cet HWID est déjà un téléphone Android enregistré."), 400
+    db().execute("UPDATE user_accounts SET linked_pc_hwid=%s WHERE id=%s", (pc_hwid, acc["id"]))
+    audit("PC lié au compte", acc["full_name"], f"Android={hwid} -> PC={pc_hwid}")
+    db().commit()
+    return jsonify(ok=True, linked_pc_hwid=pc_hwid, message=f"Ordinateur {pc_hwid} associé ! Cliquez sur Synchroniser sur votre PC pour voir vos configs.")
+
+
+@app.post("/api/account/request")
+def api_account_request():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("supreq:" + hwid, 8):
+        return jsonify(ok=False, error="Trop de requêtes, patientez une minute."), 429
+    acc = query_one("SELECT * FROM user_accounts WHERE android_hwid=%s LIMIT 1", (hwid,))
+    target_type = (j.get("target_type") or "superadmin").strip().lower()
+    if target_type not in ("superadmin", "admin", "reseller"):
+        target_type = "superadmin"
+    target_id = parse_int(j.get("target_id"), 0)
+    req_type = (j.get("req_type") or "message").strip().lower()
+    if req_type not in ("message", "renewal"):
+        req_type = "message"
+    config_id = parse_int(j.get("config_id"), 0)
+    msg = (j.get("message") or "").strip()[:500]
+    if len(msg) < 3:
+        return jsonify(ok=False, error="Écrivez un message (minimum 3 caractères)."), 400
+
+    tname = f"Super Admin ({ADMIN_USER})"
+    if target_type == "admin" and target_id > 0:
+        a = query_one("SELECT username, display_name FROM admins WHERE id=%s", (target_id,))
+        if a:
+            tname = f"Admin {a['display_name'] or a['username']}"
+    elif target_type == "reseller" and target_id > 0:
+        r = query_one("SELECT username, display_name FROM resellers WHERE id=%s", (target_id,))
+        if r:
+            tname = f"Revendeur {r['display_name'] or r['username']}"
+
+    sname = (acc["full_name"] if acc else "") or hwid
+    db().execute(
+        "INSERT INTO support_requests(hwid,account_id,sender_name,target_type,target_id,target_name,req_type,config_id,message,status,created) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'open',%s)",
+        (hwid, int(acc["id"]) if acc else 0, sname, target_type, target_id, tname, req_type, config_id, msg, now()),
+    )
+    audit("Requête client" if req_type == "message" else "Demande réabonnement", sname, f"Pour {tname} · {msg[:100]}")
+    db().commit()
+    return jsonify(ok=True, message=f"Requête envoyée à {tname} ✓")
+
+
 @app.get("/api/plans")
 def api_plans():
     rows = query_all("SELECT * FROM plans WHERE enabled=TRUE ORDER BY id ASC")
@@ -7522,7 +7840,12 @@ def orders():
         "LEFT JOIN devices refd ON refd.hwid=d.referred_by "
         "ORDER BY CASE WHEN o.status='pending' THEN 0 ELSE 1 END, o.id DESC LIMIT 200"
     )
-    return render_template("orders.html", rows=rows, pay=get_payment_settings())
+    sup_reqs = []
+    try:
+        sup_reqs = query_all("SELECT * FROM support_requests ORDER BY id DESC LIMIT 50")
+    except Exception:
+        sup_reqs = []
+    return render_template("orders.html", rows=rows, pay=get_payment_settings(), sup_reqs=sup_reqs)
 
 
 if __name__ == "__main__":

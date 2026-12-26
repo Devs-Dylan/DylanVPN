@@ -310,6 +310,7 @@
         </div>
       </a>
       <nav class="nav-links">
+        <a href="#inscription">Inscription</a>
         <a href="#telecharger">Télécharger</a>
         <a href="#architecture">Architecture</a>
         <a href="#installation">Installation</a>
@@ -361,6 +362,39 @@
       </div>
     </section>
     {% endif %}
+
+    <section class="section" id="inscription" style="padding-top:36px">
+      <div class="sec-head reveal">
+        <span class="sec-kicker">00 · Compte Android &amp; Parrainage</span>
+        <h2>Inscrivez-vous pour obtenir votre code d'accès</h2>
+        <p>Obligatoire pour la version Android : créez votre compte gratuit en 10 secondes et recevez immédiatement votre code d'accès personnel (HWID fixe) + votre code parrain.</p>
+      </div>
+      <div class="dl-card reveal" style="max-width:680px">
+        <div id="reg-form-wrap">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+            <input id="reg-name" placeholder="Votre nom complet *" maxlength="80" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+            <input id="reg-phone" type="tel" placeholder="Numéro WhatsApp * (ex: 699...)" maxlength="24" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center">
+            <input id="reg-ref" value="{{ ref_code or '' }}" placeholder="Code promo parrain (optionnel)" maxlength="12" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fde047;font-family:'JetBrains Mono',monospace;font-size:14.5px;text-transform:uppercase;letter-spacing:2px;outline:none">
+            <button type="button" id="reg-btn" class="cta-main" style="padding:13px 22px;font-size:14px" onclick="registerAccount()">Obtenir mon code</button>
+          </div>
+          <div id="reg-err" style="display:none;color:#f87171;font-size:13px;margin-top:10px"></div>
+        </div>
+        <div id="reg-ok-wrap" style="display:none">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:1.4px;text-transform:uppercase;color:#4ade80;font-weight:700">Compte prêt · Code d'accès Android</div>
+          <div id="reg-ok-msg" style="font-size:14px;color:#d4d5e2;margin:6px 0 12px"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;background:rgba(5,5,8,.82);border:1px solid rgba(249,115,22,.45);margin-bottom:12px">
+            <div>
+              <div style="font-size:11.5px;color:var(--mut)">Votre code d'accès à saisir dans l'app Android :</div>
+              <b id="reg-acode" style="font-family:'JetBrains Mono',monospace;font-size:24px;letter-spacing:3px;color:#fde047"></b>
+            </div>
+            <button type="button" class="ref-btn" id="reg-cp-btn" onclick="copyAccessCode()">Copier le code</button>
+          </div>
+          <div style="font-size:13px;color:var(--mut)">Votre code promo parrain : <b id="reg-pcode" style="color:#c084fc;font-family:'JetBrains Mono',monospace"></b></div>
+        </div>
+      </div>
+    </section>
 
     <section class="section" id="telecharger">
       <div class="sec-head reveal">
@@ -539,7 +573,7 @@
       }
     })();
 
-    /* 2. Copy referral code */
+    /* 2. Copy referral code & Account registration */
     function copyRefCode(){
       var el = document.getElementById('ref-code-val');
       if(!el) return;
@@ -551,6 +585,53 @@
           setTimeout(function(){ b.textContent = 'Copier le code'; }, 2000);
         });
       }
+    }
+    function copyAccessCode(){
+      var el = document.getElementById('reg-acode');
+      if(!el) return;
+      var c = el.textContent.trim();
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(c).then(function(){
+          var b = document.getElementById('reg-cp-btn');
+          b.textContent = 'Copié ✓';
+          setTimeout(function(){ b.textContent = 'Copier le code'; }, 2000);
+        });
+      }
+    }
+    function registerAccount(){
+      var name = (document.getElementById('reg-name').value || '').trim();
+      var phone = (document.getElementById('reg-phone').value || '').trim();
+      var ref = (document.getElementById('reg-ref').value || '').trim().toUpperCase();
+      var err = document.getElementById('reg-err');
+      var btn = document.getElementById('reg-btn');
+      err.style.display = 'none';
+      if(name.length < 2 || phone.replace(/[^0-9]/g,'').length < 8){
+        err.textContent = 'Veuillez saisir votre nom complet et votre numéro WhatsApp (min 8 chiffres).';
+        err.style.display = 'block';
+        return;
+      }
+      btn.disabled = true; btn.textContent = 'Création…';
+      fetch('https://devs-vpn-panel.vercel.app/api/account/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ full_name: name, phone: phone, ref_promo: ref })
+      }).then(function(r){ return r.json(); }).then(function(d){
+        btn.disabled = false; btn.textContent = 'Obtenir mon code';
+        if(!d || !d.ok){
+          err.textContent = (d && d.error) || 'Impossible de créer le compte.';
+          err.style.display = 'block';
+          return;
+        }
+        document.getElementById('reg-form-wrap').style.display = 'none';
+        document.getElementById('reg-ok-wrap').style.display = 'block';
+        document.getElementById('reg-ok-msg').textContent = d.message || 'Compte prêt !';
+        document.getElementById('reg-acode').textContent = d.access_code || '';
+        document.getElementById('reg-pcode').textContent = d.promo_code || '';
+      }).catch(function(){
+        btn.disabled = false; btn.textContent = 'Obtenir mon code';
+        err.textContent = 'Erreur réseau — vérifiez votre connexion et réessayez.';
+        err.style.display = 'block';
+      });
     }
 
     /* 3. Scroll reveal */
