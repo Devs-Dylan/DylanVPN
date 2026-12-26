@@ -7287,6 +7287,59 @@ def get_payment_settings():
     }
 
 
+def _get_referrals_for_hwid(hwid):
+    hw = (hwid or "").strip().upper()
+    out = []
+    seen = set()
+    # 1. Devices referred_by hw
+    for r in query_all(
+        "SELECT d.hwid, d.note, d.created, "
+        "(SELECT COUNT(*) FROM orders o WHERE o.hwid=d.hwid AND o.status='approved') AS paid_cnt "
+        "FROM devices d WHERE d.referred_by=%s ORDER BY d.created DESC LIMIT 100",
+        (hw,),
+    ):
+        rhw = (r["hwid"] or "").strip().upper()
+        if not rhw or rhw in seen:
+            continue
+        seen.add(rhw)
+        out.append({
+            "name": (r["note"] or "").strip() or (rhw[:4] + "••••" + rhw[-4:]),
+            "hwid_short": rhw[:4] + "…" + rhw[-4:],
+            "created": r["created"] or "",
+            "paid": int(r["paid_cnt"] or 0) > 0,
+            "bonus_mb": 250,
+        })
+    # 2. User accounts referred_by_id = my account id (even before Android login!)
+    try:
+        my_acc = query_one("SELECT id FROM user_accounts WHERE android_hwid=%s LIMIT 1", (hw,))
+        if my_acc:
+            for a in query_all(
+                "SELECT full_name, phone, android_hwid, created FROM user_accounts WHERE referred_by_id=%s ORDER BY id DESC LIMIT 100",
+                (int(my_acc["id"]),),
+            ):
+                ahw = (a["android_hwid"] or "").strip().upper()
+                if ahw and ahw in seen:
+                    continue
+                key = ahw or ("tel:" + (a["phone"] or ""))
+                if key in seen:
+                    continue
+                seen.add(key)
+                paid_flag = False
+                if ahw:
+                    pc = query_one("SELECT COUNT(*) AS c FROM orders WHERE hwid=%s AND status='approved'", (ahw,))
+                    paid_flag = int((pc["c"] if pc else 0) or 0) > 0
+                out.append({
+                    "name": (a["full_name"] or "").strip() or "Filleul",
+                    "hwid_short": (ahw[:4] + "…" + ahw[-4:]) if ahw else "Inscrit",
+                    "created": a["created"] or "",
+                    "paid": paid_flag,
+                    "bonus_mb": 250,
+                })
+    except Exception:
+        pass
+    return out
+
+
 @app.get("/api/referral/status")
 def api_referral_status():
     hwid = (request.args.get("hwid") or "").strip().upper()
@@ -7298,19 +7351,34 @@ def api_referral_status():
     if ref_hwid:
         rd = query_one("SELECT promo FROM devices WHERE hwid=%s", (ref_hwid,))
         ref_promo = (rd["promo"] if rd else "") or ""
-    c_all = query_one("SELECT COUNT(*) AS c FROM devices WHERE referred_by=%s", (hwid,))
-    c_paid = query_one(
-        "SELECT COUNT(*) AS c FROM orders o JOIN devices d ON d.hwid=o.hwid WHERE d.referred_by=%s AND o.status='approved'",
-        (hwid,),
-    )
-    refs_cnt = int((c_all["c"] if c_all else 0) or 0)
-    paid_cnt = int((c_paid["c"] if c_paid else 0) or 0)
+    referrals = _get_referrals_for_hwid(hwid)
+    refs_cnt = len(referrals)
+    paid_cnt = sum(1 for x in referrals if x["paid"])
+    per_ref_mb = 250
+    total_ref_mb = refs_cnt * per_ref_mb
     bonus_gb = _get_referral_bonus_gb()
     base_url = (get_setting("referral_site_url", "") or "").strip()
     if not base_url:
         base_url = request.url_root.rstrip("/") + "/telecharger"
     sep = "&" if "?" in base_url else "?"
     invite_url = f"{base_url}{sep}ref={d['promo']}"
+
+    bcfg = query_one(
+        "SELECT id, gb, used, expires, state FROM configs "
+        "WHERE hwid=%s AND revoked=FALSE AND plan_name LIKE 'Bonus Parrainage%%' ORDER BY id DESC LIMIT 1",
+        (hwid,),
+    )
+    bcfg_info = None
+    if bcfg:
+        bcfg_info = {
+            "cid": int(bcfg["id"]),
+            "gb": round(float(bcfg["gb"] or 0), 3),
+            "mb": int(round(float(bcfg["gb"] or 0) * 1024)),
+            "used_mb": int(round(int(bcfg["used"] or 0) / (1024 * 1024))),
+            "expires": bcfg["expires"] or "",
+            "state": cstatus(bcfg),
+        }
+
     return jsonify(
         ok=True,
         hwid=hwid,
@@ -7319,10 +7387,65 @@ def api_referral_status():
         referred_by=ref_hwid,
         referred_by_promo=ref_promo,
         bonus_gb=bonus_gb,
+        per_referral_mb=per_ref_mb,
         referrals_count=refs_cnt,
         paid_referrals_count=paid_cnt,
-        total_bonus_gb=round(paid_cnt * bonus_gb, 2),
+        total_referral_mb=total_ref_mb,
+        total_bonus_gb=round((total_ref_mb / 1024.0) + (paid_cnt * bonus_gb), 2),
+        referrals=referrals,
+        bonus_config=bcfg_info,
     )
+
+
+@app.post("/api/referral/claim-bonus")
+def api_referral_claim_bonus():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if not HWID_RE.match(hwid):
+        return jsonify(ok=False, error="HWID invalide"), 400
+    if limited("refclaim:" + hwid, 10):
+        return jsonify(ok=False, error="Trop de demandes, patientez une minute."), 429
+    device(hwid)
+    referrals = _get_referrals_for_hwid(hwid)
+    refs_cnt = len(referrals)
+    if refs_cnt <= 0:
+        return jsonify(ok=False, error="Invitez au moins 1 filleul pour activer votre Config Bonus (+250 Mo par filleul)."), 400
+
+    earned_mb = refs_cnt * 250
+    earned_gb = round(earned_mb / 1024.0, 3)
+    exp_s = calc_expires(30, 0, 0, 0)
+
+    bcfg = query_one(
+        "SELECT * FROM configs WHERE hwid=%s AND revoked=FALSE AND plan_name LIKE 'Bonus Parrainage%%' ORDER BY id DESC LIMIT 1",
+        (hwid,),
+    )
+    if bcfg:
+        cur_gb = float(bcfg["gb"] or 0)
+        new_gb = max(cur_gb, earned_gb)
+        db().execute(
+            "UPDATE configs SET gb=%s, expires=%s, state='actif', plan_name=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
+            (new_gb, exp_s, f"Bonus Parrainage ({int(round(new_gb * 1024))} Mo)", bcfg["id"]),
+        )
+        cid_out = int(bcfg["id"])
+        msg = f"Config Bonus mise à jour : {int(round(new_gb * 1024))} Mo ({refs_cnt} filleul{'s' if refs_cnt > 1 else ''}) !"
+    else:
+        top = pick_best_servers(limit=1, ensure_fresh=False)
+        srv = top[0] if top else None
+        if not srv:
+            return jsonify(ok=False, error="Aucun serveur actif disponible pour le moment."), 503
+        code_i = gen_code9()
+        db().execute(
+            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
+            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',0,%s)",
+            (hwid, srv["id"], srv["name"], now_sec(), exp_s, earned_gb, f"Bonus Parrainage ({earned_mb} Mo)", "🎁 Bonus Parrainage", code_i, secrets.token_urlsafe(16)),
+        )
+        row_new = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
+        cid_out = int(row_new["id"]) if row_new else 0
+        msg = f"Config Bonus Parrainage activée ({earned_mb} Mo pour {refs_cnt} filleul{'s' if refs_cnt > 1 else ''}) !"
+
+    audit("Activation Config Bonus", hwid, f"{refs_cnt} filleul(s) -> {earned_mb} Mo (cid #{cid_out})")
+    db().commit()
+    return jsonify(ok=True, config_id=cid_out, total_mb=earned_mb, bonus_gb=earned_gb, referrals_count=refs_cnt, message=msg)
 
 
 @app.post("/api/referral/apply")
