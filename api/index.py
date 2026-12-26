@@ -1691,10 +1691,15 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
     seed = f"{(hwid or '').strip().upper()}:{cid}" if hwid else str(cid or 0)
     ordered_srvs = []
     seen_ids = set()
+    s_vid = int((s["vps_id"] if s and "vps_id" in s.keys() else 1) or 1)
     def _car_ok(cand):
+        cc = _clean_carrier((cand["carrier"] if "carrier" in cand.keys() else "") or "all", allow_empty=False)
+        c_vid = int((cand["vps_id"] if "vps_id" in cand.keys() else 1) or 1)
+        # Empêcher une config Orange VPS #2 (DevsVpn2) d'embarquer les relais saturés du VPS #1
+        if s_vid == 2 and c_vid != 2 and cc != "mtn":
+            return False
         if eff_car == "all":
             return True
-        cc = _clean_carrier((cand["carrier"] if "carrier" in cand.keys() else "") or "all", allow_empty=False)
         return cc in ("all", eff_car)
     if s:
         ordered_srvs.append(s)
