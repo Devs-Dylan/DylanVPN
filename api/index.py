@@ -6375,6 +6375,12 @@ def resellers():
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
+        if f.get("del_req_id") and is_sup:
+            req_id = parse_int(f.get("del_req_id"), 0)
+            if req_id > 0:
+                db().execute("DELETE FROM reseller_requests WHERE id=%s", (req_id,))
+                db().commit()
+            return redirect(url_for("resellers"))
         if f.get("del"):
             rid = parse_int(f["del"], 0)
             if is_sup:
@@ -6480,9 +6486,16 @@ def resellers():
         edit_res = query_one("SELECT * FROM resellers WHERE id=%s", (edit_id,)) if is_sup else query_one("SELECT * FROM resellers WHERE id=%s AND admin_id=%s", (edit_id, cur_aid))
     else:
         edit_res = None
+    reseller_reqs = []
+    if is_sup:
+        try:
+            reseller_reqs = query_all("SELECT * FROM reseller_requests ORDER BY id DESC LIMIT 50")
+        except Exception:
+            reseller_reqs = []
     return render_template(
         "resellers.html",
         rows=rows, err=err, e=edit_res, all_admins=all_admins,
+        reseller_reqs=reseller_reqs,
         portal_url=base_url() + "reseller/login",
     )
 
@@ -7224,6 +7237,47 @@ def api_referral_apply():
         bonus_gb=bonus_gb,
         message=f"Code parrain {ref['promo']} validé ! Dès votre paiement, votre parrain recevra +{bonus_gb:g} Go de connexion.",
     )
+
+
+@app.post("/api/reseller-apply")
+def api_reseller_apply():
+    j = request.get_json(silent=True) or {}
+    hwid = (j.get("hwid") or "").strip().upper()
+    if limited("resreq:" + (hwid or ip()), 5):
+        return jsonify(ok=False, error="Trop de demandes, patientez une minute."), 429
+    name = (j.get("name") or "").strip()[:80]
+    whatsapp = (j.get("whatsapp") or "").strip()[:40]
+    city = (j.get("city") or "").strip()[:60]
+    note = (j.get("note") or "").strip()[:240]
+    if len(name) < 2 or len(whatsapp) < 6:
+        return jsonify(ok=False, error="Indiquez votre nom et votre numéro WhatsApp."), 400
+    try:
+        db().execute(
+            "INSERT INTO reseller_requests(hwid,name,whatsapp,city,note,status,created) VALUES(%s,%s,%s,%s,%s,'pending',%s)",
+            (hwid, name, whatsapp, city, note, now()),
+        )
+        audit("Demande revendeur", name, f"WA={whatsapp} · Ville={city} · HWID={hwid}")
+        db().commit()
+    except Exception as e:
+        return jsonify(ok=False, error=f"Erreur serveur : {e}"), 500
+    return jsonify(ok=True, message="Demande envoyée ! L'équipe Devs-Vpn vous contactera rapidement sur WhatsApp.")
+
+
+@app.get("/api/ping")
+def api_ping():
+    return jsonify(ok=True, ts=int(time.time() * 1000)), 200, {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+
+
+@app.get("/api/speedtest")
+def api_speedtest():
+    kb = parse_int(request.args.get("kb"), 1024, 64, 3072)
+    payload = b"D" * (kb * 1024)
+    return payload, 200, {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Access-Control-Allow-Origin": "*",
+        "Content-Length": str(len(payload)),
+    }
 
 
 @app.get("/api/plans")
