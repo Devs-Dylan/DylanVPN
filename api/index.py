@@ -4487,12 +4487,15 @@ def configs():
                 tok_i = secrets.token_urlsafe(16)
                 c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
                 base_lbl = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or (f"Groupe {group_name}" if group_name else ""))
-                label_i = (f"{base_lbl} · Orange" if (mtn_srv and base_lbl) else base_lbl)
-                eff_c_i = cfg_carrier or ("orange" if mtn_srv else "")
+                label_i = base_lbl
+                eff_c_i = "all" if mtn_srv else (cfg_carrier or "")
+                eff_plan_i = (f"{plan_name} · Orange+MTN" if plan_name else "Orange + Bonus MTN") if mtn_srv else plan_name
+                b_srv_id = mtn_srv["id"] if mtn_srv else (bs["id"] if bs else None)
+                b_srv_nm = mtn_srv["name"] if mtn_srv else (bs["name"] if bs else "")
                 db().execute(
                     "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
+                    (hwid, s["id"], s["name"], b_srv_id, b_srv_nm, now_sec(), exp_s, gb, down_m, up_m, eff_plan_i, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
                 )
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
@@ -4500,15 +4503,6 @@ def configs():
                 if v_uri_i:
                     new_vless_list.append((label_i or f"NPV #{cid_i}", v_uri_i))
                 created_codes.append((code_i, tok_i, v_uri_i))
-                if mtn_srv:
-                    code_m = gen_code9()
-                    tok_m = secrets.token_urlsafe(16)
-                    lbl_m = f"{base_lbl} · MTN" if base_lbl else "Bonus MTN"
-                    db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,admin_id,link_token) "
-                        "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s)",
-                        (hwid, mtn_srv["id"], mtn_srv["name"], now_sec(), exp_s, 1.0, down_m, up_m, plan_name or "Bonus MTN 1 Go", lbl_m, code_m, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, _aid_c, tok_m),
-                    )
             if hwid:
                 device(hwid)
             new = created_codes[0][0]
@@ -6579,7 +6573,7 @@ def resellers():
     if is_sup:
         rows = query_all(
             "SELECT r.*, a.username AS owner_username, a.display_name AS owner_display_name, "
-            "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
+            "(SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND LOWER(COALESCE(c.plan_name,''))!='bonus mtn 1 go' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r LEFT JOIN admins a ON a.id = r.admin_id "
             "WHERE COALESCE(r.vps_id, 1)=%s "
@@ -6589,7 +6583,7 @@ def resellers():
         all_admins = query_all("SELECT id, username, display_name FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (cur_vid_r,))
     else:
         rows = query_all(
-            "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
+            "SELECT r.*, (SELECT COUNT(*) FROM configs c WHERE c.reseller_id=r.id AND NOT c.revoked AND COALESCE(c.state,'actif')='actif' AND LOWER(COALESCE(c.plan_name,''))!='bonus mtn 1 go' AND (c.expires='' OR c.expires IS NULL OR c.expires > %s) AND (COALESCE(c.gb,0)<=0 OR COALESCE(c.used,0) < c.gb * 1073741824.0)) AS nb_codes, "
             "(SELECT COALESCE(SUM(used),0) FROM configs c WHERE c.reseller_id=r.id) AS clients_used "
             "FROM resellers r WHERE r.admin_id=%s AND COALESCE(r.vps_id, 1)=%s ORDER BY r.id DESC",
             (now_str_r, cur_aid, cur_vid_r),
@@ -6843,7 +6837,7 @@ def reseller_portal():
             qmode_in = (f.get("quota_mode") or "individual").strip().lower()
             qmode = "common" if (qmode_in == "common" and nusers > 1 and not npv_mode) else "individual"
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
-            cur_cnt = sum(1 for _rc in query_all("SELECT * FROM configs WHERE reseller_id=%s", (res["id"],)) if cstatus(_rc) == "actif")
+            cur_cnt = sum(1 for _rc in query_all("SELECT * FROM configs WHERE reseller_id=%s", (res["id"],)) if cstatus(_rc) == "actif" and (_rc["plan_name"] or "").strip().lower() != "bonus mtn 1 go")
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             cost_gb = (gb * qty) if qmode == "common" else (gb * nusers * qty)
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
@@ -6897,28 +6891,23 @@ def reseller_portal():
                     tok_i = secrets.token_urlsafe(16)
                     c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
                     base_c = f"{cname} #{idx+1}" if (cname and qty > 1) else (cname or res["display_name"])
-                    lbl_i = f"{base_c} · Orange" if (mtn_srv_r and base_c) else base_c
+                    lbl_i = base_c
+                    eff_car_i = "all" if mtn_srv_r else eff_car
+                    eff_plan_i = (f"{plan_lbl} · Orange+MTN" if plan_lbl else "Orange + Bonus MTN") if mtn_srv_r else plan_lbl
+                    b_id_i = mtn_srv_r["id"] if mtn_srv_r else (bsrv["id"] if bsrv else None)
+                    b_nm_i = mtn_srv_r["name"] if mtn_srv_r else (bsrv["name"] if bsrv else "")
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
                         "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (hwid_r, srv["id"], srv["name"], bsrv["id"] if bsrv else None, bsrv["name"] if bsrv else "", now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, nusers, qmode, eff_car, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
+                        (hwid_r, srv["id"], srv["name"], b_id_i, b_nm_i, now_sec(), exp_s, gb, eff_plan_i, lbl_i, code_i, nusers, qmode, eff_car_i, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
                     )
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0
                     v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}", relay_host=picked_relay_r) if c_uuid_i else ""
                     if v_uri:
                         new_vless_list.append((lbl_i or f"NPV #{cid_new}", v_uri))
-                    code_m = None
-                    if mtn_srv_r:
-                        code_m = gen_code9()
-                        tok_m = secrets.token_urlsafe(16)
-                        db().execute(
-                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,admin_id,reseller_id,link_token) "
-                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,'mtn','',%s,%s,%s)",
-                            (hwid_r, mtn_srv_r["id"], mtn_srv_r["name"], now_sec(), exp_s, 1.0, "Bonus MTN 1 Go", f"{base_c} · MTN", code_m, nusers, qmode, res_aid, res["id"], tok_m),
-                        )
                     if idx == 0:
-                        first_code, first_tok, first_vless, first_mtn = code_i, tok_i, v_uri or None, code_m
+                        first_code, first_tok, first_vless, first_mtn = code_i, tok_i, v_uri or None, None
                 if hwid_r:
                     device(hwid_r)
                 if cost_gb > 0:
@@ -6946,12 +6935,19 @@ def reseller_portal():
     rows = []
     for rr in raw_rows:
         rd = dict(rr)
+        _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn") and ((rd.get("plan_name") or "").strip().lower() == "bonus mtn 1 go")
+        if _is_mtn_cfg:
+            # Masquer les anciens doublons "Bonus MTN 1 Go" déjà inclus dans la config Orange+MTN associée
+            continue
+        if (rd.get("client") or "").endswith(" · Orange"):
+            rd["client"] = rd["client"][:-9]
+            if not (rd.get("plan_name") or "").strip():
+                rd["plan_name"] = "Orange + Bonus MTN"
         cu = (rd.get("client_uuid") or "").strip()
         sobj = srv_map_r.get(rd.get("server_id"))
         rd["is_vless_srv"] = bool(sobj and ((sobj["protocol"] if "protocol" in sobj.keys() else "") or "").lower() == "vless")
         rd["npv_vless_uri"] = build_npv_vless_uri(sobj, cu, cid=rd["id"], label=rd.get("client") or f"DevsVpn-NPV-{rd['id']}", relay_host=rd.get("relay_host") or "") if (cu and sobj) else ""
         c_ts_r = ts_of(rd.get("created"))
-        _is_mtn_cfg = ((rd.get("carrier") or "").strip().lower() == "mtn") and ((rd.get("plan_name") or "").strip().lower() == "bonus mtn 1 go")
         rd["cancel_rem_sec"] = 0
         _rd_qm = (rd.get("quota_mode") or "individual").strip().lower()
         _tot_gb_r = float(rd.get("gb") or 0) * (1 if _rd_qm == "common" else max(1, int(rd.get("max_users") or 1)))
