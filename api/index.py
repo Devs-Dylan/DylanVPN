@@ -2764,6 +2764,40 @@ def _validate_srv_relay(srv, raw_relay):
     return rh if allowed else ""
 
 
+def pick_balanced_relay(srv, extra_counts=None):
+    """Répartit automatiquement les clients sur le relai le moins chargé du serveur (équilibrage de charge)."""
+    if not srv:
+        return ""
+    relays = _srv_relay_hosts(srv)
+    if not relays:
+        return ""
+    if len(relays) == 1:
+        return relays[0]
+    counts = {r.lower(): 0 for r in relays}
+    try:
+        rows_c = query_all(
+            "SELECT LOWER(COALESCE(relay_host,'')) AS rh, COUNT(*) AS c FROM configs "
+            "WHERE server_id=%s AND NOT revoked AND COALESCE(state,'actif')='actif' AND COALESCE(relay_host,'')<>'' "
+            "GROUP BY LOWER(COALESCE(relay_host,''))",
+            (int(srv["id"]),),
+        )
+        for row_c in rows_c:
+            k = (row_c["rh"] or "").strip().lower()
+            if k in counts:
+                counts[k] = int(row_c["c"] or 0)
+    except Exception:
+        pass
+    if extra_counts:
+        for k, v in extra_counts.items():
+            kl = str(k or "").strip().lower()
+            if kl in counts:
+                counts[kl] += int(v or 0)
+    best_r = min(relays, key=lambda r: (counts.get(r.lower(), 0), relays.index(r)))
+    if extra_counts is not None:
+        extra_counts[best_r.lower()] = extra_counts.get(best_r.lower(), 0) + 1
+    return best_r
+
+
 @app.post("/api/vps/npv-sync")
 def api_vps_npv_sync():
     """Synchronisation bidirectionnelle ultra-rapide (delta hash + batch) avec le gardien Xray sur le VPS."""
@@ -4248,10 +4282,7 @@ def configs():
                         cu_e = ((cur_e["client_uuid"] if "client_uuid" in cur_e.keys() else "") or "").strip() or str(uuid.uuid4())
                         rh_e = _clean_relay_host((cur_e["relay_host"] if "relay_host" in cur_e.keys() else "") or "")
                         if not rh_e:
-                            try:
-                                rh_e = _clean_relay_host(rank_all_relays(force=False, server_id=int(srv_e["id"])).get("best") or "")
-                            except Exception:
-                                rh_e = ""
+                            rh_e = pick_balanced_relay(srv_e)
                         db().execute(
                             "UPDATE configs SET server_id=%s, server_name=%s, client_uuid=%s, relay_host=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
                             (srv_e["id"], srv_e["name"], cu_e, rh_e, cid_e),
@@ -4467,13 +4498,9 @@ def configs():
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
             npv_id_c = _clean_npv_id(f.get("npv_id") or "")
-            picked_relay = _validate_srv_relay(s, f.get("relay_host") or "")
-            if not picked_relay and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless":
-                try:
-                    rk_c = rank_all_relays(force=False, server_id=int(s["id"]))
-                    picked_relay = _clean_relay_host(rk_c.get("best") or "")
-                except Exception:
-                    picked_relay = ""
+            manual_relay_c = _validate_srv_relay(s, f.get("relay_host") or "")
+            relay_batch_c = {}
+            is_vless_c = ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless"
             include_mtn = bool(f.get("include_mtn"))
             s_car = _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False)
             mtn_srv = None
@@ -4485,6 +4512,7 @@ def configs():
                     (s_vid_c,),
                 )
             for idx in range(qty):
+                picked_relay = manual_relay_c or (pick_balanced_relay(s, relay_batch_c) if is_vless_c else "")
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
                 c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
@@ -6887,15 +6915,12 @@ def reseller_portal():
                     if mtn_srv_r and mtn_srv_r["id"] == srv["id"]:
                         mtn_srv_r = None
                 eff_car = "mtn" if carrier_mode == "mtn" else "orange"
-                picked_relay_r = _validate_srv_relay(srv, f.get("relay_host") or "")
-                if not picked_relay_r and ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless":
-                    try:
-                        rk_r = rank_all_relays(force=False, server_id=int(srv["id"]))
-                        picked_relay_r = _clean_relay_host(rk_r.get("best") or "")
-                    except Exception:
-                        picked_relay_r = ""
+                manual_relay_r = _validate_srv_relay(srv, f.get("relay_host") or "")
+                relay_batch_r = {}
+                is_vless_r = ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless"
                 first_code = first_tok = first_vless = first_mtn = None
                 for idx in range(qty):
+                    picked_relay_r = manual_relay_r or (pick_balanced_relay(srv, relay_batch_r) if is_vless_r else "")
                     code_i = gen_code9()
                     tok_i = secrets.token_urlsafe(16)
                     c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
