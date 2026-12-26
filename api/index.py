@@ -4384,7 +4384,9 @@ def configs():
                     v_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
                 top2 = v_pool[:2]
             else:
-                top2 = top_pool[:2]
+                # Toutes les nouvelles configs App (non-NPV) Orange vont prioritairement sur VPS #2 (DevsVpn2)
+                vps2_app = [x for x in top_pool if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == 2 and ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
+                top2 = (vps2_app + [x for x in top_pool if x not in vps2_app])[:2]
             if top2:
                 s = top2[0]
                 if len(top2) > 1:
@@ -6853,8 +6855,15 @@ def reseller_portal():
             elif carrier_mode == "mtn":
                 pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
             else:
+                # Toutes les nouvelles configs App (non-NPV) Orange vont prioritairement sur VPS #2 (DevsVpn2)
+                all_global_best = pick_best_servers(limit=20, ensure_fresh=True)
+                vps2_orange = [
+                    x for x in all_global_best
+                    if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == 2
+                    and ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"
+                ]
                 orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
-                pick_pool = orange_srvs or all_best
+                pick_pool = vps2_orange or orange_srvs or all_best
             srv = pick_pool[0] if pick_pool else None
             bsrv = pick_pool[1] if len(pick_pool) > 1 else None
             if hwid_r and not HWID_RE.match(hwid_r):
