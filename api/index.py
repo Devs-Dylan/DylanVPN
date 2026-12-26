@@ -7263,11 +7263,6 @@ def api_reseller_apply():
     return jsonify(ok=True, message="Demande envoyée ! L'équipe Devs-Vpn vous contactera rapidement sur WhatsApp.")
 
 
-@app.get("/api/ping")
-def api_ping():
-    return jsonify(ok=True, ts=int(time.time() * 1000)), 200, {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
-
-
 @app.get("/api/speedtest")
 def api_speedtest():
     kb = parse_int(request.args.get("kb"), 1024, 64, 3072)
