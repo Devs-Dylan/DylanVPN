@@ -7541,7 +7541,7 @@ def api_account_me():
     hwid = (request.args.get("hwid") or "").strip().upper()
     if not HWID_RE.match(hwid):
         return jsonify(ok=False, error="HWID invalide"), 400
-    acc = query_one("SELECT * FROM user_accounts WHERE android_hwid=%s LIMIT 1", (hwid,))
+    acc = query_one("SELECT * FROM user_accounts WHERE android_hwid=%s OR linked_pc_hwid=%s LIMIT 1", (hwid, hwid))
     recipients = [{"type": "superadmin", "id": 0, "name": f"👑 Super Admin ({ADMIN_USER})"}]
     try:
         for a in query_all("SELECT id, username, display_name FROM admins WHERE enabled=TRUE ORDER BY id ASC"):
