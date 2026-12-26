@@ -2388,6 +2388,49 @@ def api_ack_config():
     return jsonify(ok=True, acked=marked)
 
 
+def _maybe_reset_daily_quotas(hwid=None):
+    """Réinitialise à minuit (heure Cameroun) le quota des forfaits journaliers (ex: 1 Go/jour)."""
+    today_cmr = now()[:10]
+    try:
+        if hwid:
+            rows = query_all(
+                "SELECT id, daily_gb, expires FROM configs "
+                "WHERE hwid=%s AND revoked=FALSE AND COALESCE(daily_gb, 0) > 0 "
+                "AND COALESCE(daily_reset_day, '') <> %s",
+                (hwid, today_cmr),
+            )
+        else:
+            rows = query_all(
+                "SELECT id, daily_gb, expires FROM configs "
+                "WHERE revoked=FALSE AND COALESCE(daily_gb, 0) > 0 "
+                "AND COALESCE(daily_reset_day, '') <> %s",
+                (today_cmr,),
+            )
+        if not rows:
+            return
+        now_s = now_sec()
+        changed = False
+        for r in rows:
+            exp = (r["expires"] or "").strip()
+            if exp and exp <= now_s:
+                continue
+            dgb = float(r["daily_gb"] or 0)
+            if dgb <= 0:
+                continue
+            db().execute(
+                "UPDATE configs SET used=0, gb=%s, daily_reset_day=%s, "
+                "state=CASE WHEN state='quota' THEN 'actif' ELSE state END, "
+                "rev=COALESCE(rev, 1)+1 WHERE id=%s",
+                (dgb, today_cmr, r["id"]),
+            )
+            db().execute("UPDATE config_devices SET used=0, blob_base_used=0 WHERE config_id=%s", (r["id"],))
+            changed = True
+        if changed:
+            db().commit()
+    except Exception:
+        pass
+
+
 @app.post("/api/sync")
 def api_sync():
     j = request.get_json(silent=True) or {}
@@ -2396,6 +2439,7 @@ def api_sync():
         return jsonify(ok=False, error="HWID invalide"), 400
     if limited("y:" + hwid, 30):
         return jsonify(ok=False, error="Trop de requêtes"), 429
+    _maybe_reset_daily_quotas(hwid)
     d_sync = device(hwid)
     blk = device_block_response(d_sync)
     if blk:
@@ -4014,6 +4058,9 @@ def plans():
             dm = parse_int(f.get("duration_minutes"), 0, 0, 59)
             ds = parse_int(f.get("duration_seconds"), 0, 0, 59)
             gb = max(0.0, parse_float(f.get("gb"), 0.0))
+            daily_gb = max(0.0, parse_float(f.get("daily_gb"), 0.0))
+            if daily_gb > 0 and gb <= 0:
+                gb = daily_gb
             down_m = max(0.0, parse_float(f.get("down_mbps"), 0.0))
             up_m = max(0.0, parse_float(f.get("up_mbps"), 0.0))
             max_u = parse_int(f.get("max_users"), 1, 1, 500)
@@ -4032,32 +4079,32 @@ def plans():
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64='' WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
+                        "gb=%s,daily_gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64='' WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, daily_gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
                     )
                 elif img_b64:
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64=%s WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, pid),
+                        "gb=%s,daily_gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s,image_b64=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, daily_gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, pid),
                     )
                 else:
                     db().execute(
                         "UPDATE plans SET name=%s,price=%s,badge_color=%s,description=%s,"
                         "duration_days=%s,duration_hours=%s,duration_minutes=%s,duration_seconds=%s,"
-                        "gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s WHERE id=%s",
-                        (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
+                        "gb=%s,daily_gb=%s,down_mbps=%s,up_mbps=%s,max_users=%s,server_id=%s,protocols=%s,block_p2p=%s,carrier=%s WHERE id=%s",
+                        (name, price, color, desc, dd, dh, dm, ds, gb, daily_gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, pid),
                     )
                 audit("Forfait modifié", name)
             else:
                 db().execute(
                     "INSERT INTO plans(name,price,badge_color,description,duration_days,duration_hours,"
-                    "duration_minutes,duration_seconds,gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,carrier,image_b64,created) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (name, price, color, desc, dd, dh, dm, ds, gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, now()),
+                    "duration_minutes,duration_seconds,gb,daily_gb,down_mbps,up_mbps,max_users,server_id,protocols,block_p2p,carrier,image_b64,created) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (name, price, color, desc, dd, dh, dm, ds, gb, daily_gb, down_m, up_m, max_u, sid, protos, block_p2p, p_carrier, img_b64, now()),
                 )
-                audit("Forfait créé", name, f"{p_carrier.upper()} · {dd}j {dh}h {dm}m {ds}s · {gb} Go · {down_m}/{up_m} Mbps")
+                audit("Forfait créé", name, f"{p_carrier.upper()} · {dd}j {dh}h {dm}m {ds}s · {daily_gb:g} Go/jr / {gb} Go")
         db().commit()
         return redirect(url_for("plans"))
 
@@ -7291,6 +7338,8 @@ def api_plans():
             "duration_minutes": int(p["duration_minutes"] or 0),
             "duration_seconds": int(p["duration_seconds"] or 0),
             "gb": float(p["gb"] or 0),
+            "daily_gb": float((p["daily_gb"] if "daily_gb" in p.keys() else 0) or 0),
+            "carrier": ((p["carrier"] if "carrier" in p.keys() else "all") or "all").lower(),
             "down_mbps": float(p["down_mbps"] or 0),
             "up_mbps": float(p["up_mbps"] or 0),
             "max_users": int(p["max_users"] or 1),
@@ -7391,6 +7440,10 @@ def orders():
                 dm = int(plan["duration_minutes"] or 0) if plan else 0
                 ds = int(plan["duration_seconds"] or 0) if plan else 0
                 gb = float(plan["gb"] or 0) if plan else 10.0
+                daily_gb = float((plan["daily_gb"] if (plan and "daily_gb" in plan.keys()) else 0) or 0)
+                if daily_gb > 0:
+                    gb = daily_gb
+                plan_carrier = ((plan["carrier"] if (plan and "carrier" in plan.keys()) else "all") or "all").strip().lower()
                 down_m = float(plan["down_mbps"] or 0) if plan else 0.0
                 up_m = float(plan["up_mbps"] or 0) if plan else 0.0
                 plan_name = plan["name"] if plan else (ord_row["plan_name"] or "Forfait")
@@ -7399,35 +7452,32 @@ def orders():
                 bs = None
                 if plan and plan["server_id"]:
                     s = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE", (plan["server_id"],))
+                if not s and plan_carrier == "mtn":
+                    s = query_one(
+                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
+                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
+                    )
                 if not s:
                     top2 = pick_best_servers(limit=2, ensure_fresh=True)
                     s = top2[0] if top2 else None
                     bs = top2[1] if len(top2) > 1 else None
-                if s and not bs:
+                if s and not bs and plan_carrier != "mtn":
                     b_list = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
                     bs = b_list[0] if b_list else None
 
                 if s:
+                    cfg_carrier = "mtn" if (plan_carrier == "mtn" or (s["carrier"] or "").lower() == "mtn") else "orange"
                     code_i = gen_code9()
                     tok_i = secrets.token_urlsafe(16)
                     exp_s = calc_expires(dd, dh, dm, ds)
                     dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
+                    reset_day = now()[:10] if daily_gb > 0 else ""
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,'orange',%s,%s)",
-                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, down_m, up_m, plan_name, client_lbl, code_i, current_admin_id(), tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,%s,%s,%s)",
+                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, daily_gb, reset_day, down_m, up_m, plan_name, client_lbl, code_i, cfg_carrier, current_admin_id(), tok_i),
                     )
-                    mtn_ord_srv = query_one(
-                        "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
-                        "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
-                    )
-                    if mtn_ord_srv and mtn_ord_srv["id"] != s["id"]:
-                        db().execute(
-                            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,'mtn',%s,%s)",
-                            (ord_row["hwid"], mtn_ord_srv["id"], mtn_ord_srv["name"], now_sec(), exp_s, 1.0, down_m, up_m, "Bonus MTN 1 Go", f"{client_lbl} · MTN", gen_code9(), current_admin_id(), secrets.token_urlsafe(16)),
-                        )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = cfg_created["id"] if cfg_created else None
                     note_ok = (f.get("note") or "").strip()[:200] or f"Forfait {plan_name} activé !"

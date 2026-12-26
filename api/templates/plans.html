@@ -43,8 +43,8 @@
 
     <div class="grid g4">
       <div class="f"><label>Quota Data (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ e.gb if e else 10 }}"></div>
+      <div class="f"><label>Quota / jour (Go · 0 = global)</label><input name="daily_gb" type="number" step="0.1" min="0" value="{{ e.daily_gb if (e and e.daily_gb) else 0 }}" placeholder="Ex. 1 pour 1 Go/jr"></div>
       <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ e.down_mbps if e else 0 }}"></div>
-      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ e.up_mbps if e else 0 }}"></div>
       <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ e.max_users if e else 1 }}"></div>
     </div>
 
@@ -114,7 +114,7 @@
       {% if p.description %}<p class="m" style="margin:0 0 12px">{{ p.description }}</p>{% endif %}
       <div style="display:grid;gap:6px;font-size:13px;background:var(--card2);padding:12px;border-radius:12px;border:1px solid var(--line);margin-bottom:14px">
         <div>⏱️ Durée : <b>{{ p.duration_days }}j {{ p.duration_hours }}h {{ p.duration_minutes }}m {{ p.duration_seconds }}s</b></div>
-        <div>📦 Quota : <b>{{ '%g'|format(p.gb) ~ ' Go' if p.gb else 'Illimité' }}</b></div>
+        <div>📦 Quota : <b>{% if p.daily_gb and p.daily_gb > 0 %}{{ '%g'|format(p.daily_gb) }} Go / jour (reset minuit){% elif p.gb %}{{ '%g'|format(p.gb) }} Go{% else %}Illimité{% endif %}</b></div>
         <div>🚀 Débit : <b>{{ ('↓ ' ~ '%g'|format(p.down_mbps) ~ ' Mbps') if p.down_mbps else '↓ Max' }} / {{ ('↑ ' ~ '%g'|format(p.up_mbps) ~ ' Mbps') if p.up_mbps else '↑ Max' }}</b></div>
         <div>📱 Appareils : <b>{{ p.max_users }}</b> · 🖥️ <b>{{ p.srv_name or 'Libre' }}</b></div>
         <div>🔌 Protocoles : <span class="mono" style="font-size:12px">{{ p.protocols }}</span></div>
