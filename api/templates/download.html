@@ -3,97 +3,430 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="robots" content="noindex,nofollow">
-  <title>{{ BRAND_NAME }} — Téléchargement &amp; Mises à jour</title>
+  <title>{{ BRAND_NAME }} — Site Officiel de Téléchargement</title>
+  <meta name="description" content="Téléchargez Devs-Vpn officiel pour Android, Windows et Linux. Connexion ultra rapide et chiffrée pour Orange & MTN, paiement Mobile Money intégré et parrainage.">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='dragon-logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <style>
-    :root{--bg:#0a0a0f;--card:rgba(23,21,31,.88);--card2:#221f2e;--line:rgba(167,139,250,.20);--ac:#a78bfa;--ac2:#c084fc;--txt:#f4f4f6;--mut:#a3a1ad;--ok:#22c55e}
+    :root{
+      --bg:#06060b;
+      --bg2:#0d0c15;
+      --card:rgba(18,16,28,.82);
+      --card2:rgba(28,25,42,.75);
+      --line:rgba(167,139,250,.18);
+      --line2:rgba(167,139,250,.38);
+      --ac:#a78bfa;
+      --ac2:#38bdf8;
+      --vio:#7c3aed;
+      --ok:#22c55e;
+      --warn:#facc15;
+      --org:#fb923c;
+      --txt:#f6f5fb;
+      --mut:#9d9ab0;
+    }
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;color:var(--txt);font:15px/1.5 "Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(850px 480px at 80% 0%,rgba(139,92,246,.22),transparent 62%),linear-gradient(180deg,rgba(10,10,15,.72),rgba(10,10,15,.92)),url("{{ url_for('static', filename='dragon-bg.jpg') }}") center bottom/cover fixed no-repeat,var(--bg)}
-    .wrap{width:100%;max-width:940px}
-    .hdr{text-align:center;margin-bottom:26px}
-    .logo{width:76px;height:76px;margin:0 auto 14px;border-radius:20px;background:#140e24;border:1px solid rgba(192,132,252,.42);overflow:hidden;display:flex;align-items:center;justify-content:center;box-shadow:0 0 34px rgba(139,92,246,.42)}
-    .logo img{width:100%;height:100%;object-fit:cover;display:block}
-    h1{margin:0;font-size:28px;letter-spacing:-.3px}.sub{color:var(--mut);margin:6px 0 0;font-size:15px}
-    .bs{background:linear-gradient(90deg,#a78bfa,#38bdf8);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:16px}
-    .card{background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:12px}
-    .top{display:flex;justify-content:space-between;align-items:center}
-    .badge{font-size:12px;padding:4px 11px;border-radius:99px;background:rgba(34,197,94,.16);border:1px solid rgba(34,197,94,.38);color:var(--ok);font-weight:700}
-    .meta{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;font-size:13px;display:grid;gap:6px}
-    .meta div{display:flex;justify-content:space-between;gap:8px}.meta span{color:var(--mut)}
-    .sha{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#d8b4fe;word-break:break-all;background:rgba(139,92,246,.10);border:1px solid rgba(167,139,250,.22);border-radius:10px;padding:7px 9px}
-    .note{font-size:13px;color:var(--mut);min-height:38px;line-height:1.5}
-    .btn{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(90deg,#8b5cf6,#c084fc);color:#fff;font-weight:800;font-size:14.5px;text-align:center;text-decoration:none;margin-top:auto;box-shadow:0 6px 22px rgba(139,92,246,.32)}
-    .btn:hover{filter:brightness(1.08)}
-    .btn.dis{opacity:.45;pointer-events:none}
-    .ref-banner{background:linear-gradient(135deg,rgba(139,92,246,.22),rgba(34,197,94,.14));border:1px solid rgba(192,132,252,.45);border-radius:22px;padding:18px 22px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 8px 28px rgba(139,92,246,.22)}
-    .ref-code{font-family:ui-monospace,Menlo,monospace;font-size:22px;font-weight:800;letter-spacing:3px;padding:8px 16px;border-radius:14px;background:rgba(10,10,15,.65);border:1px solid rgba(192,132,252,.45);color:#c084fc}
-    .ref-copy{border:0;border-radius:12px;padding:10px 16px;background:linear-gradient(90deg,#8b5cf6,#c084fc);color:#fff;font-weight:700;font-size:13.5px;cursor:pointer}
-    .ref-copy:hover{filter:brightness(1.08)}
-    .foot{text-align:center;color:var(--mut);font-size:12.5px;margin-top:22px}
+    html{scroll-behavior:smooth}
+    body{
+      margin:0;
+      min-height:100vh;
+      color:var(--txt);
+      font:15px/1.6 "Space Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      background:
+        radial-gradient(900px 520px at 15% -10%, rgba(124,58,237,.24), transparent 60%),
+        radial-gradient(800px 480px at 85% 5%, rgba(56,189,248,.16), transparent 58%),
+        radial-gradient(700px 420px at 50% 100%, rgba(168,85,247,.14), transparent 65%),
+        var(--bg);
+      overflow-x:hidden;
+    }
+    .grid-bg{
+      position:fixed;inset:0;pointer-events:none;z-index:0;
+      background-image:
+        linear-gradient(rgba(167,139,250,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(167,139,250,.04) 1px, transparent 1px);
+      background-size:48px 48px;
+      mask-image:radial-gradient(ellipse 80% 60% at 50% 20%, #000 35%, transparent 100%);
+    }
+    .wrap{position:relative;z-index:1;width:100%;max-width:1120px;margin:0 auto;padding:0 20px}
+
+    /* Navbar */
+    .nav{
+      position:sticky;top:0;z-index:30;
+      backdrop-filter:blur(16px);
+      background:rgba(6,6,11,.76);
+      border-bottom:1px solid var(--line);
+    }
+    .nav-in{
+      max-width:1120px;margin:0 auto;padding:14px 20px;
+      display:flex;align-items:center;justify-content:space-between;gap:14px;
+    }
+    .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--txt)}
+    .brand-logo{
+      width:40px;height:40px;border-radius:12px;overflow:hidden;
+      border:1px solid var(--line2);background:#140e24;
+      box-shadow:0 0 22px rgba(139,92,246,.35);
+    }
+    .brand-logo img{width:100%;height:100%;object-fit:cover;display:block}
+    .brand b{font-size:18px;letter-spacing:-.3px}
+    .brand small{display:block;font-size:11px;color:var(--mut);line-height:1}
+    .nav-links{display:flex;align-items:center;gap:22px}
+    .nav-links a{color:var(--mut);text-decoration:none;font-size:14px;font-weight:500;transition:.16s}
+    .nav-links a:hover{color:var(--txt)}
+    .nav-cta{
+      padding:9px 16px;border-radius:12px;text-decoration:none;font-weight:700;font-size:13.5px;
+      background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;
+      box-shadow:0 4px 18px rgba(124,58,237,.35);white-space:nowrap;
+    }
+    .nav-cta:hover{filter:brightness(1.1)}
+    @media(max-width:740px){.nav-links{display:none}}
+
+    /* Hero */
+    .hero{padding:64px 0 36px;text-align:center}
+    .pill-live{
+      display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:99px;
+      background:rgba(124,58,237,.16);border:1px solid var(--line2);
+      font-size:12.5px;color:#d8b4fe;font-weight:600;margin-bottom:20px;
+    }
+    .pill-live i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+    .hero h1{
+      margin:0 auto;max-width:820px;
+      font-size:clamp(34px,6vw,60px);line-height:1.06;letter-spacing:-1.5px;font-weight:700;
+    }
+    .grad{
+      background:linear-gradient(90deg,#c084fc 0%,#818cf8 45%,#38bdf8 100%);
+      -webkit-background-clip:text;background-clip:text;color:transparent;
+    }
+    .hero p{
+      margin:18px auto 0;max-width:640px;font-size:17px;color:var(--mut);line-height:1.6;
+    }
+    .hero-acts{
+      margin-top:28px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;
+    }
+    .btn-primary{
+      display:inline-flex;align-items:center;gap:9px;padding:14px 26px;border-radius:16px;
+      background:linear-gradient(135deg,#7c3aed,#a855f7 60%,#38bdf8);color:#fff;
+      font-weight:700;font-size:15.5px;text-decoration:none;border:0;cursor:pointer;
+      box-shadow:0 10px 30px rgba(124,58,237,.38);transition:transform .16s,filter .16s;
+    }
+    .btn-primary:hover{transform:translateY(-2px);filter:brightness(1.08)}
+    .btn-ghost{
+      display:inline-flex;align-items:center;gap:8px;padding:14px 22px;border-radius:16px;
+      background:var(--card);border:1px solid var(--line2);color:var(--txt);
+      font-weight:600;font-size:15px;text-decoration:none;transition:.16s;
+    }
+    .btn-ghost:hover{border-color:var(--ac);background:var(--card2)}
+
+    /* Metrics strip */
+    .metrics{
+      margin:34px auto 0;max-width:860px;
+      display:grid;grid-template-columns:repeat(4,1fr);gap:12px;
+    }
+    @media(max-width:700px){.metrics{grid-template-columns:repeat(2,1fr)}}
+    .met{
+      padding:14px 12px;border-radius:18px;background:var(--card);border:1px solid var(--line);
+      text-align:center;backdrop-filter:blur(10px);
+    }
+    .met b{display:block;font-size:16px;color:var(--txt)}
+    .met span{font-size:12px;color:var(--mut)}
+
+    /* Referral VIP Banner */
+    .ref-banner{
+      margin:28px 0 10px;
+      background:linear-gradient(135deg,rgba(124,58,237,.22),rgba(34,197,94,.14));
+      border:1px solid rgba(192,132,252,.5);border-radius:24px;padding:20px 24px;
+      display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;
+      box-shadow:0 12px 34px rgba(124,58,237,.22);
+    }
+    .ref-code{
+      font-family:"JetBrains Mono",ui-monospace,monospace;font-size:24px;font-weight:700;
+      letter-spacing:4px;padding:9px 18px;border-radius:14px;
+      background:rgba(6,6,11,.75);border:1px solid rgba(192,132,252,.5);color:#c084fc;
+    }
+    .ref-copy{
+      border:0;border-radius:14px;padding:12px 18px;
+      background:linear-gradient(135deg,#7c3aed,#c084fc);color:#fff;
+      font-weight:700;font-size:14px;cursor:pointer;
+    }
+
+    /* Section headings */
+    .sec{padding:44px 0 10px}
+    .sec-tag{
+      display:inline-block;font-size:11.5px;letter-spacing:2px;text-transform:uppercase;
+      color:var(--ac);font-weight:700;margin-bottom:8px;
+    }
+    .sec h2{margin:0 0 8px;font-size:clamp(24px,4vw,36px);letter-spacing:-.8px}
+    .sec .sub{margin:0 0 26px;color:var(--mut);font-size:15.5px;max-width:620px}
+
+    /* Download cards */
+    .dl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px}
+    .dl-card{
+      position:relative;overflow:hidden;
+      background:var(--card);backdrop-filter:blur(12px);
+      border:1px solid var(--line);border-radius:26px;padding:24px;
+      display:flex;flex-direction:column;gap:14px;transition:transform .18s,border-color .18s,box-shadow .18s;
+    }
+    .dl-card:hover{transform:translateY(-4px);border-color:var(--line2);box-shadow:0 16px 40px rgba(124,58,237,.18)}
+    .dl-card.rec{border-color:rgba(192,132,252,.55);box-shadow:0 0 0 1px rgba(192,132,252,.2),0 16px 42px rgba(124,58,237,.22)}
+    .dl-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .dl-ic{
+      width:48px;height:48px;border-radius:15px;display:grid;place-items:center;font-size:24px;
+      background:rgba(124,58,237,.18);border:1px solid var(--line2);flex-shrink:0;
+    }
+    .dl-title{flex:1}
+    .dl-title b{display:block;font-size:19px}
+    .dl-title small{color:var(--mut);font-size:12.5px}
+    .vbadge{
+      font-family:"JetBrains Mono",monospace;font-size:12px;font-weight:700;
+      padding:4px 10px;border-radius:99px;
+      background:rgba(34,197,94,.16);border:1px solid rgba(34,197,94,.38);color:var(--ok);
+    }
+    .dl-meta{
+      background:var(--card2);border:1px solid var(--line);border-radius:16px;
+      padding:12px 14px;font-size:13px;display:grid;gap:6px;
+    }
+    .dl-meta div{display:flex;justify-content:space-between;gap:8px}
+    .dl-meta span{color:var(--mut)}
+    .sha{
+      font-family:"JetBrains Mono",monospace;font-size:11px;color:#c4b5fd;
+      word-break:break-all;background:rgba(124,58,237,.10);border:1px solid rgba(167,139,250,.22);
+      border-radius:12px;padding:8px 10px;
+    }
+    .dl-desc{font-size:13.5px;color:var(--mut);line-height:1.55;min-height:42px}
+    .dl-btn{
+      display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+      padding:14px 16px;border-radius:15px;margin-top:auto;
+      background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;
+      font-weight:700;font-size:15px;text-decoration:none;
+      box-shadow:0 8px 24px rgba(124,58,237,.32);transition:.16s;
+    }
+    .dl-btn:hover{filter:brightness(1.1)}
+    .dl-btn.dis{opacity:.45;pointer-events:none}
+
+    /* Bento Features */
+    .bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    @media(max-width:860px){.bento{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:560px){.bento{grid-template-columns:1fr}}
+    .feat{
+      background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px;
+      backdrop-filter:blur(10px);
+    }
+    .feat-ic{
+      width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:20px;
+      background:rgba(167,139,250,.14);border:1px solid var(--line);margin-bottom:12px;
+    }
+    .feat b{display:block;font-size:16.5px;margin-bottom:6px}
+    .feat p{margin:0;font-size:13.5px;color:var(--mut);line-height:1.55}
+
+    /* Steps */
+    .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    @media(max-width:740px){.steps{grid-template-columns:1fr}}
+    .step{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px}
+    .step-n{
+      display:inline-grid;place-items:center;width:32px;height:32px;border-radius:10px;
+      background:linear-gradient(135deg,#7c3aed,#38bdf8);color:#fff;font-weight:700;font-size:14px;
+      margin-bottom:10px;
+    }
+    .step b{display:block;font-size:16px;margin-bottom:6px}
+    .step p{margin:0;font-size:13.5px;color:var(--mut)}
+
+    .tip-box{
+      margin-top:18px;padding:16px 20px;border-radius:20px;
+      background:rgba(250,204,21,.08);border:1px solid rgba(250,204,21,.28);
+      font-size:13.5px;color:#fef08a;line-height:1.55;
+    }
+
+    footer{
+      margin-top:54px;padding:26px 0 38px;border-top:1px solid var(--line);
+      text-align:center;color:var(--mut);font-size:13px;
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="hdr">
-      <div class="logo"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>
-      <h1>{{ BRAND_NAME }}</h1>
-      <p class="sub">Site officiel de téléchargement · Votre connexion Sécurisée &amp; <span class="bs">Haute Vitesse</span>.</p>
+  <div class="grid-bg"></div>
+
+  <header class="nav">
+    <div class="nav-in">
+      <a class="brand" href="#top">
+        <div class="brand-logo"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>
+        <div><b>{{ BRAND_NAME }}</b><small>Officiel · Direct Download</small></div>
+      </a>
+      <nav class="nav-links">
+        <a href="#telecharger">Télécharger</a>
+        <a href="#fonctionnalites">Fonctionnalités</a>
+        <a href="#installation">Installation</a>
+      </nav>
+      <a class="nav-cta" href="#telecharger">⬇️ Télécharger</a>
     </div>
+  </header>
+
+  <main class="wrap" id="top">
+    <section class="hero">
+      <div class="pill-live"><i></i> Serveurs Haute Vitesse · 🟠 Orange &amp; 🟡 MTN · Téléchargement Direct</div>
+      <h1>Votre connexion.<br><span class="grad">Haute Vitesse &amp; Chiffrée.</span></h1>
+      <p>Téléchargez l'application officielle <b>{{ BRAND_NAME }}</b> directement depuis nos serveurs — sans Google Drive, sans attente. Compatible Android (tous modèles Samsung, Tecno, Infinix, Xiaomi…), Windows et Linux.</p>
+      <div class="hero-acts">
+        <a class="btn-primary" id="auto-dl-btn" href="#telecharger">⬇️ Télécharger maintenant</a>
+        <a class="btn-ghost" href="#fonctionnalites">✨ Découvrir les nouveautés</a>
+      </div>
+      <div class="metrics">
+        <div class="met"><b>🟠 Orange &amp; 🟡 MTN</b><span>Forfaits dédiés &amp; 1 Go/jour</span></div>
+        <div class="met"><b>⚡ Multi-Sessions</b><span>SSH Turbo + Xray VLESS</span></div>
+        <div class="met"><b>💳 OM &amp; MoMo</b><span>Paiement direct dans l'app</span></div>
+        <div class="met"><b>🎁 Parrainage</b><span>Bonus Go automatiques</span></div>
+      </div>
+    </section>
 
     {% if ref_code %}
-    <div class="ref-banner">
-      <div style="flex:1;min-width:220px">
-        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:#4ade80;font-weight:700">🎁 Invitation Parrainage Officielle</div>
-        <div style="font-size:16px;font-weight:700;margin-top:3px">Téléchargez l'application puis saisissez ce code promo lors de l'installation :</div>
-        <div style="font-size:13px;color:var(--mut);margin-top:4px">Une fois validé dans l'app, votre parrain recevra automatiquement son bonus de connexion (+{{ '%g'|format(bonus_gb or 1) }} Go) dès votre paiement.</div>
+    <section class="ref-banner">
+      <div style="flex:1;min-width:230px">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1.6px;color:#4ade80;font-weight:700">🎁 Invitation Parrainage Officielle</div>
+        <div style="font-size:17px;font-weight:700;margin-top:4px">Téléchargez l'application puis entrez ce code promo lors de l'installation :</div>
+        <div style="font-size:13.5px;color:var(--mut);margin-top:4px">Dès votre premier paiement validé dans l'app, votre parrain reçoit automatiquement <b>+{{ '%g'|format(bonus_gb or 1) }} Go</b> de connexion !</div>
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <span class="ref-code" id="ref-code-val">{{ ref_code }}</span>
         <button type="button" class="ref-copy" id="ref-copy-btn" onclick="copyRefCode()">📋 Copier</button>
       </div>
-    </div>
+    </section>
     {% endif %}
 
-    <div class="grid" {% if only_plat %}style="max-width:440px;margin:0 auto"{% endif %}>
-      {% for plat, title, icon, desc in [
-        ('android', 'Android (.apk)', '🤖', 'Installez l\'application sur votre téléphone Android. Conserve vos configurations lors des mises à jour.'),
-        ('ubuntu', 'Linux (.deb / .AppImage)', '🐧', 'Version bureau Linux complète (Ubuntu, Debian, Mint…).'),
-        ('windows', 'Windows (.exe)', '🪟', 'Installeur officiel pour PC Windows 10 / 11.')
-      ] if (not only_plat or only_plat == plat) %}
-      {% set u = rows.get(plat, {}) %}
-      {% set url = u.get('download_url', '') %}
-      {% set is_self = ('/telecharger' in url or '/download' in url) %}
-      <div class="card">
-        <div class="top">
-          <b style="font-size:17px">{{ icon }} {{ title }}</b>
-          <span class="badge">v{{ u.get('latest_version', '1.4.0') }}</span>
-        </div>
-        <div class="meta">
-          <div><span>Version minimale</span><b>v{{ u.get('min_version', '1.4.0') }}</b></div>
-          <div><span>Mise à jour</span><b>{{ 'Obligatoire' if u.get('force_update') else 'Recommandée' }}</b></div>
-          <div><span>Publiée</span><b>{{ u.get('updated_at', '—')|cmr }}</b></div>
-        </div>
-        {% if u.get('sha256') %}
-        <div class="sha">🛡️ SHA-256 : {{ u.get('sha256')[:16] }}…{{ u.get('sha256')[-8:] }}</div>
-        {% endif %}
-        <div class="note">{{ u.get('changelog') or desc }}</div>
-        {% if url and not is_self %}
-        <a class="btn" href="{{ url }}" download>Télécharger v{{ u.get('latest_version', '1.4.0') }}</a>
-        {% else %}
-        <span class="btn dis">Lien binaire à configurer dans /updates</span>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
+    <section class="sec" id="telecharger">
+      <span class="sec-tag">Téléchargement Direct</span>
+      <h2>Choisissez votre plateforme</h2>
+      <p class="sub">Téléchargement direct en 1 clic hébergé sur notre serveur dédié sécurisé. Vos configurations sont conservées lors des mises à jour.</p>
 
-    <p class="foot">{{ BRAND_NAME }} · La mise à jour écrase automatiquement l'ancienne version sans perdre vos configurations.</p>
-  </div>
-  {% if ref_code %}
+      <div class="dl-grid" {% if only_plat %}style="max-width:460px;margin:0 auto"{% endif %}>
+        {% for plat, title, sublbl, icon, compat, desc in [
+          ('android', 'Android', 'APK Universel (64-bit & 32-bit)', '🤖', 'Android 7+ · Tous Samsung, Tecno, Infinix, Xiaomi', 'Version complète avec hub Services (Forfaits, Commandes, Parrainage, Speedtest, Pub, Support) + moteur SSH 4 sessions & Xray-core.'),
+          ('windows', 'Windows', 'Installeur officiel (.exe)', '🪟', 'Windows 10 / 11 (64-bit)', 'Application bureau complète avec mode TUN système, partage Wi-Fi, hub Services et reconnexion automatique.'),
+          ('ubuntu', 'Linux', 'Paquet Debian / Ubuntu (.deb)', '🐧', 'Ubuntu, Debian, Mint, Kali (amd64)', 'Client natif Linux haute performance avec interface TUN, partage de connexion et hub Services complet.')
+        ] if (not only_plat or only_plat == plat) %}
+        {% set u = rows.get(plat, {}) %}
+        {% set url = u.get('download_url', '') %}
+        {% set is_self = ('/telecharger' in url or '/download' in url) %}
+        <article class="dl-card" data-plat="{{ plat }}">
+          <div class="dl-top">
+            <div class="dl-ic">{{ icon }}</div>
+            <div class="dl-title">
+              <b>{{ title }}</b>
+              <small>{{ sublbl }}</small>
+            </div>
+            <span class="vbadge">v{{ u.get('latest_version', '1.4.0') }}</span>
+          </div>
+          <div class="dl-meta">
+            <div><span>Compatibilité</span><b>{{ compat }}</b></div>
+            <div><span>Mise à jour</span><b>{{ 'Obligatoire' if u.get('force_update') else 'Recommandée' }}</b></div>
+            <div><span>Publiée</span><b>{{ u.get('updated_at', '—')|cmr }}</b></div>
+          </div>
+          {% if u.get('sha256') %}
+          <div class="sha">🛡️ SHA-256 : {{ u.get('sha256')[:18] }}…{{ u.get('sha256')[-10:] }}</div>
+          {% endif %}
+          <div class="dl-desc">{{ u.get('changelog') or desc }}</div>
+          {% if url and not is_self %}
+          <a class="dl-btn" href="{{ url }}" download>⬇️ Télécharger {{ title }} v{{ u.get('latest_version', '1.4.0') }}</a>
+          {% else %}
+          <span class="dl-btn dis">Lien en cours de configuration</span>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="sec" id="fonctionnalites">
+      <span class="sec-tag">Architecture &amp; Services</span>
+      <h2>Tout ce dont vous avez besoin dans une seule app</h2>
+      <p class="sub">Conçue pour la stabilité, la vitesse réelle et la simplicité d'utilisation au quotidien.</p>
+      <div class="bento">
+        <div class="feat">
+          <div class="feat-ic">💎</div>
+          <b>Forfaits 🟠 Orange &amp; 🟡 MTN</b>
+          <p>Choisissez votre opérateur directement dans l'app : forfaits Orange haut débit et forfaits MTN 1 Go/jour (14j &amp; 30j) avec renouvellement automatique à minuit.</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ic">💳</div>
+          <b>Paiement Mobile Money intégré</b>
+          <p>Payez par Orange Money ou MTN MoMo directement depuis l'onglet Services, envoyez votre capture et recevez votre configuration automatiquement.</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ic">🎁</div>
+          <b>Parrainage récompensé</b>
+          <p>Partagez votre lien d'invitation personnel. Dès qu'un filleul valide un paiement dans l'app, votre bonus de connexion Go est crédité automatiquement.</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ic">⚡</div>
+          <b>Tunnel Ultra-Fluide</b>
+          <p>Pool SSH 4 sessions parallèles (IPv4 optimisé) et Xray-core VLESS WebSocket sur serveurs haute capacité.</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ic">🌐</div>
+          <b>Speedtest &amp; Diagnostic intégrés</b>
+          <p>Mesurez votre débit réel (Mbps / Mo/s), votre ping et l'état exact du tunnel en 1 clic depuis l'application.</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ic">🤝</div>
+          <b>Espace Pub &amp; Revendeurs</b>
+          <p>Faites la publicité de votre commerce dans l'application ou postulez pour devenir revendeur officiel en quelques secondes.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="installation">
+      <span class="sec-tag">Démarrage Rapide</span>
+      <h2>Prêt en 3 étapes</h2>
+      <p class="sub">Aucune configuration complexe : installez, activez, connectez.</p>
+      <div class="steps">
+        <div class="step">
+          <span class="step-n">1</span>
+          <b>Téléchargez &amp; installez</b>
+          <p>Cliquez sur le bouton correspondant à votre appareil ci-dessus. Le téléchargement démarre immédiatement.</p>
+        </div>
+        <div class="step">
+          <span class="step-n">2</span>
+          <b>Entrez le code parrain (si invité)</b>
+          <p>Au premier lancement, saisissez le code promo de votre parrain si un ami vous a invité, puis choisissez votre forfait dans <b>Services</b>.</p>
+        </div>
+        <div class="step">
+          <span class="step-n">3</span>
+          <b>Connectez en 1 clic</b>
+          <p>Touchez le gros bouton central sur l'accueil : votre connexion sécurisée haute vitesse s'active instantanément.</p>
+        </div>
+      </div>
+      <div class="tip-box">
+        📱 <b>Astuce utilisateurs Samsung (One UI 6 / 7) :</b> Si Samsung bloque l'installation d'une application hors Play Store, désactivez temporairement <i>Paramètres → Sécurité et confidentialité → Bloqueur automatique</i>. Pour une connexion sans coupure en veille, réglez <b>Devs-Vpn → Batterie → Non restreinte</b>.
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <b>{{ BRAND_NAME }}</b> · Site officiel de téléchargement direct · Toutes les versions sont signées et vérifiées (SHA-256).
+    </div>
+  </footer>
+
   <script>
+    (function(){
+      var ua = navigator.userAgent || "";
+      var plat = /Android/i.test(ua) ? "android" : (/Win/i.test(ua) ? "windows" : (/Linux/i.test(ua) ? "ubuntu" : ""));
+      if(plat){
+        var card = document.querySelector('.dl-card[data-plat="'+plat+'"]');
+        if(card){
+          card.classList.add('rec');
+          var link = card.querySelector('a.dl-btn');
+          var heroBtn = document.getElementById('auto-dl-btn');
+          if(link && heroBtn){
+            heroBtn.href = link.href;
+            heroBtn.setAttribute('download', '');
+            var label = plat === 'android' ? 'Android (.apk)' : (plat === 'windows' ? 'Windows (.exe)' : 'Linux (.deb)');
+            heroBtn.textContent = '⬇️ Télécharger pour ' + label;
+          }
+        }
+      }
+    })();
     function copyRefCode(){
-      var c = document.getElementById('ref-code-val').textContent.trim();
+      var el = document.getElementById('ref-code-val');
+      if(!el) return;
+      var c = el.textContent.trim();
       if(navigator.clipboard && navigator.clipboard.writeText){
         navigator.clipboard.writeText(c).then(function(){
           var b = document.getElementById('ref-copy-btn');
@@ -103,6 +436,5 @@
       }
     }
   </script>
-  {% endif %}
 </body>
 </html>
