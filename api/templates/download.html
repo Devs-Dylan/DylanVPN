@@ -373,7 +373,7 @@
         {% for plat, title, sublbl, compat, desc in [
           ('android', 'Android', 'APK Universel 64-bit & 32-bit', 'Android 7+ · Tous Samsung, Tecno, Infinix, Xiaomi', 'Hub Services complet (Forfaits Orange & MTN 1 Go/jr, Commandes, Parrainage, Speedtest, Pub, Support) + moteur SSH 4 sessions & Xray-core.'),
           ('windows', 'Windows', 'Installeur officiel (.exe)', 'Windows 10 / 11 (x64)', 'Application bureau avec mode TUN système, partage de connexion Wi-Fi, hub Services complet et reconnexion automatique.'),
-          ('ubuntu', 'Linux', 'Paquet Debian / Ubuntu (.deb)', 'Ubuntu, Debian, Mint, Kali (amd64)', 'Client natif Linux haute performance avec interface TUN, partage réseau et tous les services intégrés.')
+          ('ubuntu', 'Linux', 'Paquet .deb & .AppImage (amd64)', 'Ubuntu, Debian, Mint, Kali, Arch, Fedora', 'Client natif Linux haute performance avec interface TUN, partage réseau et tous les services intégrés.')
         ] if (not only_plat or only_plat == plat) %}
         {% set u = rows.get(plat, {}) %}
         {% set url = u.get('download_url', '') %}
@@ -405,10 +405,23 @@
           {% endif %}
           <div class="dl-desc">{{ u.get('changelog') or desc }}</div>
           {% if url and not is_self %}
+          {% if plat == 'ubuntu' %}
+          <div style="margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <a class="dl-cta" style="margin-top:0;font-size:13.5px;padding:13px 10px" href="{{ url }}" download>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+              .deb
+            </a>
+            <a class="dl-cta" style="margin-top:0;font-size:13.5px;padding:13px 10px" href="https://vpn.devs-dylan.site:8443/Devs-Vpn-1.4.1.AppImage" download>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+              .AppImage
+            </a>
+          </div>
+          {% else %}
           <a class="dl-cta" href="{{ url }}" download>
             <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
             Télécharger v{{ u.get('latest_version', '1.4.0') }}
           </a>
+          {% endif %}
           {% else %}
           <span class="dl-cta dis">Binaire indisponible</span>
           {% endif %}
