@@ -324,9 +324,9 @@
                 {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
                 {% if r.can_cancel_refund %}
-                <form method="post" data-confirm="Annuler ce compte créé par erreur et récupérer +{{ '%g'|format(r.refund_gb) }} Go sur votre solde ?">
+                <form method="post" data-confirm="Révoquer cette config qui ne fonctionne pas et récupérer +{{ '%g'|format(r.refund_gb) }} Go restants sur votre solde ?">
                   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                  <button class="ib rp-cancel-btn" name="cancel_refund" value="{{ r.id }}" data-rem="{{ r.cancel_rem_sec }}" style="border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.14);color:#fde68a" title="Annuler par erreur et récupérer +{{ '%g'|format(r.refund_gb) }} Go">↩️ Annuler (+{{ '%g'|format(r.refund_gb) }}Go · <span class="rp-cd">{{ (r.cancel_rem_sec // 60) }}m{{ '%02d'|format(r.cancel_rem_sec % 60) }}</span>)</button>
+                  <button class="ib" name="cancel_refund" value="{{ r.id }}" style="border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.14);color:#fde68a" title="Révoquer la config et reprendre les +{{ '%g'|format(r.refund_gb) }} Go inutilisés">↩️ Reprendre +{{ '%g'|format(r.refund_gb) }} Go</button>
                 </form>
                 {% endif %}
                 {% if st not in ('revoque','srvdel') %}
