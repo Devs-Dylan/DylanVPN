@@ -41,30 +41,28 @@
       position:absolute;inset:-3%;
       background:url("{{ url_for('static', filename='dragon-hero.jpg') }}") 72% center / cover no-repeat;
       transform:scale(1.03);
-      transition:transform .25s ease-out;
-      animation:dragonBreathe 16s ease-in-out infinite alternate;
+      transition:transform .25s ease-out,opacity .4s ease;
       will-change:transform;
     }
-    @keyframes dragonBreathe{
-      0%{filter:brightness(.94) contrast(1.04) saturate(1.06)}
-      50%{filter:brightness(1.06) contrast(1.08) saturate(1.18)}
-      100%{filter:brightness(.96) contrast(1.05) saturate(1.08)}
+    #dragon-gl{
+      position:absolute;inset:-3%;width:106%;height:106%;display:block;
+      transition:transform .25s ease-out;will-change:transform;
     }
     .vignette{
       position:absolute;inset:0;
       background:
-        linear-gradient(90deg, rgba(5,5,8,.96) 0%, rgba(5,5,8,.84) 36%, rgba(5,5,8,.30) 68%, rgba(5,5,8,.46) 100%),
-        linear-gradient(180deg, rgba(5,5,8,.65) 0%, rgba(5,5,8,.10) 28%, rgba(5,5,8,.35) 75%, rgba(5,5,8,.98) 100%);
+        linear-gradient(90deg, rgba(5,5,8,.94) 0%, rgba(5,5,8,.78) 34%, rgba(5,5,8,.20) 66%, rgba(5,5,8,.40) 100%),
+        linear-gradient(180deg, rgba(5,5,8,.58) 0%, rgba(5,5,8,.08) 28%, rgba(5,5,8,.28) 75%, rgba(5,5,8,.97) 100%);
     }
     @media(max-width:860px){
       .dragon-layer{background-position:76% top;opacity:.75}
       .vignette{
         background:
-          linear-gradient(180deg, rgba(5,5,8,.55) 0%, rgba(5,5,8,.35) 32%, rgba(5,5,8,.90) 70%, #050508 100%);
+          linear-gradient(180deg, rgba(5,5,8,.52) 0%, rgba(5,5,8,.30) 32%, rgba(5,5,8,.88) 70%, #050508 100%);
       }
     }
     #fire-canvas{
-      position:absolute;inset:0;width:100%;height:100%;display:block;
+      position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
     }
 
     /* ===== LAYOUT ===== */
@@ -295,7 +293,8 @@
 </head>
 <body>
   <div class="stage" aria-hidden="true">
-    <div class="dragon-layer" id="dragon-layer"></div>
+    <div class="dragon-layer" id="dragon-layer" data-src="{{ url_for('static', filename='dragon-hero.jpg') }}"></div>
+    <canvas id="dragon-gl"></canvas>
     <div class="vignette"></div>
     <canvas id="fire-canvas"></canvas>
   </div>
@@ -644,89 +643,327 @@
       els.forEach(function(e){ io.observe(e); });
     })();
 
-    /* 4. Subtle mouse parallax on the fire dragon backdrop (desktop) */
+    /* 4 & 5. Live WebGL Fire-Breathing Dragon Shader + Volumetric Plasma/Fire/Lightning Canvas (60fps) */
     (function(){
       var dl = document.getElementById('dragon-layer');
-      if(!dl || window.matchMedia('(pointer: coarse)').matches) return;
-      window.addEventListener('mousemove', function(e){
-        var nx = (e.clientX / window.innerWidth - 0.5) * -14;
-        var ny = (e.clientY / window.innerHeight - 0.5) * -10;
-        dl.style.transform = 'translate3d(' + nx.toFixed(1) + 'px,' + ny.toFixed(1) + 'px,0) scale(1.05)';
-      }, { passive: true });
-    })();
+      var glCv = document.getElementById('dragon-gl');
+      var fxCv = document.getElementById('fire-canvas');
+      if(!dl || !fxCv) return;
 
-    /* 5. 60fps Fire Embers & Plasma Sparks Canvas (emanating from the dragon's fire breath) */
-    (function(){
-      var cv = document.getElementById('fire-canvas');
-      if(!cv) return;
-      var ctx = cv.getContext('2d');
+      var imgSrc = dl.getAttribute('data-src') || 'dragon-hero.jpg';
+      var mouseX = 0, mouseY = 0, curMX = 0, curMY = 0;
+      if(!window.matchMedia('(pointer: coarse)').matches){
+        window.addEventListener('mousemove', function(e){
+          mouseX = (e.clientX / window.innerWidth - 0.5) * -18;
+          mouseY = (e.clientY / window.innerHeight - 0.5) * -12;
+        }, { passive: true });
+      }
+
+      /* Shared exact cover-crop mapping (16:9 image -> viewport) so shader & 2D FX align pixel-perfectly */
+      var IMG_ASPECT = 16 / 9;
+      function getCover(){
+        var W = window.innerWidth, H = window.innerHeight;
+        var mobile = W <= 860;
+        var anchorX = mobile ? 0.76 : 0.72;
+        var anchorY = mobile ? 0.12 : 0.50;
+        var viewAspect = W / Math.max(1, H);
+        var scaleX = 1, scaleY = 1;
+        if(viewAspect > IMG_ASPECT){
+          scaleY = viewAspect / IMG_ASPECT;
+        } else {
+          scaleX = IMG_ASPECT / viewAspect;
+        }
+        return { W: W, H: H, scaleX: scaleX, scaleY: scaleY, anchorX: anchorX, anchorY: anchorY };
+      }
+      function uvToScreen(u, v, cov){
+        var sx = ((u - cov.anchorX) * cov.scaleX + cov.anchorX) * cov.W + curMX;
+        var sy = ((v - cov.anchorY) * cov.scaleY + cov.anchorY) * cov.H + curMY;
+        return { x: sx, y: sy };
+      }
+      /* Shared dragon breath surge cycle (0..1, spikes every ~3.8s) */
+      function getSurge(t){
+        var base = 0.5 + 0.5 * Math.sin(t * 1.65);
+        return Math.pow(base, 2.2) * 0.85 + 0.15 + 0.12 * Math.sin(t * 7.3);
+      }
+
+      /* --- A. WebGL Live Dragon Shader (breathing body, wing sway, flowing fire-breath advection, eye/rune flare) --- */
+      var gl = glCv ? (glCv.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'high-performance' }) || glCv.getContext('experimental-webgl')) : null;
+      var glReady = false, uTime, uRes, uScale, uAnchor, uSurge;
+      if(gl){
+        var vsSrc = 'attribute vec2 aPos;varying vec2 vUv;void main(){vUv=vec2(aPos.x*.5+.5,1.-(aPos.y*.5+.5));gl_Position=vec4(aPos,0.,1.);}';
+        var fsSrc = [
+          'precision highp float;',
+          'varying vec2 vUv;',
+          'uniform sampler2D uTex;',
+          'uniform float uTime;',
+          'uniform float uSurge;',
+          'uniform vec2 uScale;',
+          'uniform vec2 uAnchor;',
+          'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}',
+          'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}',
+          'float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.03;a*=.5;}return v;}',
+          'void main(){',
+          '  vec2 uv = (vUv - uAnchor) / uScale + uAnchor;',
+          '  if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.){gl_FragColor=vec4(0.02,0.02,0.03,1.);return;}',
+          '  /* 1. Living Dragon Breathing & Subtle Wing Motion */',
+          '  vec2 bodyC = vec2(0.75, 0.56);',
+          '  float bodyMask = smoothstep(0.42, 0.08, length((uv - bodyC) * vec2(1.1, 0.85)));',
+          '  float breath = sin(uTime * 1.65 - 0.5) * 0.0045;',
+          '  uv -= (uv - bodyC) * breath * bodyMask;',
+          '  float wingMask = smoothstep(0.72, 0.94, uv.x) * smoothstep(0.62, 0.14, uv.y);',
+          '  uv.y += sin(uTime * 1.35 + uv.x * 4.0) * 0.0065 * wingMask;',
+          '  uv.x += cos(uTime * 1.35 + uv.y * 3.0) * 0.003 * wingMask;',
+          '  /* 2. Fire-Breath Cone Flow & Heat-Haze Advection */',
+          '  vec2 mouth = vec2(0.615, 0.355);',
+          '  vec2 dir = normalize(vec2(-0.88, -0.47));',
+          '  vec2 perp = vec2(-dir.y, dir.x);',
+          '  vec2 rel = uv - mouth;',
+          '  float along = dot(rel, dir);',
+          '  float across = dot(rel, perp);',
+          '  float coneW = 0.042 + max(0.0, along) * 0.36;',
+          '  float inCone = smoothstep(-0.02, 0.035, along) * smoothstep(0.56, 0.14, along) * smoothstep(coneW, coneW * 0.18, abs(across));',
+          '  vec2 flowCoord = vec2(along * 9.0 - uTime * 3.4, across * 13.0 + sin(uTime * 2.2 + along * 8.0) * 0.6);',
+          '  float n1 = fbm(flowCoord);',
+          '  float n2 = fbm(flowCoord * 1.9 + vec2(-uTime * 2.6, 3.1));',
+          '  float turb = (n1 - 0.48) * 0.026 + (n2 - 0.48) * 0.014;',
+          '  vec2 heatDisp = (dir * (n1 - 0.45) * 0.018 + perp * turb) * inCone * (0.75 + uSurge * 0.75);',
+          '  vec3 col = texture2D(uTex, clamp(uv - heatDisp, 0.001, 0.999)).rgb;',
+          '  /* 3. Dynamic Flame Surge & Violet Plasma Glow inside the Breath */',
+          '  float fireEnergy = smoothstep(0.32, 0.85, n1 * 0.65 + n2 * 0.55) * inCone;',
+          '  vec3 molten = mix(vec3(1.0, 0.38, 0.06), vec3(0.75, 0.38, 1.0), smoothstep(0.18, 0.42, along));',
+          '  col += molten * fireEnergy * (0.28 + uSurge * 0.48);',
+          '  /* 4. Glowing Throat, Eye & Chest Runes Flare */',
+          '  float throatGlow = smoothstep(0.095, 0.0, length((uv - mouth) * vec2(1.0, 1.35)));',
+          '  col += vec3(0.95, 0.55, 1.0) * throatGlow * (0.25 + uSurge * 0.65);',
+          '  float eyeGlow = smoothstep(0.028, 0.0, length(uv - vec2(0.637, 0.270)));',
+          '  col += vec3(0.82, 0.55, 1.0) * eyeGlow * (0.35 + uSurge * 0.85);',
+          '  float chestGlow = smoothstep(0.09, 0.0, length(uv - vec2(0.750, 0.655)));',
+          '  col += vec3(0.55, 0.25, 0.95) * chestGlow * (0.12 + uSurge * 0.28);',
+          '  gl_FragColor = vec4(col, 1.0);',
+          '}'
+        ].join('\n');
+
+        function mkSh(type, src){
+          var s = gl.createShader(type);
+          gl.shaderSource(s, src); gl.compileShader(s);
+          return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+        }
+        var vs = mkSh(gl.VERTEX_SHADER, vsSrc), fs = mkSh(gl.FRAGMENT_SHADER, fsSrc);
+        if(vs && fs){
+          var prog = gl.createProgram();
+          gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+          if(gl.getProgramParameter(prog, gl.LINK_STATUS)){
+            gl.useProgram(prog);
+            var buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+            var loc = gl.getAttribLocation(prog, 'aPos');
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+            uTime = gl.getUniformLocation(prog, 'uTime');
+            uScale = gl.getUniformLocation(prog, 'uScale');
+            uAnchor = gl.getUniformLocation(prog, 'uAnchor');
+            uSurge = gl.getUniformLocation(prog, 'uSurge');
+            var tex = gl.createTexture();
+            var img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = function(){
+              gl.bindTexture(gl.TEXTURE_2D, tex);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+              glReady = true;
+              dl.style.opacity = '0';
+            };
+            img.src = imgSrc;
+          }
+        }
+      }
+
+      /* --- B. 2D Canvas Volumetric Fire Plumes, Electric Violet Lightning Arcs & Embers --- */
+      var ctx = fxCv.getContext('2d');
       var W = 0, H = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
       function resize(){
         W = window.innerWidth; H = window.innerHeight;
-        cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+        fxCv.width = Math.round(W * dpr); fxCv.height = Math.round(H * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if(glCv){
+          glCv.width = Math.round(W * 1.06 * Math.min(dpr, 1.5));
+          glCv.height = Math.round(H * 1.06 * Math.min(dpr, 1.5));
+        }
       }
       resize();
       window.addEventListener('resize', resize);
 
-      var COLORS = [
-        [255, 138, 43],   // molten orange
-        [255, 204, 77],   // fire gold
-        [192, 132, 252],  // electric violet
-        [125, 211, 252]   // plasma cyan
-      ];
-      var COUNT = Math.min(85, Math.max(40, Math.floor(W / 18)));
-      var sparks = [];
+      var flames = [], sparks = [], bolts = [];
+      var SPARK_COLORS = [[255,148,48],[255,214,96],[204,138,255],[138,216,255]];
 
-      function spawn(initial){
-        var fromBreath = Math.random() < 0.72;
-        var x = fromBreath ? (W * (0.42 + Math.random() * 0.28)) : (Math.random() * W);
-        var y = fromBreath ? (H * (0.28 + Math.random() * 0.34)) : (initial ? Math.random() * H : H + 10);
-        var c = COLORS[Math.floor(Math.random() * COLORS.length)];
+      function spawnFlame(cov, surge){
+        var m = uvToScreen(0.615, 0.355, cov);
+        var spd = (3.4 + Math.random() * 4.4) * (0.8 + surge * 0.65);
+        var spread = (Math.random() - 0.5) * 0.38;
+        var ang = Math.atan2(-0.47, -0.88) + spread;
         return {
-          x: x, y: y,
-          vx: -(0.35 + Math.random() * 1.45),
-          vy: -(0.45 + Math.random() * 1.35),
-          r: 1.0 + Math.random() * 2.4,
-          life: initial ? Math.random() : 0,
-          maxLife: 0.7 + Math.random() * 1.4,
-          c: c,
-          wobble: Math.random() * Math.PI * 2
+          x: m.x + (Math.random() - 0.5) * 14,
+          y: m.y + (Math.random() - 0.5) * 14,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          r: 14 + Math.random() * 24,
+          life: 0,
+          maxLife: 0.42 + Math.random() * 0.55,
+          isViolet: Math.random() < 0.42
         };
       }
-      for(var i = 0; i < COUNT; i++) sparks.push(spawn(true));
+      function spawnSpark(cov, initial){
+        var fromMouth = Math.random() < 0.78;
+        var m = uvToScreen(0.615, 0.355, cov);
+        var x = fromMouth ? (m.x + (Math.random() - 0.5) * 26) : (Math.random() * W);
+        var y = fromMouth ? (m.y + (Math.random() - 0.5) * 26) : (initial ? Math.random() * H : H + 12);
+        var ang = Math.atan2(-0.47, -0.88) + (Math.random() - 0.5) * 0.75;
+        var spd = fromMouth ? (2.2 + Math.random() * 5.2) : (0.6 + Math.random() * 1.4);
+        return {
+          x: x, y: y,
+          vx: fromMouth ? Math.cos(ang) * spd : -(0.3 + Math.random() * 1.1),
+          vy: fromMouth ? Math.sin(ang) * spd : -(0.5 + Math.random() * 1.4),
+          r: 1.0 + Math.random() * 2.3,
+          life: initial ? Math.random() : 0,
+          maxLife: 0.65 + Math.random() * 1.3,
+          c: SPARK_COLORS[Math.floor(Math.random() * SPARK_COLORS.length)],
+          wob: Math.random() * 6.28
+        };
+      }
+      function spawnBolt(cov){
+        var m = uvToScreen(0.615, 0.355, cov);
+        var end = uvToScreen(0.24 + Math.random() * 0.16, 0.14 + Math.random() * 0.16, cov);
+        var pts = [{ x: m.x, y: m.y }];
+        var steps = 9;
+        for(var i = 1; i < steps; i++){
+          var f = i / steps;
+          var jit = (1 - Math.abs(f - 0.5) * 1.4) * 34;
+          pts.push({
+            x: m.x + (end.x - m.x) * f + (Math.random() - 0.5) * jit,
+            y: m.y + (end.y - m.y) * f + (Math.random() - 0.5) * jit
+          });
+        }
+        pts.push(end);
+        return { pts: pts, life: 0, maxLife: 0.18 + Math.random() * 0.16 };
+      }
 
-      function tick(){
+      var initCov = getCover();
+      var SPARK_CNT = Math.min(95, Math.max(45, Math.floor(W / 16)));
+      for(var i = 0; i < SPARK_CNT; i++) sparks.push(spawnSpark(initCov, true));
+
+      var t0 = performance.now(), nextBoltAt = 0.6;
+      function frame(now){
         if(!document.hidden){
+          var t = (now - t0) * 0.001;
+          var surge = getSurge(t);
+          curMX += (mouseX - curMX) * 0.08;
+          curMY += (mouseY - curMY) * 0.08;
+          var cov = getCover();
+
+          var tr = 'translate3d(' + curMX.toFixed(1) + 'px,' + curMY.toFixed(1) + 'px,0) scale(1.03)';
+          if(glCv && glReady){
+            glCv.style.transform = tr;
+            gl.viewport(0, 0, glCv.width, glCv.height);
+            gl.uniform1f(uTime, t);
+            gl.uniform1f(uSurge, surge);
+            gl.uniform2f(uScale, cov.scaleX, cov.scaleY);
+            gl.uniform2f(uAnchor, cov.anchorX, cov.anchorY);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          } else {
+            dl.style.transform = tr;
+          }
+
           ctx.clearRect(0, 0, W, H);
           ctx.globalCompositeOperation = 'lighter';
-          for(var i = 0; i < sparks.length; i++){
-            var p = sparks[i];
-            p.life += 0.008;
-            p.wobble += 0.05;
-            p.x += p.vx + Math.sin(p.wobble) * 0.35;
-            p.y += p.vy;
-            var t = p.life / p.maxLife;
-            if(t >= 1 || p.x < -20 || p.y < -20){
-              sparks[i] = spawn(false);
+
+          /* Spawn live fire plumes directly out of the dragon's mouth */
+          var spawnN = surge > 0.65 ? 3 : 2;
+          for(var s = 0; s < spawnN; s++){
+            if(flames.length < 75) flames.push(spawnFlame(cov, surge));
+          }
+          for(var i = flames.length - 1; i >= 0; i--){
+            var fl = flames[i];
+            fl.life += 0.016;
+            if(fl.life >= fl.maxLife){ flames.splice(i, 1); continue; }
+            var p = fl.life / fl.maxLife;
+            fl.x += fl.vx * (1 - p * 0.35);
+            fl.y += fl.vy * (1 - p * 0.35) - p * 0.6;
+            var rad = fl.r * (0.65 + p * 2.2);
+            var al = (p < 0.18 ? (p / 0.18) : (1 - p)) * (0.16 + surge * 0.16);
+            var grd = ctx.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, rad);
+            if(p < 0.22){
+              grd.addColorStop(0, 'rgba(255,245,230,' + (al * 1.1).toFixed(3) + ')');
+              grd.addColorStop(0.4, 'rgba(255,155,55,' + (al * 0.7).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(168,85,247,0)');
+            } else if(fl.isViolet){
+              grd.addColorStop(0, 'rgba(216,160,255,' + (al * 0.85).toFixed(3) + ')');
+              grd.addColorStop(0.45, 'rgba(139,92,246,' + (al * 0.45).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(88,28,135,0)');
+            } else {
+              grd.addColorStop(0, 'rgba(255,135,38,' + (al * 0.9).toFixed(3) + ')');
+              grd.addColorStop(0.5, 'rgba(234,68,22,' + (al * 0.42).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(120,25,10,0)');
+            }
+            ctx.fillStyle = grd;
+            ctx.beginPath(); ctx.arc(fl.x, fl.y, rad, 0, 6.283); ctx.fill();
+          }
+
+          /* Crackling violet-white plasma lightning inside the fire stream */
+          if(t >= nextBoltAt){
+            bolts.push(spawnBolt(cov));
+            nextBoltAt = t + (surge > 0.65 ? (0.22 + Math.random() * 0.45) : (0.55 + Math.random() * 0.95));
+          }
+          for(var b = bolts.length - 1; b >= 0; b--){
+            var bt = bolts[b];
+            bt.life += 0.016;
+            if(bt.life >= bt.maxLife){ bolts.splice(b, 1); continue; }
+            var ba = (1 - bt.life / bt.maxLife) * (0.55 + surge * 0.35);
+            ctx.save();
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            ctx.strokeStyle = 'rgba(192,132,252,' + (ba * 0.55).toFixed(3) + ')';
+            ctx.lineWidth = 5.5;
+            ctx.beginPath();
+            for(var k = 0; k < bt.pts.length; k++){
+              if(k === 0) ctx.moveTo(bt.pts[k].x, bt.pts[k].y);
+              else ctx.lineTo(bt.pts[k].x, bt.pts[k].y);
+            }
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(245,235,255,' + ba.toFixed(3) + ')';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          /* Glowing Sparks & Embers */
+          for(var j = 0; j < sparks.length; j++){
+            var sp = sparks[j];
+            sp.life += 0.011;
+            sp.wob += 0.06;
+            sp.x += sp.vx + Math.sin(sp.wob) * 0.4;
+            sp.y += sp.vy;
+            var u = sp.life / sp.maxLife;
+            if(u >= 1 || sp.x < -30 || sp.y < -30){
+              sparks[j] = spawnSpark(cov, false);
               continue;
             }
-            var alpha = (t < 0.15 ? (t / 0.15) : (1 - t)) * 0.85;
-            var rad = p.r * (1.2 - t * 0.5);
-            var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad * 4.2);
-            g.addColorStop(0, 'rgba(' + p.c[0] + ',' + p.c[1] + ',' + p.c[2] + ',' + alpha.toFixed(3) + ')');
-            g.addColorStop(0.35, 'rgba(' + p.c[0] + ',' + p.c[1] + ',' + p.c[2] + ',' + (alpha * 0.45).toFixed(3) + ')');
-            g.addColorStop(1, 'rgba(' + p.c[0] + ',' + p.c[1] + ',' + p.c[2] + ',0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, rad * 4.2, 0, Math.PI * 2);
-            ctx.fill();
+            var sa = (u < 0.12 ? (u / 0.12) : (1 - u)) * 0.9;
+            var sr = sp.r * (1.2 - u * 0.45);
+            var sg = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, sr * 4.0);
+            sg.addColorStop(0, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',' + sa.toFixed(3) + ')');
+            sg.addColorStop(0.4, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',' + (sa * 0.42).toFixed(3) + ')');
+            sg.addColorStop(1, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath(); ctx.arc(sp.x, sp.y, sr * 4.0, 0, 6.283); ctx.fill();
           }
           ctx.globalCompositeOperation = 'source-over';
         }
-        requestAnimationFrame(tick);
+        requestAnimationFrame(frame);
       }
-      requestAnimationFrame(tick);
+      requestAnimationFrame(frame);
     })();
   </script>
 </body>
