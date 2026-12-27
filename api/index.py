@@ -1697,8 +1697,8 @@ def cfg_payload(s, cid, exp, gb, client="", iat=0, down_mbps=0, up_mbps=0, plan_
     def _car_ok(cand):
         cc = _clean_carrier((cand["carrier"] if "carrier" in cand.keys() else "") or "all", allow_empty=False)
         c_vid = int((cand["vps_id"] if "vps_id" in cand.keys() else 1) or 1)
-        # Empêcher une config Orange VPS #2 (DevsVpn2) d'embarquer les relais saturés du VPS #1
-        if s_vid == 2 and c_vid != 2 and cc != "mtn":
+        # Empêcher une config d'un VPS d'embarquer les relais non-MTN d'un autre VPS
+        if s_vid != c_vid and cc != "mtn":
             return False
         if eff_car == "all":
             return True
@@ -2315,7 +2315,7 @@ def api_redeem():
         gb_r = r["gb"] or 0
         if gb_r > 0 and cfg_used_for(r, hwid) >= int(gb_r * 1024**3):
             return jsonify(ok=False, error="QUOTA ATTEINT", state="quota", status_label="QUOTA ATTEINT"), 403
-        if is_shared(r) and not r["is_broadcast"]:
+        if is_shared(r) and not r["is_broadcast"] and not (r["group_id"] if "group_id" in r.keys() else None):
             known = query_one("SELECT device_type FROM config_devices WHERE config_id=%s AND hwid=%s", (r["id"], hwid))
             if not known:
                 max_u = max(1, r["max_users"] or 1)
@@ -2380,10 +2380,13 @@ def api_redeem():
         return jsonify(ok=False, error="Code expiré"), 400
 
     add = c["mb"] * MB
-    db().execute("UPDATE codes SET used_at=%s WHERE code=%s AND used_at IS NULL", (now(), code))
+    cur_c = db().execute("UPDATE codes SET used_at=%s WHERE code=%s AND used_at IS NULL", (now(), code))
+    if not cur_c or getattr(cur_c, "rowcount", 0) != 1:
+        db().rollback()
+        return jsonify(ok=False, error="Code déjà utilisé"), 400
     db().execute('UPDATE devices SET total=total+%s, "left"="left"+%s WHERE hwid=%s', (add, add, hwid))
     db().commit()
-    return jsonify(ok=True, **dj(device(hwid)))
+    return jsonify(ok=True, force_disconnect=force_disc, **dj(device(hwid)))
 
 
 def _mark_config_delivered(hwid, cids, platform=""):
@@ -2457,14 +2460,16 @@ def api_ack_config():
 
 def _maybe_reset_daily_quotas(hwid=None):
     """Réinitialise à minuit (heure Cameroun) le quota des forfaits journaliers (ex: 1 Go/jour)."""
-    today_cmr = now()[:10]
+    today_cmr = datetime.now(TZ_CMR).strftime("%Y-%m-%d")
     try:
         if hwid:
             rows = query_all(
                 "SELECT id, daily_gb, expires FROM configs "
-                "WHERE hwid=%s AND revoked=FALSE AND COALESCE(daily_gb, 0) > 0 "
-                "AND COALESCE(daily_reset_day, '') <> %s",
-                (hwid, today_cmr),
+                "WHERE revoked=FALSE AND COALESCE(daily_gb, 0) > 0 "
+                "AND COALESCE(daily_reset_day, '') <> %s "
+                "AND (hwid=%s OR id IN (SELECT config_id FROM config_devices WHERE hwid=%s) "
+                "OR group_id IN (SELECT group_id FROM group_members WHERE hwid=%s))",
+                (today_cmr, hwid, hwid, hwid),
             )
         else:
             rows = query_all(
@@ -2490,12 +2495,15 @@ def _maybe_reset_daily_quotas(hwid=None):
                 "rev=COALESCE(rev, 1)+1 WHERE id=%s",
                 (dgb, today_cmr, r["id"]),
             )
-            db().execute("UPDATE config_devices SET used=0, blob_base_used=0 WHERE config_id=%s", (r["id"],))
+            db().execute("UPDATE config_devices SET used=0, blob_base_used=0, blob_rev=COALESCE(blob_rev,0)+1 WHERE config_id=%s", (r["id"],))
             changed = True
         if changed:
             db().commit()
     except Exception:
-        pass
+        try:
+            db().rollback()
+        except Exception:
+            pass
 
 
 @app.post("/api/sync")
@@ -2532,18 +2540,25 @@ def api_sync():
             if used > 0:
                 set_setting(_dup_key, f"{_now_s}:{used}")
         except Exception:
-            pass
+            try:
+                db().rollback()
+            except Exception:
+                pass
 
     own = get_cfg(cid, hwid) if cid else None
     if cid and not own:
         cand = query_one("SELECT * FROM configs WHERE id=%s", (cid,))
-        if cand and is_shared(cand) and not cand["is_broadcast"]:
+        if cand and cstatus(cand) == "actif" and is_shared(cand) and not cand["is_broadcast"] and not (cand["group_id"] if "group_id" in cand.keys() else None):
             max_u = max(1, cand["max_users"] or 1)
             cnt_r = query_one("SELECT COUNT(*) AS cnt FROM config_devices WHERE config_id=%s", (cid,))
-            if (cnt_r["cnt"] if cnt_r else 0) < max_u:
+            kind_s = device_kind(plat_in)
+            kind_ok = True
+            if max_u == 2:
+                kind_ok = not query_one("SELECT 1 FROM config_devices WHERE config_id=%s AND device_type=%s", (cid, kind_s))
+            if kind_ok and (cnt_r["cnt"] if cnt_r else 0) < max_u:
                 db().execute(
                     "INSERT INTO config_devices(config_id,hwid,created,device_type) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                    (cid, hwid, now(), device_kind(plat_in)),
+                    (cid, hwid, now(), kind_s),
                 )
                 own = cand
     if used:
@@ -2827,6 +2842,7 @@ def _run_panel_self_heal(now_ts=None):
         if (ts - last_h) < 300:
             return
         set_setting("self_heal_ts", str(ts))
+        _maybe_reset_daily_quotas()
         now_s = now_sec()
         # 1. Passer proprement les configs expirées de 'actif' -> 'expire'
         db().execute(
@@ -2835,11 +2851,12 @@ def _run_panel_self_heal(now_ts=None):
             "AND expires IS NOT NULL AND expires<>'' AND expires <= %s",
             (now_s,),
         )
-        # 4. Passer proprement les configs individuelles épuisées de 'actif' -> 'quota'
+        # 4. Passer proprement les configs communes/personnelles épuisées de 'actif' -> 'quota'
         db().execute(
             "UPDATE configs SET state='quota', online_ts=0 "
             "WHERE NOT revoked AND COALESCE(state,'actif')='actif' "
             "AND group_id IS NULL AND COALESCE(daily_gb,0)<=0 "
+            "AND COALESCE(quota_mode,'common')='common' "
             "AND COALESCE(gb,0)>0 AND COALESCE(used,0) >= gb * 1073741824.0"
         )
     except Exception:
@@ -3424,7 +3441,7 @@ def login():
 
 
 @app.route("/select-vps", methods=["GET", "POST"])
-@admin
+@superadmin
 def select_vps():
     nodes = get_vps_nodes()
     valid_ids = {int(n["id"]) for n in nodes}
@@ -3917,6 +3934,11 @@ def maybe_auto_failover(force=False):
 
 @app.get("/api/cron/health")
 def api_cron_health():
+    expected = (os.environ.get("CRON_SECRET") or get_vps_sync_secret() or "").strip()
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    got = (request.headers.get("X-VPS-Secret") or (auth_hdr[7:].strip() if auth_hdr.startswith("Bearer ") else "")).strip()
+    if not expected or not got or not secrets.compare_digest(got, expected):
+        return jsonify(ok=False, error="Unauthorized"), 403
     auto_mode = request.args.get("auto") == "1"
     return jsonify(ok=True, **maybe_auto_failover(force=not auto_mode))
 
@@ -6809,29 +6831,43 @@ def reseller_portal():
         if f.get("ext"):
             cid = parse_int(f["ext"], 0)
             add_days = parse_int(f.get("add_days"), 30, 1, 365)
-            cur = query_one("SELECT expires FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
-            if cur:
+            cur = query_one("SELECT expires, revoked, state FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            if cur and not cur["revoked"] and (cur["state"] or "") not in ("revoque", "srvdel"):
                 base_ts = max(int(time.time()), ts_of(cur["expires"]))
                 new_exp = datetime.fromtimestamp(base_ts + add_days * 86400, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-                db().execute("UPDATE configs SET expires=%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (new_exp, cid, res["id"]))
+                db().execute(
+                    "UPDATE configs SET expires=%s, state=CASE WHEN state='expire' THEN 'actif' ELSE state END, "
+                    "rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s",
+                    (new_exp, cid, res["id"]),
+                )
                 audit("Revendeur prolongation", res["username"], f"ID {cid} +{add_days}j")
                 db().commit()
                 return redirect(url_for("reseller_portal", msg=f"Durée prolongée de +{add_days} jours."))
         if f.get("addgb"):
             cid = parse_int(f["addgb"], 0)
             g_add = max(0.0, parse_float(f.get("gbv"), 0.0))
-            cur = query_one("SELECT max_users, quota_mode, carrier, plan_name FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            cur = query_one("SELECT max_users, quota_mode, carrier, plan_name, revoked, state FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
             is_free_mtn_bonus = cur and ((cur["carrier"] or "").strip().lower() == "mtn") and ((cur["plan_name"] or "").strip().lower() == "bonus mtn 1 go")
-            if is_free_mtn_bonus:
+            if cur and (cur["revoked"] or (cur["state"] or "") in ("revoque", "srvdel")):
+                err = "Impossible de recharger une configuration révoquée ou supprimée."
+            elif is_free_mtn_bonus:
                 err = "Le Bonus MTN est plafonné à 1 Go gratuit (non rechargeable côté revendeur)."
             elif cur and g_add > 0:
                 cost_gb = g_add * int(cur["max_users"] or 1) if (cur["quota_mode"] or "common") == "individual" else g_add
-                if cost_gb > rem_gb:
+                upd_r = db().execute(
+                    "UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s AND (COALESCE(credit_gb,0)-COALESCE(used_gb,0)) >= %s",
+                    (cost_gb, res["id"], cost_gb - 1e-6),
+                )
+                if not upd_r or getattr(upd_r, "rowcount", 0) != 1:
+                    db().rollback()
                     err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
                 else:
-                    db().execute("UPDATE configs SET gb=COALESCE(gb,0)+%s, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (g_add, cid, res["id"]))
-                    db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
+                    db().execute(
+                        "UPDATE configs SET gb=COALESCE(gb,0)+%s, state=CASE WHEN state='quota' THEN 'actif' ELSE state END, "
+                        "rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s",
+                        (g_add, cid, res["id"]),
+                    )
                     audit("Revendeur ajout Go", res["username"], f"ID {cid} +{g_add} Go (coût {cost_gb:.1f} Go)")
                     db().commit()
                     return redirect(url_for("reseller_portal", msg=f"+{g_add:g} Go ajoutés au client."))
@@ -6860,10 +6896,18 @@ def reseller_portal():
                 return redirect(url_for("reseller_portal", msg=f"ID NPV mis à jour ({nid_r or 'effacé'})."))
         if f.get("reset_dev"):
             cid = parse_int(f["reset_dev"], 0)
-            cur = query_one("SELECT id FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+            cur = query_one("SELECT id, hwid FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             if cur:
-                db().execute("UPDATE configs SET hwid='', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
+                old_hws = {str(r_d["hwid"] or "").strip().upper() for r_d in query_all("SELECT hwid FROM config_devices WHERE config_id=%s", (cid,))}
+                if (cur["hwid"] or "").strip():
+                    old_hws.add(str(cur["hwid"]).strip().upper())
+                now_k = int(time.time())
+                for ohw in old_hws:
+                    if ohw:
+                        db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (now_k, ohw))
+                db().execute("UPDATE configs SET hwid='', online_ts=0, rev=COALESCE(rev,1)+1 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
                 db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
+                db().execute("DELETE FROM config_online WHERE config_id=%s", (cid,))
                 audit("Revendeur reset appareil", res["username"], f"ID {cid}")
                 db().commit()
                 return redirect(url_for("reseller_portal", msg="Appareils réinitialisés. Le client peut se reconnecter."))
@@ -6922,7 +6966,7 @@ def reseller_portal():
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
             cur_cnt = sum(1 for _rc in query_all("SELECT * FROM configs WHERE reseller_id=%s", (res["id"],)) if cstatus(_rc) == "actif" and (_rc["plan_name"] or "").strip().lower() != "bonus mtn 1 go")
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = (gb * qty) if qmode == "common" else (gb * nusers * qty)
+            cost_gb = 0.0 if carrier_mode == "mtn" else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
             all_best = pick_best_servers(limit=20, ensure_fresh=True)
             if npv_mode:
@@ -6997,9 +7041,16 @@ def reseller_portal():
                 if hwid_r:
                     device(hwid_r)
                 if cost_gb > 0:
-                    db().execute("UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s", (cost_gb, res["id"]))
-                audit("Vente revendeur", res["username"], f"{qty}x {cname or first_code}{' [NPV]' if npv_mode else (' [Bonus MTN 1 Go · 0 Go débité]' if carrier_mode == 'mtn' else '')}{' · ' + hwid_r if hwid_r else ''} · {gb} Go · {days}j {hours}h {minutes}m")
-                db().commit()
+                    upd_cr = db().execute(
+                        "UPDATE resellers SET used_gb=COALESCE(used_gb,0)+%s WHERE id=%s AND (COALESCE(credit_gb,0)-COALESCE(used_gb,0)) >= %s",
+                        (cost_gb, res["id"], cost_gb - 1e-6),
+                    )
+                    if not upd_cr or getattr(upd_cr, "rowcount", 0) != 1:
+                        db().rollback()
+                        err = f"Crédit insuffisant ({rem_gb:.1f} Go restants, {cost_gb:.1f} Go requis)."
+                if not err:
+                    audit("Vente revendeur", res["username"], f"{qty}x {cname or first_code}{' [NPV]' if npv_mode else (' [Bonus MTN 1 Go · 0 Go débité]' if carrier_mode == 'mtn' else '')}{' · ' + hwid_r if hwid_r else ''} · {gb} Go · {days}j {hours}h {minutes}m")
+                    db().commit()
                 res = query_one("SELECT * FROM resellers WHERE id=%s", (res["id"],))
                 new_code = first_code
                 new_link = base_url() + "c/" + first_tok
@@ -7140,6 +7191,7 @@ def admins_mgmt():
                         "WHERE admin_id=%s OR reseller_id IN (SELECT id FROM resellers WHERE admin_id=%s)",
                         (aid, aid),
                     )
+                    db().execute("UPDATE resellers SET enabled=FALSE WHERE admin_id=%s", (aid,))
                     db().execute("DELETE FROM admin_servers WHERE admin_id=%s", (aid,))
                     db().execute("DELETE FROM admins WHERE id=%s", (aid,))
                     audit("Admin supprimé", f"ID {aid}", "Configs associées désactivées")
@@ -7507,12 +7559,15 @@ def api_referral_claim_bonus():
     if bcfg:
         cur_gb = float(bcfg["gb"] or 0)
         new_gb = max(cur_gb, earned_gb)
-        db().execute(
-            "UPDATE configs SET gb=%s, expires=%s, state='actif', plan_name=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
-            (new_gb, exp_s, f"Bonus Parrainage ({int(round(new_gb * 1024))} Mo)", bcfg["id"]),
-        )
+        if new_gb > cur_gb:
+            db().execute(
+                "UPDATE configs SET gb=%s, expires=%s, state='actif', plan_name=%s, rev=COALESCE(rev,1)+1 WHERE id=%s",
+                (new_gb, exp_s, f"Bonus Parrainage ({int(round(new_gb * 1024))} Mo)", bcfg["id"]),
+            )
+            msg = f"Config Bonus mise à jour : {int(round(new_gb * 1024))} Mo ({refs_cnt} filleul{'s' if refs_cnt > 1 else ''}) !"
+        else:
+            msg = f"Config Bonus déjà à jour : {int(round(cur_gb * 1024))} Mo ({refs_cnt} filleul{'s' if refs_cnt > 1 else ''})."
         cid_out = int(bcfg["id"])
-        msg = f"Config Bonus mise à jour : {int(round(new_gb * 1024))} Mo ({refs_cnt} filleul{'s' if refs_cnt > 1 else ''}) !"
     else:
         top = pick_best_servers(limit=1, ensure_fresh=False)
         srv = top[0] if top else None
@@ -7649,17 +7704,13 @@ def api_account_register():
     if len(full_name) < 2 or len(phone) < 8:
         return _cors_json({"ok": False, "error": "Indiquez votre nom complet et votre numéro WhatsApp (min 8 chiffres)."}, 400)
 
-    existing = query_one("SELECT * FROM user_accounts WHERE phone=%s", (phone,))
+    existing = query_one("SELECT id FROM user_accounts WHERE phone=%s", (phone,))
     if existing:
         return _cors_json({
-            "ok": True,
+            "ok": False,
             "existing": True,
-            "full_name": existing["full_name"],
-            "access_code": existing["access_code"],
-            "promo_code": existing["promo_code"],
-            "invite_url": _invite_url_for(existing["promo_code"]),
-            "message": "Compte déjà inscrit ! Voici votre code d'accès personnel pour l'application Android.",
-        })
+            "error": "Ce numéro WhatsApp est déjà inscrit. Contactez le support Devs-Vpn si vous avez perdu votre code d'accès.",
+        }, 409)
 
     ref_id = 0
     if ref_promo:
@@ -7809,6 +7860,8 @@ def api_account_link_pc():
         return jsonify(ok=False, error="Refusé : cet HWID appartient à un téléphone Android ! Seul un ordinateur (Windows / Linux) peut être associé."), 400
     if query_one("SELECT 1 FROM user_accounts WHERE android_hwid=%s", (pc_hwid,)):
         return jsonify(ok=False, error="Refusé : cet HWID est déjà un téléphone Android enregistré."), 400
+    if query_one("SELECT 1 FROM user_accounts WHERE linked_pc_hwid=%s AND id<>%s", (pc_hwid, acc["id"])):
+        return jsonify(ok=False, error="Refusé : cet ordinateur est déjà associé à un autre compte."), 409
     db().execute("UPDATE user_accounts SET linked_pc_hwid=%s WHERE id=%s", (pc_hwid, acc["id"]))
     audit("PC lié au compte", acc["full_name"], f"Android={hwid} -> PC={pc_hwid}")
     db().commit()
@@ -7969,6 +8022,13 @@ def orders():
                 db().commit()
                 return redirect(url_for("orders"))
             if ord_row and f.get("approve") and ord_row["status"] != "approved":
+                _appr_c = db().execute(
+                    "UPDATE orders SET status='approved', reviewed_at=%s WHERE id=%s AND status<>'approved'",
+                    (now_sec(), oid),
+                )
+                if not _appr_c or getattr(_appr_c, "rowcount", 0) != 1:
+                    db().rollback()
+                    return redirect(url_for("orders"))
                 plan = query_one("SELECT * FROM plans WHERE id=%s", (ord_row["plan_id"],)) if ord_row["plan_id"] else None
                 dd = int(plan["duration_days"] or 30) if plan else 30
                 dh = int(plan["duration_hours"] or 0) if plan else 0
@@ -8007,7 +8067,7 @@ def orders():
                     exp_s = calc_expires(dd, dh, dm, ds)
                     dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
-                    reset_day = now()[:10] if daily_gb > 0 else ""
+                    reset_day = datetime.now(TZ_CMR).strftime("%Y-%m-%d") if daily_gb > 0 else ""
                     bal_r_o = pick_balanced_relay(s) if ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless" else ""
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,relay_host,admin_id,link_token) "
@@ -8029,6 +8089,8 @@ def orders():
                     ref_txt = f" · Bonus parrain +{ref_res[2]:g} Go -> {ref_res[1]}" if ref_res else ""
                     audit("Commande validée", f"#{oid} · {ord_row['hwid']}", f"{plan_name} -> {s['name']}{ref_txt}")
                     db().commit()
+                else:
+                    db().rollback()
                 return redirect(url_for("orders"))
             if ord_row and f.get("reject"):
                 reason = (f.get("reason") or "Capture non valide ou montant introuvable.").strip()[:200]
