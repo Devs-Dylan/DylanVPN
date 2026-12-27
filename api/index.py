@@ -5793,13 +5793,7 @@ def npv_users():
                 tok_i = secrets.token_urlsafe(16)
                 cu_i = str(uuid.uuid4())
                 lbl_i = cname or (f"Groupe {grp['name']} · NPV" if grp else f"Client NPV")
-                picked_relay_n = _validate_srv_relay(srv, f.get("relay_host") or "")
-                if not picked_relay_n:
-                    try:
-                        rk_n = rank_all_relays(force=False, server_id=int(srv["id"]))
-                        picked_relay_n = _clean_relay_host(rk_n.get("best") or "")
-                    except Exception:
-                        picked_relay_n = ""
+                picked_relay_n = _validate_srv_relay(srv, f.get("relay_host") or "") or pick_balanced_relay(srv)
                 db().execute(
                     "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s,%s,%s)",
@@ -7277,9 +7271,10 @@ def _grant_referral_bonus(buyer_hwid, order_id, plan_name=""):
         top = pick_best_servers(limit=1, ensure_fresh=False)
         srv = top[0] if top else None
         if srv:
+            bal_r_ref = pick_balanced_relay(srv)
             db().execute(
-                "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',%s,%s)",
+                "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,relay_host,admin_id,link_token) "
+                "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',%s,%s,%s)",
                 (
                     ref_hwid,
                     srv["id"],
@@ -7290,6 +7285,7 @@ def _grant_referral_bonus(buyer_hwid, order_id, plan_name=""):
                     f"Bonus Parrainage (+{bonus_gb:g} Go)",
                     "🎁 Bonus Parrainage",
                     gen_code9(),
+                    bal_r_ref,
                     current_admin_id(),
                     secrets.token_urlsafe(16),
                 ),
@@ -7466,10 +7462,11 @@ def api_referral_claim_bonus():
         if not srv:
             return jsonify(ok=False, error="Aucun serveur actif disponible pour le moment."), 503
         code_i = gen_code9()
+        bal_r_b = pick_balanced_relay(srv)
         db().execute(
-            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',0,%s)",
-            (hwid, srv["id"], srv["name"], now_sec(), exp_s, earned_gb, f"Bonus Parrainage ({earned_mb} Mo)", "🎁 Bonus Parrainage", code_i, secrets.token_urlsafe(16)),
+            "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,relay_host,admin_id,link_token) "
+            "VALUES(%s,%s,%s,NULL,'',%s,%s,%s,0,0,%s,%s,%s,1,'individual',FALSE,'orange',%s,0,%s)",
+            (hwid, srv["id"], srv["name"], now_sec(), exp_s, earned_gb, f"Bonus Parrainage ({earned_mb} Mo)", "🎁 Bonus Parrainage", code_i, bal_r_b, secrets.token_urlsafe(16)),
         )
         row_new = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
         cid_out = int(row_new["id"]) if row_new else 0
@@ -7954,10 +7951,11 @@ def orders():
                     dev_row = query_one("SELECT note FROM devices WHERE hwid=%s", (ord_row["hwid"],))
                     client_lbl = (dev_row["note"] if (dev_row and dev_row["note"]) else "") or plan_name
                     reset_day = now()[:10] if daily_gb > 0 else ""
+                    bal_r_o = pick_balanced_relay(s) if ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless" else ""
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,admin_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,%s,%s,%s)",
-                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, daily_gb, reset_day, down_m, up_m, plan_name, client_lbl, code_i, cfg_carrier, current_admin_id(), tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,carrier,relay_host,admin_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',FALSE,%s,%s,%s,%s)",
+                        (ord_row["hwid"], s["id"], s["name"], bs["id"] if bs else None, bs["name"] if bs else "", now_sec(), exp_s, gb, daily_gb, reset_day, down_m, up_m, plan_name, client_lbl, code_i, cfg_carrier, bal_r_o, current_admin_id(), tok_i),
                     )
                     cfg_created = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = cfg_created["id"] if cfg_created else None
