@@ -7130,7 +7130,7 @@ def reseller_portal():
             if left_pct < 10.0:
                 low_clients.append({"name": r["client"] or r["code9"] or "Client", "pct": round(left_pct, 1)})
         c_day = to_cmr(r["created"])[:10]
-        if c_day in day_sales_gb and ((r.get("carrier") or "").strip().lower() != "mtn"):
+        if c_day in day_sales_gb and st not in ("revoque", "srvdel") and ((r.get("carrier") or "").strip().lower() != "mtn"):
             cost_row = gb_v * int(r["max_users"] or 1) if (r["quota_mode"] or "common") == "individual" else gb_v
             day_sales_gb[c_day] += cost_row
             day_sales_cnt[c_day] += 1
