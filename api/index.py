@@ -1624,6 +1624,8 @@ def _srv_ep(s, host_override=None):
                 vcfg["host_hdr"] = host_override
             _tr = str(vcfg.get("transport") or "tcp").strip().lower()
             _sec = str(vcfg.get("security") or ("tls" if int(s["port"] or 0) == 443 else "none")).strip().lower()
+            if _tr == "ws" and "?ed=" in str(vcfg.get("path") or ""):
+                vcfg["path"] = str(vcfg.get("path") or "/vless").split("?", 1)[0] or "/vless"
             if _sec == "tls" and _tr in ("ws", "httpupgrade") and not str(vcfg.get("alpn") or "").strip():
                 vcfg["alpn"] = "http/1.1"
         ep["vless"] = vcfg
@@ -1638,7 +1640,7 @@ def _srv_endpoints_for_client(s, seed="", preferred_relay=""):
     if proto in XRAY_PROTOCOLS:
         relays = _srv_relay_hosts(s)
         pref = _clean_relay_host(preferred_relay or "")
-        if pref and relays:
+        if pref and relays and pref.lower() in {rh.lower() for rh in relays}:
             rest = [rh for rh in relays if rh.lower() != pref.lower()]
             return [_srv_ep(s, host_override=rh) for rh in ([pref] + rest)]
         if len(relays) > 1:
@@ -2803,6 +2805,48 @@ def pick_balanced_relay(srv, extra_counts=None):
     return best_r
 
 
+def _run_panel_self_heal(now_ts=None):
+    """Maintenance silencieuse toutes les 5 min : nettoie expire/quota, répare les forfaits /jour et déclenche le reset quotidien."""
+    ts = int(now_ts or time.time())
+    try:
+        last_h = parse_int(get_setting("self_heal_ts", "0"), 0)
+        if (ts - last_h) < 300:
+            return
+        set_setting("self_heal_ts", str(ts))
+        now_s = now_sec()
+        # 1. Auto-réparer les forfaits /jour qui auraient daily_gb=0
+        db().execute(
+            "UPDATE configs SET daily_gb=CASE WHEN COALESCE(gb,0)>0 THEN gb ELSE 1.0 END, "
+            "daily_reset_day=CASE WHEN COALESCE(daily_reset_day,'')='' THEN %s ELSE daily_reset_day END "
+            "WHERE NOT revoked AND COALESCE(daily_gb,0)<=0 AND LOWER(COALESCE(plan_name,'')) LIKE %s",
+            (now_s[:10], "%/jour%"),
+        )
+        # 2. Reset quotidien des forfaits daily_gb à minuit
+        try:
+            _maybe_reset_daily_quotas()
+        except Exception:
+            pass
+        # 3. Passer proprement les configs expirées de 'actif' -> 'expire'
+        db().execute(
+            "UPDATE configs SET state='expire', online_ts=0 "
+            "WHERE NOT revoked AND COALESCE(state,'actif')='actif' "
+            "AND expires IS NOT NULL AND expires<>'' AND expires <= %s",
+            (now_s,),
+        )
+        # 4. Passer proprement les configs individuelles épuisées de 'actif' -> 'quota'
+        db().execute(
+            "UPDATE configs SET state='quota', online_ts=0 "
+            "WHERE NOT revoked AND COALESCE(state,'actif')='actif' "
+            "AND group_id IS NULL AND COALESCE(daily_gb,0)<=0 "
+            "AND COALESCE(gb,0)>0 AND COALESCE(used,0) >= gb * 1073741824.0"
+        )
+    except Exception:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+
+
 @app.post("/api/vps/npv-sync")
 def api_vps_npv_sync():
     """Synchronisation bidirectionnelle ultra-rapide (delta hash + batch) avec le gardien Xray sur le VPS."""
@@ -2949,6 +2993,7 @@ def api_vps_npv_sync():
     for cid_off in offline_cids:
         db().execute("UPDATE configs SET online_ts=0 WHERE id=%s", (cid_off,))
     set_setting(vps_sync_ts_key(req_vps_id), str(now_ts))
+    _run_panel_self_heal(now_ts)
     raw_metrics = j.get("metrics")
     if isinstance(raw_metrics, dict):
         clean_m = {
