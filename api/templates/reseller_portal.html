@@ -320,8 +320,8 @@
               <div class="rp-mini-act">
                 {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)">vless://</button>
                 {% elif r.is_vless_srv and st not in ('revoque','srvdel') %}<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" name="enable_npv" value="{{ r.id }}" title="Générer un lien vless:// NPV gratuitement (0 Go débité)">📱 +NPV</button></form>{% endif %}
-                {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)">Code</button>{% endif %}
-                {% if r.link_token %}<button type="button" class="ib" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">Lien</button>{% endif %}
+                {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier le code d'activation">🔑 Code</button>{% endif %}
+                {% if r.link_token %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier le lien portail client">🔗 Portail</button>{% endif %}
                 <a class="ib" style="color:#86efac;border-color:rgba(37,211,102,.35);text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text={{ share_txt|urlencode }}">WA</a>
                 {% if r.can_cancel_refund %}
                 <form method="post" data-confirm="Révoquer cette config qui ne fonctionne pas et récupérer +{{ '%g'|format(r.refund_gb) }} Go restants sur votre solde ?">

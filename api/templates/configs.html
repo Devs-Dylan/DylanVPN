@@ -228,7 +228,8 @@
           <div class="act" style="justify-content:flex-end">
             {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)" title="Copier le lien vless:// NPV Tunnel">vless://</button>
             {% elif r.is_vless_srv and st not in ('revoque','srvdel') %}<form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" name="enable_npv" value="{{ r.id }}" title="Activer NPV Tunnel (vless://) sur cette config">📱 +NPV</button></form>{% endif %}
-            {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier code">Code</button>{% endif %}
+            {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier le code d'activation">Code</button>{% endif %}
+            {% if r.link_token %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier le lien portail client">🔗 Portail</button>{% endif %}
             {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
             <div class="dd">
               <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
