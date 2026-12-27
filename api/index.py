@@ -2814,19 +2814,7 @@ def _run_panel_self_heal(now_ts=None):
             return
         set_setting("self_heal_ts", str(ts))
         now_s = now_sec()
-        # 1. Auto-réparer les forfaits /jour qui auraient daily_gb=0
-        db().execute(
-            "UPDATE configs SET daily_gb=CASE WHEN COALESCE(gb,0)>0 THEN gb ELSE 1.0 END, "
-            "daily_reset_day=CASE WHEN COALESCE(daily_reset_day,'')='' THEN %s ELSE daily_reset_day END "
-            "WHERE NOT revoked AND COALESCE(daily_gb,0)<=0 AND LOWER(COALESCE(plan_name,'')) LIKE %s",
-            (now_s[:10], "%/jour%"),
-        )
-        # 2. Reset quotidien des forfaits daily_gb à minuit
-        try:
-            _maybe_reset_daily_quotas()
-        except Exception:
-            pass
-        # 3. Passer proprement les configs expirées de 'actif' -> 'expire'
+        # 1. Passer proprement les configs expirées de 'actif' -> 'expire'
         db().execute(
             "UPDATE configs SET state='expire', online_ts=0 "
             "WHERE NOT revoked AND COALESCE(state,'actif')='actif' "
@@ -4572,9 +4560,8 @@ def configs():
                 eff_plan_i = (f"{plan_name} · Orange+MTN" if plan_name else "Orange + Bonus MTN") if mtn_srv else plan_name
                 b_srv_id = mtn_srv["id"] if mtn_srv else (bs["id"] if bs else None)
                 b_srv_nm = mtn_srv["name"] if mtn_srv else (bs["name"] if bs else "")
-                is_daily_c = ("/jour" in (eff_plan_i or "").lower()) or (eff_c_i == "mtn" and gb <= 1.0 and days >= 7)
-                d_gb_c = gb if is_daily_c else 0.0
-                d_rst_c = now()[:10] if is_daily_c else ""
+                d_gb_c = 0.0
+                d_rst_c = ""
                 db().execute(
                     "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -6973,9 +6960,8 @@ def reseller_portal():
                     eff_plan_i = (f"{plan_lbl} · Orange+MTN" if plan_lbl else "Orange + Bonus MTN") if mtn_srv_r else plan_lbl
                     b_id_i = mtn_srv_r["id"] if mtn_srv_r else (bsrv["id"] if bsrv else None)
                     b_nm_i = mtn_srv_r["name"] if mtn_srv_r else (bsrv["name"] if bsrv else "")
-                    is_daily_r = ("/jour" in (eff_plan_i or "").lower()) or (eff_car_i == "mtn" and gb <= 1.0 and days >= 7)
-                    d_gb_r = gb if is_daily_r else 0.0
-                    d_rst_r = now()[:10] if is_daily_r else ""
+                    d_gb_r = 0.0
+                    d_rst_r = ""
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
                         "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
