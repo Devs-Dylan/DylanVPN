@@ -1,0 +1,19 @@
+{
+  "name": "Devs-Vpn",
+  "short_name": "Devs-Vpn",
+  "description": "Portail officiel Devs-Vpn — Téléchargement, suivi de forfait, parrainage et configs routeurs.",
+  "start_url": "/telecharger",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0a0f",
+  "theme_color": "#8b5cf6",
+  "icons": [
+    {
+      "src": "/static/dragon-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

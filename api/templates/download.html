@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>{{ BRAND_NAME }} — Connexion Chiffrée Haute Vitesse</title>
   <meta name="description" content="Téléchargez Devs-Vpn officiel pour Android, Windows et Linux. Tunnel haute vitesse Orange & MTN, paiement Mobile Money intégré et parrainage.">
+  <meta name="theme-color" content="#8b5cf6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='dragon-logo.png') }}">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='dragon-logo.png') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -966,5 +970,6 @@
       requestAnimationFrame(frame);
     })();
   </script>
+  <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}</script>
 </body>
 </html>

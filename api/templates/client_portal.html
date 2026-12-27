@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#8b5cf6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='dragon-logo.png') }}">
   <title>{{ name }} — {{ BRAND_NAME }}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='dragon-logo.png') }}">
   <style>
@@ -39,7 +44,22 @@
       <div class="r"><span>Créé le</span><b>{{ created|cmr }}</b></div>
     </div>
     {% if can_dl %}<a class="btn" href="{{ file_url }}">Télécharger le fichier .npvs</a>{% endif %}
+    {% if code9 %}
+      <div style="margin-top:12px">
+        <button type="button" class="btn" style="cursor:pointer;border:1px solid var(--line);background:#221f2e;box-shadow:none;font-size:14px;padding:12px" onclick="navigator.clipboard.writeText({{ code9|tojson }}).then(()=>this.textContent='✓ Code copié !')">🔑 Copier code : {{ code9|fcode }}</button>
+      </div>
+    {% endif %}
+    {% if npv_vless_uri %}
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);display:grid;gap:8px">
+        <button type="button" class="btn" style="cursor:pointer;border:0;font-size:14.5px;padding:12px" onclick="navigator.clipboard.writeText({{ npv_vless_uri|tojson }}).then(()=>this.textContent='✓ Lien vless:// copié !')">📋 Copier vless:// (NPV / iPhone)</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <a class="btn" style="background:#1c2538;border:1px solid rgba(56,189,248,.35);box-shadow:none;font-size:13px;padding:10px" href="{{ router_xray_url }}">📡 Xray (Routeur)</a>
+          <a class="btn" style="background:#1c2538;border:1px solid rgba(52,211,153,.35);box-shadow:none;font-size:13px;padding:10px" href="{{ router_singbox_url }}">🌐 sing-box (OpenWrt)</a>
+        </div>
+      </div>
+    {% endif %}
     {% if msg %}<p class="note">{{ msg }}</p>{% endif %}
   </div>
+  <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}</script>
 </body>
 </html>

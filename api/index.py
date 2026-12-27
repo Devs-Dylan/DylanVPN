@@ -6436,6 +6436,16 @@ def client_page(token):
         msg = "Ce fichier n'est plus actif. Contactez l'administrateur."
     else:
         msg = ""
+    npv_uri = ""
+    cu_p = (r["client_uuid"] if "client_uuid" in r.keys() else "") or ""
+    if cu_p.strip() and st == "actif" and not quota_exhausted:
+        srv_p = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],))
+        if srv_p:
+            npv_uri = build_npv_vless_uri(
+                srv_p, cu_p.strip(), cid=r["id"],
+                label=(r["client"] or f"DevsVpn-NPV-{r['id']}"),
+                relay_host=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
+            )
     return render_template(
         "client_portal.html",
         name=(r["client"] or "").strip() or BRAND_NAME,
@@ -6443,7 +6453,114 @@ def client_page(token):
         gb=gb, pct=round(pct, 2), devs=devs, online=on, created=r["created"],
         down_mbps=r["down_mbps"] or 0, up_mbps=r["up_mbps"] or 0, plan_name=r["plan_name"] or "",
         can_dl=can_dl, file_url=url_for("client_file", token=token), msg=msg,
+        code9=(r["code9"] if st == "actif" and not quota_exhausted else ""),
+        npv_vless_uri=npv_uri,
+        router_xray_url=url_for("client_router_config", token=token, fmt="xray") if npv_uri else "",
+        router_singbox_url=url_for("client_router_config", token=token, fmt="singbox") if npv_uri else "",
     )
+
+
+def _vless_uri_to_router_cfg(uri, fmt="xray"):
+    """Convertit un lien vless:// Devs-Vpn en JSON prêt pour routeur OpenWrt / GL.iNet (Xray ou sing-box)."""
+    from urllib.parse import urlparse, parse_qs, unquote
+    p = urlparse(uri)
+    uid = unquote(p.username or "")
+    host = p.hostname or ""
+    port = int(p.port or 443)
+    q = parse_qs(p.query)
+    sni = (q.get("sni") or [host])[0]
+    ws_host = (q.get("host") or [sni])[0]
+    ws_path = unquote((q.get("path") or ["/vless"])[0])
+    use_tls = ((q.get("security") or ["tls"])[0]).lower() == "tls"
+    if fmt == "singbox":
+        out = {
+            "log": {"level": "warn"},
+            "inbounds": [
+                {"type": "mixed", "tag": "mixed-in", "listen": "0.0.0.0", "listen_port": 10808}
+            ],
+            "outbounds": [
+                {
+                    "type": "vless",
+                    "tag": "proxy",
+                    "server": host,
+                    "server_port": port,
+                    "uuid": uid,
+                    "tls": {"enabled": use_tls, "server_name": sni, "insecure": True},
+                    "transport": {"type": "ws", "path": ws_path, "headers": {"Host": ws_host}},
+                },
+                {"type": "direct", "tag": "direct"},
+                {"type": "block", "tag": "block"},
+            ],
+            "route": {"final": "proxy"},
+        }
+        return out
+    return {
+        "log": {"loglevel": "warning"},
+        "inbounds": [
+            {"tag": "socks-in", "listen": "0.0.0.0", "port": 10808, "protocol": "socks", "settings": {"udp": True}},
+            {"tag": "http-in", "listen": "0.0.0.0", "port": 10809, "protocol": "http"},
+        ],
+        "outbounds": [
+            {
+                "tag": "proxy",
+                "protocol": "vless",
+                "settings": {"vnext": [{"address": host, "port": port, "users": [{"id": uid, "encryption": "none"}]}]},
+                "streamSettings": {
+                    "network": "ws",
+                    "security": "tls" if use_tls else "none",
+                    "tlsSettings": {"serverName": sni, "allowInsecure": True} if use_tls else None,
+                    "wsSettings": {"path": ws_path, "headers": {"Host": ws_host}},
+                },
+            },
+            {"tag": "direct", "protocol": "freedom"},
+        ],
+    }
+
+
+@app.get("/c/<token>/router/<fmt>.json")
+def client_router_config(token, fmt):
+    if fmt not in ("xray", "singbox"):
+        return "Format invalide", 400
+    if limited("rf:" + ip(), 30):
+        return "Trop de requêtes", 429
+    r = cfg_by_token(token)
+    if not r:
+        return "Introuvable", 404
+    if cstatus(r) != "actif":
+        return "Configuration non active", 403
+    gb_cf = float(r["gb"] or 0)
+    if gb_cf > 0 and (r["used"] or 0) >= int(gb_cf * 1024**3):
+        return "Quota épuisé", 403
+    cu_p = (r["client_uuid"] if "client_uuid" in r.keys() else "") or ""
+    srv_p = query_one("SELECT * FROM servers WHERE id=%s", (r["server_id"],)) if cu_p.strip() else None
+    if not srv_p or not cu_p.strip():
+        return "Cette configuration ne possède pas encore de lien VLESS/NPV pour routeur.", 404
+    uri = build_npv_vless_uri(
+        srv_p, cu_p.strip(), cid=r["id"],
+        label=(r["client"] or f"DevsVpn-{r['id']}"),
+        relay_host=(r["relay_host"] if "relay_host" in r.keys() else "") or "",
+    )
+    cfg = _vless_uri_to_router_cfg(uri, fmt=fmt)
+    if fmt == "xray" and cfg["outbounds"][0]["streamSettings"].get("tlsSettings") is None:
+        del cfg["outbounds"][0]["streamSettings"]["tlsSettings"]
+    return json.dumps(cfg, indent=2), 200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": f'attachment; filename="devsvpn-{r["id"]}-{fmt}.json"',
+        "Cache-Control": "no-store",
+    }
+
+
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    return app.send_static_file("manifest.webmanifest")
+
+
+@app.get("/sw.js")
+def pwa_sw():
+    resp = app.send_static_file("sw.js")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.get("/c/<token>/file")
