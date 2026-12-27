@@ -4527,10 +4527,13 @@ def configs():
                 eff_plan_i = (f"{plan_name} · Orange+MTN" if plan_name else "Orange + Bonus MTN") if mtn_srv else plan_name
                 b_srv_id = mtn_srv["id"] if mtn_srv else (bs["id"] if bs else None)
                 b_srv_nm = mtn_srv["name"] if mtn_srv else (bs["name"] if bs else "")
+                is_daily_c = ("/jour" in (eff_plan_i or "").lower()) or (eff_c_i == "mtn" and gb <= 1.0 and days >= 7)
+                d_gb_c = gb if is_daily_c else 0.0
+                d_rst_c = now()[:10] if is_daily_c else ""
                 db().execute(
-                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], b_srv_id, b_srv_nm, now_sec(), exp_s, gb, down_m, up_m, eff_plan_i, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
+                    "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (hwid, s["id"], s["name"], b_srv_id, b_srv_nm, now_sec(), exp_s, gb, d_gb_c, d_rst_c, down_m, up_m, eff_plan_i, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
                 )
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
@@ -6925,10 +6928,13 @@ def reseller_portal():
                     eff_plan_i = (f"{plan_lbl} · Orange+MTN" if plan_lbl else "Orange + Bonus MTN") if mtn_srv_r else plan_lbl
                     b_id_i = mtn_srv_r["id"] if mtn_srv_r else (bsrv["id"] if bsrv else None)
                     b_nm_i = mtn_srv_r["name"] if mtn_srv_r else (bsrv["name"] if bsrv else "")
+                    is_daily_r = ("/jour" in (eff_plan_i or "").lower()) or (eff_car_i == "mtn" and gb <= 1.0 and days >= 7)
+                    d_gb_r = gb if is_daily_r else 0.0
+                    d_rst_r = now()[:10] if is_daily_r else ""
                     db().execute(
-                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
-                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (hwid_r, srv["id"], srv["name"], b_id_i, b_nm_i, now_sec(), exp_s, gb, eff_plan_i, lbl_i, code_i, nusers, qmode, eff_car_i, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
+                        "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
+                        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (hwid_r, srv["id"], srv["name"], b_id_i, b_nm_i, now_sec(), exp_s, gb, d_gb_r, d_rst_r, eff_plan_i, lbl_i, code_i, nusers, qmode, eff_car_i, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
                     )
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0
