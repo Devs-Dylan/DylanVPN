@@ -2519,6 +2519,20 @@ def api_sync():
     cid = parse_int(j.get("cid"), default=0, min_val=0)
     cids = [v for x in (j.get("cids") or [])[:50] if (v := parse_int(x, default=None)) is not None]
     plat_in = (j.get("platform") or "").strip().lower()
+    # Anti-double-comptage : ignorer un delta strictement identique envoyé à moins de 4s d'intervalle par le même appareil
+    if used > 0 and cid > 0:
+        _dup_key = f"sync_last_{hwid}_{cid}"
+        _now_s = int(time.time())
+        try:
+            _prev_raw = get_setting(_dup_key, "")
+            if _prev_raw and ":" in _prev_raw:
+                _p_ts, _p_u = _prev_raw.split(":", 1)
+                if (_now_s - int(_p_ts)) < 4 and int(_p_u) == used:
+                    used = 0
+            if used > 0:
+                set_setting(_dup_key, f"{_now_s}:{used}")
+        except Exception:
+            pass
 
     own = get_cfg(cid, hwid) if cid else None
     if cid and not own:
@@ -6714,68 +6728,74 @@ def reseller_portal():
         if not verify_csrf():
             return "CSRF invalide", 403
         f = request.form
-        if f.get("cancel_refund"):
-            cid = parse_int(f["cancel_refund"], 0)
+        if f.get("cancel_refund") or f.get("rev"):
+            cid = parse_int(f.get("cancel_refund") or f.get("rev"), 0)
             cur = query_one("SELECT * FROM configs WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
             if not cur:
                 err = "Compte introuvable."
             elif cur["revoked"] or (cur["state"] or "") in ("revoque", "srvdel"):
                 err = "Ce compte est déjà révoqué ou annulé."
-            elif cur["expires"] and (cur["expires"] or "").strip() <= now_sec():
-                err = "Impossible de reprendre les Go : cette configuration est déjà expirée."
             else:
                 c_ts = ts_of(cur["created"])
                 used_b = int(cur["used"] or 0)
                 cli_s = (cur["client"] or "").strip()
                 car_s = (cur["carrier"] or "").strip().lower()
                 is_free_bonus = (car_s == "mtn") and ((cur["plan_name"] or "").strip().lower() == "bonus mtn 1 go")
-                if is_free_bonus:
-                    err = "Les fichiers Bonus MTN (1 Go gratuit) ne débitent pas votre crédit : annulez le forfait Orange associé pour récupérer vos Go."
+                is_expired = bool(cur["expires"] and (cur["expires"] or "").strip() <= now_sec())
+                _cur_qm = ((cur["quota_mode"] if "quota_mode" in cur.keys() else "individual") or "individual").strip().lower()
+                total_gb = float(cur["gb"] or 0) * (1 if _cur_qm == "common" else max(1, int(cur["max_users"] or 1)))
+                used_gb = used_b / (1024.0 ** 3)
+                # Si <= 5 Mo consommés (config n'a pas fonctionné), remboursement 100 % ; sinon remboursement du reste exact
+                if is_free_bonus or is_expired:
+                    refund_gb = 0.0
                 else:
-                    _cur_qm = ((cur["quota_mode"] if "quota_mode" in cur.keys() else "individual") or "individual").strip().lower()
-                    total_gb = float(cur["gb"] or 0) * (1 if _cur_qm == "common" else max(1, int(cur["max_users"] or 1)))
-                    used_gb = used_b / (1024.0 ** 3)
-                    # Si <= 5 Mo consommés (config n'a pas fonctionné), remboursement 100 % ; sinon remboursement du reste exact
                     refund_gb = round(total_gb, 2) if used_b <= 5 * 1024 * 1024 else round(max(0.0, total_gb - used_gb), 2)
-                    if refund_gb < 0.05:
-                        err = "Aucun volume restant récupérable sur cette configuration."
-                    else:
-                        new_lbl = cli_s if cli_s.startswith("[ANNULÉ]") else f"[ANNULÉ] {cli_s or cur['code9']}"
-                        upd = db().execute(
-                            "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, client=%s "
-                            "WHERE id=%s AND reseller_id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
-                            (new_lbl[:60], cid, res["id"]),
+                new_lbl = cli_s if cli_s.startswith("[ANNULÉ]") else f"[ANNULÉ] {cli_s or cur['code9']}"
+                # Collecter tous les appareils liés avant suppression pour les déconnecter immédiatement
+                kick_hwids = set()
+                if (cur["hwid"] or "").strip():
+                    kick_hwids.add((cur["hwid"] or "").strip().upper())
+                for _cd in query_all("SELECT hwid FROM config_devices WHERE config_id=%s", (cid,)):
+                    if (_cd["hwid"] or "").strip():
+                        kick_hwids.add((_cd["hwid"] or "").strip().upper())
+                upd = db().execute(
+                    "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, hwid='', rev=COALESCE(rev,1)+1, client=%s "
+                    "WHERE id=%s AND reseller_id=%s AND revoked=FALSE AND state NOT IN ('revoque','srvdel')",
+                    (new_lbl[:60], cid, res["id"]),
+                )
+                if upd.rowcount == 1:
+                    db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
+                    db().execute("DELETE FROM config_online WHERE config_id=%s", (cid,))
+                    _kick_ts = int(time.time())
+                    for _kh in kick_hwids:
+                        db().execute("UPDATE devices SET force_kick=%s WHERE hwid=%s", (_kick_ts, _kh))
+                    if car_s != "mtn" and cli_s.endswith(" · Orange"):
+                        base_p = cli_s[:-9]
+                        m_twins = query_all(
+                            "SELECT id, created, client FROM configs WHERE reseller_id=%s AND id!=%s AND LOWER(COALESCE(carrier,''))='mtn' AND client=%s AND revoked=FALSE",
+                            (res["id"], cid, f"{base_p} · MTN"),
                         )
-                        if upd.rowcount == 1:
-                            db().execute("DELETE FROM config_devices WHERE config_id=%s", (cid,))
-                            db().execute("DELETE FROM config_online WHERE config_id=%s", (cid,))
-                            if car_s != "mtn" and cli_s.endswith(" · Orange"):
-                                base_p = cli_s[:-9]
-                                m_twins = query_all(
-                                    "SELECT id, created, client FROM configs WHERE reseller_id=%s AND id!=%s AND LOWER(COALESCE(carrier,''))='mtn' AND client=%s AND revoked=FALSE",
-                                    (res["id"], cid, f"{base_p} · MTN"),
+                        for mt in m_twins:
+                            if abs(ts_of(mt["created"]) - c_ts) <= 5:
+                                db().execute(
+                                    "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, hwid='', rev=COALESCE(rev,1)+1, client=%s WHERE id=%s",
+                                    (f"[ANNULÉ] {mt['client']}"[:60], mt["id"]),
                                 )
-                                for mt in m_twins:
-                                    if abs(ts_of(mt["created"]) - c_ts) <= 5:
-                                        db().execute(
-                                            "UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0, client=%s WHERE id=%s",
-                                            (f"[ANNULÉ] {mt['client']}"[:60], mt["id"]),
-                                        )
-                            db().execute(
-                                "UPDATE resellers SET used_gb=GREATEST(0, COALESCE(used_gb,0)-%s) WHERE id=%s",
-                                (refund_gb, res["id"]),
-                            )
-                            audit("Revendeur reprise Go", res["username"], f"ID {cid} · {cli_s or cur['code9']} · +{refund_gb:g} Go récupérés (conso {used_gb:.2f} Go)")
-                            db().commit()
-                            return redirect(url_for("reseller_portal", msg=f"Config révoquée : +{refund_gb:g} Go recrédités sur votre solde !"))
-                        else:
-                            err = "Ce compte a déjà été annulé."
-        if f.get("rev"):
-            cid = parse_int(f["rev"], 0)
-            db().execute("UPDATE configs SET revoked=TRUE, state='revoque', online_ts=0 WHERE id=%s AND reseller_id=%s", (cid, res["id"]))
-            audit("Revendeur révocation", res["username"], f"ID {cid}")
-            db().commit()
-            return redirect(url_for("reseller_portal", msg="Code révoqué."))
+                                db().execute("DELETE FROM config_devices WHERE config_id=%s", (mt["id"],))
+                                db().execute("DELETE FROM config_online WHERE config_id=%s", (mt["id"],))
+                    if refund_gb >= 0.05:
+                        db().execute(
+                            "UPDATE resellers SET used_gb=GREATEST(0, COALESCE(used_gb,0)-%s) WHERE id=%s",
+                            (refund_gb, res["id"]),
+                        )
+                        audit("Revendeur reprise Go", res["username"], f"ID {cid} · {cli_s or cur['code9']} · +{refund_gb:g} Go récupérés (conso {used_gb:.2f} Go)")
+                        db().commit()
+                        return redirect(url_for("reseller_portal", msg=f"Config révoquée et coupée : +{refund_gb:g} Go recrédités sur votre solde panel !"))
+                    audit("Revendeur révocation", res["username"], f"ID {cid} · {cli_s or cur['code9']} · 0 Go récupérable")
+                    db().commit()
+                    return redirect(url_for("reseller_portal", msg="Config révoquée et coupée sur l'appareil."))
+                else:
+                    err = "Ce compte a déjà été annulé."
         if f.get("pau"):
             cid = parse_int(f["pau"], 0)
             db().execute(
