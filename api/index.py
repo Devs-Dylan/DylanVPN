@@ -3840,11 +3840,12 @@ def maybe_auto_failover(force=False):
     failing_ids = {s["id"] for s in failing}
     allow_map = {s["id"]: bool(s["allow_failover"]) for s in srvs}
     srv_car_map = {s["id"]: _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False) for s in srvs}
+    srv_vps_map = {s["id"]: int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) for s in srvs}
     total_moved = 0
     if healthy_srvs:
         cur_ts = int(time.time())
         active_cfgs = query_all(
-            "SELECT id, server_id, backup_server_id, gb, is_broadcast, plan_name, expires, carrier "
+            "SELECT id, server_id, backup_server_id, gb, is_broadcast, plan_name, client, expires, carrier "
             "FROM configs WHERE revoked=FALSE AND state NOT IN ('revoque','expire','epuise','quota','admin_off') "
             "AND (gb=0 OR COALESCE(used,0) < gb*1073741824.0)"
         )
@@ -3855,18 +3856,27 @@ def maybe_auto_failover(force=False):
             cur_sid = c["server_id"]
             if cur_sid in allow_map and not allow_map[cur_sid]:
                 continue
+            cur_vps = srv_vps_map.get(cur_sid, 0)
+            vps_healthy = [hs for hs in healthy_srvs if (cur_vps == 0 or srv_vps_map.get(hs["id"], 1) == cur_vps)]
+            if not vps_healthy:
+                continue
             cfg_car = _clean_carrier((c["carrier"] if "carrier" in c.keys() else "") or "", allow_empty=True)
+            lbl_low = ((c["plan_name"] or "") + " " + (c["client"] or "")).lower()
+            is_mtn_hint = "mtn" in lbl_low
             eff_car = cfg_car or srv_car_map.get(cur_sid, "all")
             if eff_car != "all":
                 car_healthy = [
-                    hs for hs in healthy_srvs
+                    hs for hs in vps_healthy
                     if srv_car_map.get(hs["id"], "all") in (eff_car, "all")
                 ]
             else:
+                # Ne jamais basculer par erreur une config sans opérateur explicite vers un serveur MTN
                 car_healthy = [
-                    hs for hs in healthy_srvs
-                    if srv_car_map.get(hs["id"], "all") == "all"
-                ] or healthy_srvs
+                    hs for hs in vps_healthy
+                    if (srv_car_map.get(hs["id"], "all") == "all")
+                    or (is_mtn_hint and srv_car_map.get(hs["id"], "all") == "mtn")
+                    or (not is_mtn_hint and srv_car_map.get(hs["id"], "all") == "orange")
+                ]
             if not car_healthy:
                 continue
             ordered = pick_priority_servers_for_config(
