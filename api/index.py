@@ -3363,8 +3363,8 @@ def collect_stats():
 
     my_cfg_ids = {int(r["id"]) for r in cf}
     raw_live_devs = query_all(
-        "SELECT o.config_id, o.model, o.hwid, o.online_ts, o.last_seen, c.client, COALESCE(d.used_bytes,0) AS dev_used "
-        "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id LEFT JOIN devices d ON d.hwid=o.hwid "
+        "SELECT o.config_id, o.model, o.hwid, o.online_ts, o.last_seen, c.client, COALESCE(c.used,0) AS cfg_used "
+        "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id "
         "ORDER BY o.online_ts DESC, o.last_seen DESC LIMIT 60"
     )
     live_devs = [r for r in raw_live_devs if is_sup or int(r["config_id"] or 0) in my_cfg_ids][:6]
@@ -3374,7 +3374,7 @@ def collect_stats():
             "model": r["model"] or "Appareil",
             "hwid": r["hwid"],
             "online": (r["online_ts"] or 0) > nowts,
-            "used_fmt": fmt(r["dev_used"] or 0),
+            "used_fmt": fmt(r["cfg_used"] or 0),
             "last_seen": to_cmr(r["last_seen"]),
         }
         for r in live_devs
