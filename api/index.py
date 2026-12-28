@@ -7093,7 +7093,8 @@ def reseller_portal():
             include_mtn = bool(f.get("include_mtn")) and carrier_mode == "orange" and not npv_mode
             cur_cnt = sum(1 for _rc in query_all("SELECT * FROM configs WHERE reseller_id=%s", (res["id"],)) if cstatus(_rc) == "actif" and (_rc["plan_name"] or "").strip().lower() != "bonus mtn 1 go")
             rem_gb = max(0.0, float(res["credit_gb"] or 0) - float(res["used_gb"] or 0))
-            cost_gb = 0.0 if carrier_mode == "mtn" else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
+            is_free_mtn_new = (carrier_mode == "mtn" and gb <= 1.0 and plan_lbl.strip().lower() == "bonus mtn 1 go")
+            cost_gb = 0.0 if is_free_mtn_new else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
             all_best = pick_best_servers(limit=20, ensure_fresh=True)
             if npv_mode:
