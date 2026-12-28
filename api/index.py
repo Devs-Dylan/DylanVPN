@@ -655,6 +655,52 @@ def current_admin_id():
     return int(session.get("a_id") or 0)
 
 
+def _admin_quota_info(aid=None):
+    """Retourne None pour Super Admin / Catégorie A (illimité), ou le dict quota pour un Admin Catégorie B."""
+    target = current_admin_id() if aid is None else int(aid or 0)
+    if target <= 0:
+        return None
+    try:
+        r = query_one("SELECT COALESCE(admin_cat,'A') AS admin_cat, COALESCE(quota_gb,0) AS quota_gb, COALESCE(used_gb,0) AS used_gb FROM admins WHERE id=%s", (target,))
+        if not r or (r["admin_cat"] or "A").upper() != "B":
+            return None
+        q = max(0.0, float(r["quota_gb"] or 0.0))
+        u = max(0.0, float(r["used_gb"] or 0.0))
+        return {"cat": "B", "quota_gb": q, "used_gb": u, "rem_gb": max(0.0, q - u)}
+    except Exception:
+        return None
+
+
+def _admin_spend_gb(aid, amount):
+    """Débite atomiquement le quota Go d'un Admin Catégorie B. Retourne True si OK (ou si illimité)."""
+    info = _admin_quota_info(aid)
+    if info is None:
+        return True
+    amt = max(0.0, float(amount or 0.0))
+    if amt <= 0:
+        return True
+    cur = db().execute(
+        "UPDATE admins SET used_gb = COALESCE(used_gb,0) + %s "
+        "WHERE id=%s AND COALESCE(admin_cat,'A')='B' AND (COALESCE(quota_gb,0) - COALESCE(used_gb,0)) >= %s - 1e-6",
+        (amt, int(aid), amt),
+    )
+    return bool(cur and (getattr(cur, "rowcount", 0) or 0) == 1)
+
+
+def _admin_refund_gb(aid, amount):
+    """Rembourse du quota Go à un Admin Catégorie B."""
+    info = _admin_quota_info(aid)
+    if info is None:
+        return
+    amt = max(0.0, float(amount or 0.0))
+    if amt <= 0:
+        return
+    db().execute(
+        "UPDATE admins SET used_gb = GREATEST(0, COALESCE(used_gb,0) - %s) WHERE id=%s AND COALESCE(admin_cat,'A')='B'",
+        (amt, int(aid)),
+    )
+
+
 def disabled_admin_ids():
     """Retourne les IDs des administrateurs secondaires désactivés (mis en cache sur la requête)."""
     cached = getattr(g, "_disabled_admin_ids", None)
@@ -4638,6 +4684,14 @@ def configs():
                     "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1",
                     (s_vid_c,),
                 )
+            _aq_c = _admin_quota_info(_aid_c)
+            if _aq_c is not None:
+                _eff_u_c = 1 if hwid else max(1, nusers)
+                _cost_c = (gb * qty) if qmode == "common" else (gb * _eff_u_c * qty)
+                if gb <= 0:
+                    return redirect(url_for("configs", err="Admin Cat. B : un quota Go (> 0) est obligatoire (illimité réservé à Cat. A)."))
+                if not _admin_spend_gb(_aid_c, _cost_c):
+                    return redirect(url_for("configs", err=f"Quota Admin Cat. B insuffisant ({_aq_c['rem_gb']:.1f} Go restants, {_cost_c:.1f} Go requis)."))
             for idx in range(qty):
                 picked_relay = manual_relay_c or (pick_balanced_relay(s, relay_batch_c) if is_vless_c else "")
                 code_i = gen_code9()
@@ -5909,6 +5963,11 @@ def npv_users():
                 err = "Aucun serveur VLESS actif disponible."
             elif days == 0 and hours == 0 and minutes == 0:
                 err = "Indiquez une durée (Jours, Heures ou Minutes)."
+            elif _admin_quota_info(cur_aid) is not None and gb <= 0:
+                err = "Admin Cat. B : un quota Go (> 0) est obligatoire (illimité réservé à Cat. A)."
+            elif _admin_quota_info(cur_aid) is not None and not _admin_spend_gb(cur_aid, gb):
+                _aq_n = _admin_quota_info(cur_aid)
+                err = f"Quota Admin Cat. B insuffisant ({_aq_n['rem_gb']:.1f} Go restants, {gb:.1f} Go requis)."
             else:
                 exp_s = calc_expires(days, hours, minutes, 0)
                 code_i = gen_code9()
@@ -6781,10 +6840,24 @@ def resellers():
                 if is_sup:
                     db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s", (add_v, add_v, rid))
                 else:
-                    db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s AND admin_id=%s", (add_v, add_v, rid, cur_aid))
-                audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
-                db().commit()
-            return redirect(url_for("resellers"))
+                    _r_cur = query_one("SELECT credit_gb FROM resellers WHERE id=%s AND admin_id=%s", (rid, cur_aid))
+                    if _r_cur:
+                        if add_v > 0 and not _admin_spend_gb(cur_aid, add_v):
+                            _aq_r = _admin_quota_info(cur_aid)
+                            err = f"Quota Admin Cat. B insuffisant ({_aq_r['rem_gb']:.1f} Go restants, {add_v:.1f} Go requis)."
+                            db().rollback()
+                        else:
+                            if add_v < 0:
+                                _admin_refund_gb(cur_aid, min(abs(add_v), float(_r_cur["credit_gb"] or 0)))
+                            db().execute("UPDATE resellers SET credit_gb=CASE WHEN credit_gb+%s < 0 THEN 0 ELSE credit_gb+%s END WHERE id=%s AND admin_id=%s", (add_v, add_v, rid, cur_aid))
+                            audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
+                            db().commit()
+                            return redirect(url_for("resellers"))
+                    return redirect(url_for("resellers"))
+                if not err:
+                    audit("Crédit revendeur", f"ID {rid}", f"{add_v:+.1f} Go")
+                    db().commit()
+                    return redirect(url_for("resellers"))
         if f.get("rid"):
             rid = parse_int(f["rid"], 0)
             dname = (f.get("display_name") or "").strip()[:60]
@@ -6792,6 +6865,17 @@ def resellers():
             mcodes = max(1, parse_int(f.get("max_codes"), 100))
             note = (f.get("note") or "").strip()[:160]
             pw = (f.get("password") or "").strip()
+            if not is_sup and _admin_quota_info(cur_aid) is not None:
+                _r_prev = query_one("SELECT credit_gb FROM resellers WHERE id=%s AND admin_id=%s", (rid, cur_aid))
+                if _r_prev:
+                    _delta_gb = cgb - float(_r_prev["credit_gb"] or 0.0)
+                    if _delta_gb > 1e-6 and not _admin_spend_gb(cur_aid, _delta_gb):
+                        _aq_re = _admin_quota_info(cur_aid)
+                        err = f"Quota Admin Cat. B insuffisant ({_aq_re['rem_gb']:.1f} Go restants, {_delta_gb:.1f} Go requis)."
+                        db().rollback()
+                        return redirect(url_for("resellers"))
+                    elif _delta_gb < -1e-6:
+                        _admin_refund_gb(cur_aid, abs(_delta_gb))
             if pw:
                 if is_sup:
                     db().execute(
@@ -6827,6 +6911,9 @@ def resellers():
             err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
         elif query_one("SELECT 1 FROM resellers WHERE username=%s", (uname,)):
             err = "Cet identifiant revendeur existe déjà."
+        elif not is_sup and _admin_quota_info(cur_aid) is not None and not _admin_spend_gb(cur_aid, cgb):
+            _aq_rc = _admin_quota_info(cur_aid)
+            err = f"Quota Admin Cat. B insuffisant ({_aq_rc['rem_gb']:.1f} Go restants, {cgb:.1f} Go requis)."
         else:
             cur_vid_r = current_vps_id()
             db().execute(
@@ -7397,27 +7484,31 @@ def admins_mgmt():
                     dname = (f.get("display_name") or "").strip()[:60]
                     note = (f.get("note") or "").strip()[:160]
                     pw = (f.get("password") or "").strip()
+                    a_cat = "B" if (f.get("admin_cat") or "A").strip().upper() == "B" else "A"
+                    a_qgb = max(0.0, parse_float(f.get("quota_gb"), 0.0)) if a_cat == "B" else 0.0
                     if pw:
                         db().execute(
-                            "UPDATE admins SET display_name=%s, note=%s, password_hash=%s WHERE id=%s",
-                            (dname, note, _hash_pw(pw), aid),
+                            "UPDATE admins SET display_name=%s, note=%s, admin_cat=%s, quota_gb=%s, password_hash=%s WHERE id=%s",
+                            (dname, note, a_cat, a_qgb, _hash_pw(pw), aid),
                         )
                     else:
                         db().execute(
-                            "UPDATE admins SET display_name=%s, note=%s WHERE id=%s",
-                            (dname, note, aid),
+                            "UPDATE admins SET display_name=%s, note=%s, admin_cat=%s, quota_gb=%s WHERE id=%s",
+                            (dname, note, a_cat, a_qgb, aid),
                         )
                     db().execute("DELETE FROM admin_servers WHERE admin_id=%s", (aid,))
                     for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
                         if s_id > 0:
                             db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (aid, s_id))
-                    audit("Admin modifié", f"ID {aid}", dname)
+                    audit("Admin modifié", f"ID {aid}", f"{dname} · Cat.{a_cat}" + (f" ({a_qgb:g} Go)" if a_cat == "B" else ""))
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
                 uname = re.sub(r"[^a-zA-Z0-9_.\-]", "", (f.get("username") or "").strip().lower())[:40]
                 pw = (f.get("password") or "").strip()
                 dname = (f.get("display_name") or uname).strip()[:60]
                 note = (f.get("note") or "").strip()[:160]
+                a_cat = "B" if (f.get("admin_cat") or "A").strip().upper() == "B" else "A"
+                a_qgb = max(0.0, parse_float(f.get("quota_gb"), 0.0)) if a_cat == "B" else 0.0
                 if len(uname) < 3 or len(pw) < 4:
                     err = "Identifiant (min 3 car.) et mot de passe (min 4 car.) requis."
                 elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
@@ -7425,15 +7516,15 @@ def admins_mgmt():
                 else:
                     cur_vid_a = current_vps_id()
                     db().execute(
-                        "INSERT INTO admins(username,password_hash,display_name,enabled,note,vps_id,last_login,created) VALUES(%s,%s,%s,TRUE,%s,%s,'',%s)",
-                        (uname, _hash_pw(pw), dname, note, cur_vid_a, now()),
+                        "INSERT INTO admins(username,password_hash,display_name,enabled,note,admin_cat,quota_gb,used_gb,vps_id,last_login,created) VALUES(%s,%s,%s,TRUE,%s,%s,%s,0,%s,'',%s)",
+                        (uname, _hash_pw(pw), dname, note, a_cat, a_qgb, cur_vid_a, now()),
                     )
                     new_row = query_one("SELECT id FROM admins WHERE username=%s", (uname,))
                     if new_row:
                         for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
                             if s_id > 0:
                                 db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (new_row["id"], s_id))
-                    audit("Admin créé", uname, f"{dname} · VPS #{cur_vid_a}")
+                    audit("Admin créé", uname, f"{dname} · Cat.{a_cat}" + (f" ({a_qgb:g} Go)" if a_cat == "B" else "") + f" · VPS #{cur_vid_a}")
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
             rows = query_all("SELECT * FROM admins WHERE COALESCE(vps_id, 1)=%s ORDER BY id DESC", (current_vps_id(),))
