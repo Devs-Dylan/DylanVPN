@@ -632,6 +632,23 @@ def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
     )
 
 
+def _pick_vps3_npv_server():
+    """Retourne le serveur VLESS NPV dédié sur VPS #3 (empêche toute création NPV sur VPS #2)."""
+    v3 = query_all(
+        "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=3 "
+        "AND LOWER(COALESCE(protocol,''))='vless' "
+        "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+    )
+    if v3:
+        return v3[0]
+    other = query_all(
+        "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)<>2 "
+        "AND LOWER(COALESCE(protocol,''))='vless' "
+        "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+    )
+    return other[0] if other else None
+
+
 def current_admin_id():
     if is_superadmin():
         return 0
@@ -4598,6 +4615,10 @@ def configs():
             created_codes = []
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
+            if npv_mode and int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) != 3:
+                v3_srv_c = _pick_vps3_npv_server()
+                if v3_srv_c:
+                    s = v3_srv_c
             npv_id_c = _clean_npv_id(f.get("npv_id") or "")
             manual_relay_c = _validate_srv_relay(s, f.get("relay_host") or "")
             relay_batch_c = {}
@@ -5873,12 +5894,10 @@ def npv_users():
             plan_lbl = (f.get("plan_name") or "").strip()[:60]
             gid = parse_int(f.get("group_id"), 0)
             grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
-            cur_vid_cn = current_vps_id()
             srv_id_in = parse_int(f.get("server_id"), 0)
-            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in, cur_vid_cn)) if srv_id_in else None
+            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND COALESCE(vps_id,1)=3 AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
             if not srv:
-                all_v = query_all("SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=%s AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC", (cur_vid_cn,))
-                srv = all_v[0] if all_v else None
+                srv = _pick_vps3_npv_server()
             if hwid_n and not HWID_RE.match(hwid_n):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
             elif not srv:
@@ -7115,10 +7134,9 @@ def reseller_portal():
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
             all_best = pick_best_servers(limit=20, ensure_fresh=True)
             if npv_mode:
-                vless_pool = [x for x in all_best if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
-                if not vless_pool:
-                    vless_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
-                pick_pool = vless_pool
+                # Toutes les nouvelles configs NPV partent systématiquement sur VPS #3 (jamais VPS #2)
+                v3_srv = _pick_vps3_npv_server()
+                pick_pool = [v3_srv] if v3_srv else []
             elif carrier_mode == "mtn":
                 pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
             else:
