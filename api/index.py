@@ -3365,9 +3365,9 @@ def collect_stats():
     raw_live_devs = query_all(
         "SELECT o.config_id, o.model, o.hwid, o.online_ts, o.last_seen, c.client, COALESCE(c.used,0) AS cfg_used "
         "FROM config_online o LEFT JOIN configs c ON c.id=o.config_id "
-        "ORDER BY o.online_ts DESC, o.last_seen DESC LIMIT 60"
+        "ORDER BY o.online_ts DESC, o.last_seen DESC LIMIT 200"
     )
-    live_devs = [r for r in raw_live_devs if is_sup or int(r["config_id"] or 0) in my_cfg_ids][:6]
+    live_devs = [r for r in raw_live_devs if int(r["config_id"] or 0) in my_cfg_ids][:6]
     live_list = [
         {
             "client": r["client"] or "Client",
@@ -3382,7 +3382,12 @@ def collect_stats():
 
     if is_sup:
         audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs ORDER BY id DESC LIMIT 15")]
-        dev_count = query_one("SELECT COUNT(*) AS c FROM devices")["c"]
+        dev_hwids = {r["hwid"] for r in cf if (r["hwid"] or "").strip()}
+        if my_cfg_ids:
+            for _dr in query_all("SELECT DISTINCT hwid FROM config_devices WHERE config_id = ANY(%s)", (list(my_cfg_ids),)):
+                if (_dr["hwid"] or "").strip():
+                    dev_hwids.add(_dr["hwid"])
+        dev_count = len(dev_hwids)
     else:
         audits = [dict(r) for r in query_all("SELECT action, target, detail, created FROM audit_logs WHERE admin_id=%s ORDER BY id DESC LIMIT 15", (cur_aid,))]
         dev_count = len(admin_scope(cur_aid)["hwids"])
