@@ -7542,7 +7542,7 @@ def admins_mgmt():
     edit_allowed = set()
     try:
         _ensure_config_admin_col()
-        global_srvs = query_all("SELECT id, name, country, protocol FROM servers WHERE COALESCE(admin_id,0)=0 ORDER BY id ASC")
+        global_srvs = query_all("SELECT id, name, country, protocol, COALESCE(vps_id,1) AS vps_id FROM servers WHERE COALESCE(admin_id,0)=0 ORDER BY COALESCE(vps_id,1) ASC, id ASC")
         for x in query_all("SELECT admin_id, COUNT(*) AS c FROM admin_servers GROUP BY admin_id"):
             srv_counts[int(x["admin_id"])] = int(x["c"])
         for x in query_all(

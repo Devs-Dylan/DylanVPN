@@ -61,7 +61,7 @@
         {% for gs in global_srvs %}
         <label style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-size:12.5px;margin:0">
           <input type="checkbox" name="allowed_sids" value="{{ gs.id }}" {{ 'checked' if gs.id in edit_allowed else '' }} style="width:auto;margin:0;accent-color:var(--ac)">
-          <span><b>{{ gs.name }}</b> <span class="m">({{ gs.country }}{% if gs.protocol %} · {{ gs.protocol|upper }}{% endif %})</span></span>
+          <span><b>{{ gs.name }}</b> <span class="m">(VPS #{{ gs.vps_id or 1 }} · {{ gs.country }}{% if gs.protocol %} · {{ gs.protocol|upper }}{% endif %})</span></span>
         </label>
         {% endfor %}
       </div>
