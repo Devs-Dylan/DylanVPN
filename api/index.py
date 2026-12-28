@@ -2859,6 +2859,22 @@ def _run_panel_self_heal(now_ts=None):
             "AND COALESCE(quota_mode,'common')='common' "
             "AND COALESCE(gb,0)>0 AND COALESCE(used,0) >= gb * 1073741824.0"
         )
+        # 5. Nettoyage automatique des entrées orphelines (devices révoqués, online orphelins, clés sync_last_* périmées)
+        db().execute(
+            "DELETE FROM config_devices "
+            "WHERE config_id IN (SELECT id FROM configs WHERE revoked=TRUE)"
+        )
+        db().execute(
+            "DELETE FROM config_online "
+            "WHERE config_id NOT IN (SELECT id FROM configs WHERE NOT revoked)"
+        )
+        db().execute(
+            "DELETE FROM app_settings "
+            "WHERE key LIKE %s "
+            "AND (split_part(value, ':', 1) !~ '^[0-9]+$' "
+            "OR split_part(value, ':', 1)::bigint < %s)",
+            ("sync_last_%", ts - 60),
+        )
     except Exception:
         try:
             db().rollback()
