@@ -786,6 +786,7 @@ def get_vps_nodes():
     return [
         {"id": 1, "name": "VPS #1 · DevsVpn1", "ip": "77.216.180.202", "region": "Europe", "specs": "4 vCPU · 8 Go RAM", "enabled": True},
         {"id": 2, "name": "VPS #2 · DevsVpn2", "ip": "109.199.123.171", "region": "Europe", "specs": "6 vCPU · 12 Go RAM · 205 Mbps", "enabled": True},
+        {"id": 3, "name": "VPS #3 · DevsVpn3 (NPV)", "ip": "85.190.233.224", "region": "Portsmouth (GB)", "specs": "6 vCPU · 12 Go RAM · 262 Mbps", "enabled": True},
     ]
 
 
