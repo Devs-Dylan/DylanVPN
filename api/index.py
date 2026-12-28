@@ -1965,6 +1965,7 @@ app.jinja_env.globals.update(
     site_cfg=get_site_config,
     carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
+    admin_quota=_admin_quota_info,
     current_vps_id=current_vps_id,
     current_vps=current_vps,
     vps_nodes=get_vps_nodes,

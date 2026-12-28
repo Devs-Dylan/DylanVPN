@@ -510,11 +510,25 @@
       <a href="{{ url_for('telecharger') }}" target="_blank"><span>📦</span><span>Page APK</span></a>
       <a href="{{ url_for('reseller_login') }}" target="_blank"><span>🏪</span><span>Portail Revendeur</span></a>
     </nav>
+    {% set _aq = admin_quota() if not is_superadmin() else none %}
+    {% if _aq %}
+    <div style="margin:0 12px 10px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.3)">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#fbbf24;margin-bottom:5px">
+        <span>QUOTA CAT. B</span>
+        <span>{{ '%.1f'|format(_aq.rem_gb) }} Go libres</span>
+      </div>
+      {% set _aqp = [100, ((_aq.used_gb / _aq.quota_gb * 100) if _aq.quota_gb > 0 else 100)]|min %}
+      <div style="height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:4px">
+        <div style="height:100%;width:{{ '%.0f'|format(_aqp) }}%;background:linear-gradient(90deg,#f59e0b,{{ '#ef4444' if _aqp >= 90 else '#fbbf24' }})"></div>
+      </div>
+      <div class="m" style="font-size:11px">{{ '%.1f'|format(_aq.used_gb) }} / {{ '%g'|format(_aq.quota_gb) }} Go utilisés</div>
+    </div>
+    {% endif %}
     <div class="user">
       <div class="av">{{ (session.get('a_name') or ADMIN_USER)[:1]|upper }}</div>
       <div>
         <b style="font-size:13.5px;display:block">{{ session.get('a_name') or ADMIN_USER }}</b>
-        <span class="pill">{{ 'Super Admin' if is_superadmin() else 'Admin' }} · v{{ SITE_VERSION }}</span>
+        <span class="pill">{{ 'Super Admin' if is_superadmin() else ('Admin Cat. B' if _aq else 'Admin Cat. A') }} · v{{ SITE_VERSION }}</span>
       </div>
       <a href="{{ url_for('logout') }}" title="Déconnexion">Quitter</a>
     </div>
