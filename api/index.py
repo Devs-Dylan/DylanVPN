@@ -637,21 +637,101 @@ def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
     )
 
 
-def _pick_vps3_npv_server():
-    """Retourne le serveur VLESS NPV dédié sur VPS #3 (empêche toute création NPV sur VPS #2)."""
-    v3 = query_all(
-        "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)=3 "
-        "AND LOWER(COALESCE(protocol,''))='vless' "
-        "ORDER BY last_ok DESC, last_ms ASC, id ASC"
-    )
-    if v3:
-        return v3[0]
-    other = query_all(
-        "SELECT * FROM servers WHERE enabled=TRUE AND COALESCE(vps_id,1)<>2 "
-        "AND LOWER(COALESCE(protocol,''))='vless' "
-        "ORDER BY last_ok DESC, last_ms ASC, id ASC"
-    )
-    return other[0] if other else None
+def _pick_balanced_server_across_vps(npv_mode=False, carrier="", batch_counts=None):
+    """Répartit automatiquement les nouveaux clients (NPV et App Devs-Vpn) sur tous les VPS actifs
+    ayant un serveur compatible, en choisissant toujours le VPS le moins chargé (puis le plus rapide).
+    Retourne (srv_principal, srv_secours).
+    """
+    car = _clean_carrier(carrier, allow_empty=True)
+    if npv_mode:
+        cands = query_all(
+            "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' "
+            "AND LOWER(COALESCE(carrier,''))<>'mtn' "
+            "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+        )
+        if not cands:
+            cands = query_all(
+                "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' "
+                "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+            )
+    elif car == "mtn":
+        cands = query_all(
+            "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))='mtn' "
+            "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+        )
+    else:
+        cands = query_all(
+            "SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(carrier,''))<>'mtn' "
+            "ORDER BY last_ok DESC, last_ms ASC, id ASC"
+        )
+        if not cands:
+            cands = query_all("SELECT * FROM servers WHERE enabled=TRUE ORDER BY last_ok DESC, last_ms ASC, id ASC")
+
+    if not cands:
+        return None, None
+
+    # Meilleur serveur par VPS (VPS #1, VPS #2, VPS #3...)
+    best_per_vps = {}
+    for srv in cands:
+        vid = int((srv["vps_id"] if "vps_id" in srv.keys() else 1) or 1)
+        if vid not in best_per_vps:
+            best_per_vps[vid] = srv
+
+    # Compte les configs actives par VPS (par type NPV/App + total en tie-breaker)
+    type_counts = {}
+    total_counts = {}
+    try:
+        now_s = now_sec()
+        rows_cnt = query_all(
+            "SELECT COALESCE(s.vps_id, 1) AS vid, "
+            "SUM(CASE WHEN c.client_uuid IS NOT NULL AND c.client_uuid != '' THEN 1 ELSE 0 END) AS npv_cnt, "
+            "SUM(CASE WHEN c.client_uuid IS NULL OR c.client_uuid = '' THEN 1 ELSE 0 END) AS app_cnt, "
+            "COUNT(*) AS tot_cnt "
+            "FROM configs c JOIN servers s ON s.id = c.server_id "
+            "WHERE c.revoked=FALSE AND c.state='actif' AND (c.expires IS NULL OR c.expires='' OR c.expires > %s) "
+            "GROUP BY COALESCE(s.vps_id, 1)",
+            (now_s,),
+        )
+        for r in rows_cnt:
+            v = int(r["vid"] or 1)
+            type_counts[v] = int((r["npv_cnt"] if npv_mode else r["app_cnt"]) or 0)
+            total_counts[v] = int(r["tot_cnt"] or 0)
+    except Exception:
+        pass
+
+    bc = batch_counts if isinstance(batch_counts, dict) else {}
+
+    def _vps_score(vid):
+        srv = best_per_vps[vid]
+        ok_pen = 0 if bool(srv["last_ok"]) else 1
+        ms_val = float(srv["last_ms"] or 9999.0)
+        b_add = int(bc.get(vid, 0) or 0)
+        return (
+            ok_pen,
+            int(type_counts.get(vid, 0)) + b_add,
+            int(total_counts.get(vid, 0)) + b_add,
+            ms_val,
+            vid,
+        )
+
+    ranked_vids = sorted(best_per_vps.keys(), key=_vps_score)
+    chosen_vid = ranked_vids[0]
+    if isinstance(batch_counts, dict):
+        batch_counts[chosen_vid] = int(batch_counts.get(chosen_vid, 0) or 0) + 1
+    primary = best_per_vps[chosen_vid]
+    backup = best_per_vps[ranked_vids[1]] if len(ranked_vids) > 1 else None
+    if backup is None:
+        for srv in cands:
+            if srv["id"] != primary["id"]:
+                backup = srv
+                break
+    return primary, backup
+
+
+def _pick_vps3_npv_server(batch_counts=None):
+    """Retourne le serveur VLESS NPV le moins chargé sur l'ensemble des VPS actifs (1, 2, 3)."""
+    srv, _ = _pick_balanced_server_across_vps(npv_mode=True, batch_counts=batch_counts)
+    return srv
 
 
 def current_admin_id():
@@ -4602,25 +4682,14 @@ def configs():
         npv_req = bool(f.get("npv_mode"))
         s = None
         bs = None
-        if srv_choice in ("", "auto"):
-            top_pool = pick_best_servers(limit=10, ensure_fresh=True)
-            if npv_req:
-                v_pool = [x for x in top_pool if ((x["protocol"] if "protocol" in x.keys() else "") or "").lower() == "vless"]
-                if not v_pool:
-                    v_pool = query_all("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC")
-                top2 = v_pool[:2]
-            else:
-                # Toutes les nouvelles configs App (non-NPV) Orange vont prioritairement sur VPS #2 (DevsVpn2)
-                vps2_app = [x for x in top_pool if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == 2 and ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
-                top2 = (vps2_app + [x for x in top_pool if x not in vps2_app])[:2]
-            if top2:
-                s = top2[0]
-                if len(top2) > 1:
-                    bs = top2[1]
+        auto_srv_c = srv_choice in ("", "auto")
+        if auto_srv_c:
+            _car_hint_c = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
+            s, bs = _pick_balanced_server_across_vps(npv_mode=npv_req, carrier=_car_hint_c)
         else:
             s = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(srv_choice, 0),))
             if npv_req and s and ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() != "vless":
-                s = query_one("SELECT * FROM servers WHERE enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless' ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1")
+                s, bs = _pick_balanced_server_across_vps(npv_mode=True)
         if s:
             if bsrv_choice not in ("", "auto", "none"):
                 cand_b = query_one("SELECT * FROM servers WHERE id=%s", (parse_int(bsrv_choice, 0),))
@@ -4692,13 +4761,10 @@ def configs():
             created_codes = []
             cfg_carrier = _clean_carrier((f.get("carrier_custom") or "").strip() or (f.get("carrier") or ""), allow_empty=True)
             npv_mode = bool(f.get("npv_mode"))
-            if npv_mode and int((s["vps_id"] if "vps_id" in s.keys() else 1) or 1) != 3:
-                v3_srv_c = _pick_vps3_npv_server()
-                if v3_srv_c:
-                    s = v3_srv_c
             npv_id_c = _clean_npv_id(f.get("npv_id") or "")
             manual_relay_c = _validate_srv_relay(s, f.get("relay_host") or "")
             relay_batch_c = {}
+            vps_batch_c = {}
             is_vless_c = ((s["protocol"] if "protocol" in s.keys() else "") or "").lower() == "vless"
             include_mtn = bool(f.get("include_mtn"))
             s_car = _clean_carrier((s["carrier"] if "carrier" in s.keys() else "") or "all", allow_empty=False)
@@ -4719,7 +4785,14 @@ def configs():
                 if not _admin_spend_gb(_aid_c, _cost_c):
                     return redirect(url_for("configs", err=f"Quota Admin Cat. B insuffisant ({_aq_c['rem_gb']:.1f} Go restants, {_cost_c:.1f} Go requis)."))
             for idx in range(qty):
-                picked_relay = manual_relay_c or (pick_balanced_relay(s, relay_batch_c) if is_vless_c else "")
+                if auto_srv_c:
+                    cur_s, cur_bs = _pick_balanced_server_across_vps(npv_mode=npv_mode, carrier=cfg_carrier, batch_counts=vps_batch_c)
+                    cur_s = cur_s or s
+                    cur_bs = cur_bs if (bsrv_choice in ("", "auto")) else bs
+                else:
+                    cur_s, cur_bs = s, bs
+                cur_is_vless = ((cur_s["protocol"] if "protocol" in cur_s.keys() else "") or "").lower() == "vless"
+                picked_relay = (manual_relay_c if cur_s["id"] == s["id"] else "") or (pick_balanced_relay(cur_s, relay_batch_c) if cur_is_vless else "")
                 code_i = gen_code9()
                 tok_i = secrets.token_urlsafe(16)
                 c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
@@ -4727,18 +4800,18 @@ def configs():
                 label_i = base_lbl
                 eff_c_i = "all" if mtn_srv else (cfg_carrier or "")
                 eff_plan_i = (f"{plan_name} · Orange+MTN" if plan_name else "Orange + Bonus MTN") if mtn_srv else plan_name
-                b_srv_id = mtn_srv["id"] if mtn_srv else (bs["id"] if bs else None)
-                b_srv_nm = mtn_srv["name"] if mtn_srv else (bs["name"] if bs else "")
+                b_srv_id = mtn_srv["id"] if mtn_srv else (cur_bs["id"] if cur_bs else None)
+                b_srv_nm = mtn_srv["name"] if mtn_srv else (cur_bs["name"] if cur_bs else "")
                 d_gb_c = 0.0
                 d_rst_c = ""
                 db().execute(
                     "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,down_mbps,up_mbps,plan_name,client,code9,max_users,quota_mode,is_broadcast,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token,npvs,npvs_name) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (hwid, s["id"], s["name"], b_srv_id, b_srv_nm, now_sec(), exp_s, gb, d_gb_c, d_rst_c, down_m, up_m, eff_plan_i, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
+                    (hwid, cur_s["id"], cur_s["name"], b_srv_id, b_srv_nm, now_sec(), exp_s, gb, d_gb_c, d_rst_c, down_m, up_m, eff_plan_i, label_i, code_i, 1 if hwid else nusers, qmode, is_bcast, group_id, group_name, eff_c_i, c_uuid_i, picked_relay, npv_id_c, _aid_c, tok_i, nbytes, nname),
                 )
                 created_row = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                 cid_i = created_row["id"] if created_row else 0
-                v_uri_i = build_npv_vless_uri(s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}", relay_host=picked_relay) if c_uuid_i else ""
+                v_uri_i = build_npv_vless_uri(cur_s, c_uuid_i, cid=cid_i, label=label_i or f"DevsVpn-NPV-{cid_i}", relay_host=picked_relay) if c_uuid_i else ""
                 if v_uri_i:
                     new_vless_list.append((label_i or f"NPV #{cid_i}", v_uri_i))
                 created_codes.append((code_i, tok_i, v_uri_i))
@@ -5980,9 +6053,9 @@ def npv_users():
             gid = parse_int(f.get("group_id"), 0)
             grp = (query_one("SELECT id, name FROM groups WHERE id=%s", (gid,)) if is_sup else query_one("SELECT id, name FROM groups WHERE id=%s AND admin_id=%s", (gid, cur_aid))) if gid else None
             srv_id_in = parse_int(f.get("server_id"), 0)
-            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND COALESCE(vps_id,1)=3 AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
+            srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
             if not srv:
-                srv = _pick_vps3_npv_server()
+                srv, _ = _pick_balanced_server_across_vps(npv_mode=True)
             if hwid_n and not HWID_RE.match(hwid_n):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
             elif not srv:
@@ -7250,25 +7323,8 @@ def reseller_portal():
             is_free_mtn_new = (carrier_mode == "mtn" and gb <= 1.0 and plan_lbl.strip().lower() == "bonus mtn 1 go")
             cost_gb = 0.0 if is_free_mtn_new else ((gb * qty) if qmode == "common" else (gb * nusers * qty))
             res_vps_id = int((res["vps_id"] if "vps_id" in res.keys() else 1) or 1)
-            all_best = pick_best_servers(limit=20, ensure_fresh=True)
-            if npv_mode:
-                # Toutes les nouvelles configs NPV partent systématiquement sur VPS #3 (jamais VPS #2)
-                v3_srv = _pick_vps3_npv_server()
-                pick_pool = [v3_srv] if v3_srv else []
-            elif carrier_mode == "mtn":
-                pick_pool = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() == "mtn"]
-            else:
-                # Toutes les nouvelles configs App (non-NPV) Orange vont prioritairement sur VPS #2 (DevsVpn2)
-                all_global_best = pick_best_servers(limit=20, ensure_fresh=True)
-                vps2_orange = [
-                    x for x in all_global_best
-                    if int((x["vps_id"] if "vps_id" in x.keys() else 1) or 1) == 2
-                    and ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"
-                ]
-                orange_srvs = [x for x in all_best if ((x["carrier"] if "carrier" in x.keys() else "") or "").lower() != "mtn"]
-                pick_pool = vps2_orange or orange_srvs or all_best
-            srv = pick_pool[0] if pick_pool else None
-            bsrv = pick_pool[1] if len(pick_pool) > 1 else None
+            eff_car_pick = "mtn" if carrier_mode == "mtn" else "orange"
+            srv, bsrv = _pick_balanced_server_across_vps(npv_mode=npv_mode, carrier=eff_car_pick)
             if hwid_r and not HWID_RE.match(hwid_r):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
             elif not srv:
@@ -7292,10 +7348,14 @@ def reseller_portal():
                 eff_car = "mtn" if carrier_mode == "mtn" else "orange"
                 manual_relay_r = _validate_srv_relay(srv, f.get("relay_host") or "")
                 relay_batch_r = {}
-                is_vless_r = ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless"
+                vps_batch_r = {}
                 first_code = first_tok = first_vless = first_mtn = None
                 for idx in range(qty):
-                    picked_relay_r = manual_relay_r or (pick_balanced_relay(srv, relay_batch_r) if is_vless_r else "")
+                    cur_srv_r, cur_bsrv_r = _pick_balanced_server_across_vps(npv_mode=npv_mode, carrier=eff_car, batch_counts=vps_batch_r)
+                    cur_srv_r = cur_srv_r or srv
+                    cur_bsrv_r = cur_bsrv_r or bsrv
+                    cur_is_vless_r = ((cur_srv_r["protocol"] if "protocol" in cur_srv_r.keys() else "") or "").lower() == "vless"
+                    picked_relay_r = (manual_relay_r if cur_srv_r["id"] == srv["id"] else "") or (pick_balanced_relay(cur_srv_r, relay_batch_r) if cur_is_vless_r else "")
                     code_i = gen_code9()
                     tok_i = secrets.token_urlsafe(16)
                     c_uuid_i = str(uuid.uuid4()) if npv_mode else ""
@@ -7303,18 +7363,18 @@ def reseller_portal():
                     lbl_i = base_c
                     eff_car_i = "all" if mtn_srv_r else eff_car
                     eff_plan_i = (f"{plan_lbl} · Orange+MTN" if plan_lbl else "Orange + Bonus MTN") if mtn_srv_r else plan_lbl
-                    b_id_i = mtn_srv_r["id"] if mtn_srv_r else (bsrv["id"] if bsrv else None)
-                    b_nm_i = mtn_srv_r["name"] if mtn_srv_r else (bsrv["name"] if bsrv else "")
+                    b_id_i = mtn_srv_r["id"] if mtn_srv_r else (cur_bsrv_r["id"] if cur_bsrv_r else None)
+                    b_nm_i = mtn_srv_r["name"] if mtn_srv_r else (cur_bsrv_r["name"] if cur_bsrv_r else "")
                     d_gb_r = 0.0
                     d_rst_r = ""
                     db().execute(
                         "INSERT INTO configs(hwid,server_id,server_name,backup_server_id,backup_server_name,created,expires,gb,daily_gb,daily_reset_day,plan_name,client,code9,max_users,quota_mode,carrier,client_uuid,relay_host,npv_id,admin_id,reseller_id,link_token) "
                         "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (hwid_r, srv["id"], srv["name"], b_id_i, b_nm_i, now_sec(), exp_s, gb, d_gb_r, d_rst_r, eff_plan_i, lbl_i, code_i, nusers, qmode, eff_car_i, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
+                        (hwid_r, cur_srv_r["id"], cur_srv_r["name"], b_id_i, b_nm_i, now_sec(), exp_s, gb, d_gb_r, d_rst_r, eff_plan_i, lbl_i, code_i, nusers, qmode, eff_car_i, c_uuid_i, picked_relay_r, npv_id_r, res_aid, res["id"], tok_i),
                     )
                     created_r = query_one("SELECT id FROM configs WHERE code9=%s", (code_i,))
                     cid_new = created_r["id"] if created_r else 0
-                    v_uri = build_npv_vless_uri(srv, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}", relay_host=picked_relay_r) if c_uuid_i else ""
+                    v_uri = build_npv_vless_uri(cur_srv_r, c_uuid_i, cid=cid_new, label=lbl_i or f"DevsVpn-NPV-{cid_new}", relay_host=picked_relay_r) if c_uuid_i else ""
                     if v_uri:
                         new_vless_list.append((lbl_i or f"NPV #{cid_new}", v_uri))
                     if idx == 0:
@@ -7662,8 +7722,7 @@ def _grant_referral_bonus(buyer_hwid, order_id, plan_name=""):
             (bonus_gb, active_cfg["id"]),
         )
     else:
-        top = pick_best_servers(limit=1, ensure_fresh=False)
-        srv = top[0] if top else None
+        srv, _ = _pick_balanced_server_across_vps(npv_mode=False, carrier="orange")
         if srv:
             bal_r_ref = pick_balanced_relay(srv)
             db().execute(
@@ -7854,8 +7913,7 @@ def api_referral_claim_bonus():
             msg = f"Config Bonus déjà à jour : {int(round(cur_gb * 1024))} Mo ({refs_cnt} filleul{'s' if refs_cnt > 1 else ''})."
         cid_out = int(bcfg["id"])
     else:
-        top = pick_best_servers(limit=1, ensure_fresh=False)
-        srv = top[0] if top else None
+        srv, _ = _pick_balanced_server_across_vps(npv_mode=False, carrier="orange")
         if not srv:
             return jsonify(ok=False, error="Aucun serveur actif disponible pour le moment."), 503
         code_i = gen_code9()
@@ -8435,9 +8493,7 @@ def orders():
                         "ORDER BY last_ok DESC, last_ms ASC, id ASC LIMIT 1"
                     )
                 if not s:
-                    top2 = pick_best_servers(limit=2, ensure_fresh=True)
-                    s = top2[0] if top2 else None
-                    bs = top2[1] if len(top2) > 1 else None
+                    s, bs = _pick_balanced_server_across_vps(npv_mode=False, carrier=plan_carrier)
                 if s and not bs and plan_carrier != "mtn":
                     b_list = pick_best_servers(limit=1, exclude_id=s["id"], ensure_fresh=False)
                     bs = b_list[0] if b_list else None
