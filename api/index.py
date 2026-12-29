@@ -670,6 +670,16 @@ def _pick_balanced_server_across_vps(npv_mode=False, carrier="", batch_counts=No
     if not cands:
         return None, None
 
+    # Exclure automatiquement les serveurs VLESS sans aucun relai configuré (ex: VPS #1 sans relais)
+    if npv_mode or car != "mtn":
+        with_relays = [
+            srv for srv in cands
+            if ((srv["protocol"] if "protocol" in srv.keys() else "") or "").lower() == "vless"
+            and len(_srv_relay_hosts(srv)) > 0
+        ]
+        if with_relays:
+            cands = with_relays
+
     # Meilleur serveur par VPS (VPS #1, VPS #2, VPS #3...)
     best_per_vps = {}
     for srv in cands:
