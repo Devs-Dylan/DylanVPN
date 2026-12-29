@@ -373,6 +373,10 @@
         <p>Obligatoire pour la version Android : créez votre compte gratuit en 10 secondes et recevez immédiatement votre code d'accès personnel (HWID fixe) + votre code parrain.</p>
       </div>
       <div class="dl-card reveal" style="max-width:680px">
+        <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+          <button type="button" id="tab-reg" onclick="switchRegTab('reg')" class="cta-main" style="padding:9px 16px;font-size:13px">📝 Inscription</button>
+          <button type="button" id="tab-newcode" onclick="switchRegTab('newcode')" class="ref-btn" style="padding:9px 16px;font-size:13px">🔑 Avoir un autre code</button>
+        </div>
         <div id="reg-form-wrap">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <input id="reg-name" placeholder="Votre nom complet *" maxlength="80" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
@@ -383,6 +387,14 @@
             <button type="button" id="reg-btn" class="cta-main" style="padding:13px 22px;font-size:14px" onclick="registerAccount()">Obtenir mon code</button>
           </div>
           <div id="reg-err" style="display:none;color:#f87171;font-size:13px;margin-top:10px"></div>
+        </div>
+        <div id="newcode-form-wrap" style="display:none">
+          <p style="font-size:13.5px;color:var(--mut);margin:0 0 12px">Si votre premier code ne fonctionne plus ou pose problème, saisissez le <b>numéro WhatsApp utilisé à l'inscription</b> pour générer immédiatement un nouveau compte et un nouveau code d'accès.</p>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center">
+            <input id="nc-phone" type="tel" placeholder="Numéro WhatsApp d'inscription * (ex: 699...)" maxlength="24" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+            <button type="button" id="nc-btn" class="cta-main" style="padding:13px 22px;font-size:14px" onclick="requestNewCode()">Générer un nouveau code</button>
+          </div>
+          <div id="nc-err" style="display:none;color:#f87171;font-size:13px;margin-top:10px"></div>
         </div>
         <div id="reg-ok-wrap" style="display:none">
           <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:1.4px;text-transform:uppercase;color:#4ade80;font-weight:700">Compte prêt · Code d'accès Android</div>
@@ -600,6 +612,47 @@
           setTimeout(function(){ b.textContent = 'Copier le code'; }, 2000);
         });
       }
+    }
+    function switchRegTab(tab){
+      var isNc = tab === 'newcode';
+      document.getElementById('reg-ok-wrap').style.display = 'none';
+      document.getElementById('reg-form-wrap').style.display = isNc ? 'none' : 'block';
+      document.getElementById('newcode-form-wrap').style.display = isNc ? 'block' : 'none';
+      document.getElementById('tab-reg').className = isNc ? 'ref-btn' : 'cta-main';
+      document.getElementById('tab-newcode').className = isNc ? 'cta-main' : 'ref-btn';
+    }
+    function requestNewCode(){
+      var phone = (document.getElementById('nc-phone').value || '').trim();
+      var err = document.getElementById('nc-err');
+      var btn = document.getElementById('nc-btn');
+      err.style.display = 'none';
+      if(phone.replace(/[^0-9]/g,'').length < 8){
+        err.textContent = 'Veuillez saisir le numéro WhatsApp utilisé lors de votre inscription (min 8 chiffres).';
+        err.style.display = 'block';
+        return;
+      }
+      btn.disabled = true; btn.textContent = 'Génération…';
+      fetch('https://devs-vpn-panel.vercel.app/api/account/new-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phone })
+      }).then(function(r){ return r.json(); }).then(function(d){
+        btn.disabled = false; btn.textContent = 'Générer un nouveau code';
+        if(!d || !d.ok){
+          err.textContent = (d && d.error) || 'Impossible de générer un nouveau code.';
+          err.style.display = 'block';
+          return;
+        }
+        document.getElementById('newcode-form-wrap').style.display = 'none';
+        document.getElementById('reg-ok-wrap').style.display = 'block';
+        document.getElementById('reg-ok-msg').textContent = d.message || 'Nouveau compte prêt !';
+        document.getElementById('reg-acode').textContent = d.access_code || '';
+        document.getElementById('reg-pcode').textContent = d.promo_code || '';
+      }).catch(function(){
+        btn.disabled = false; btn.textContent = 'Générer un nouveau code';
+        err.textContent = 'Erreur réseau — vérifiez votre connexion et réessayez.';
+        err.style.display = 'block';
+      });
     }
     function registerAccount(){
       var name = (document.getElementById('reg-name').value || '').trim();

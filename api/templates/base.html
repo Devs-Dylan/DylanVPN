@@ -485,6 +485,8 @@
       <a href="{{ url_for('plans') }}" class="{{ 'on' if request.endpoint == 'plans' }}"><span>💎</span><span>Forfaits</span></a>
       {% set _po = pending_orders_count() %}
       <a href="{{ url_for('orders') }}" class="{{ 'on' if request.endpoint == 'orders' }}"><span>💳</span><span>Commandes{% if _po %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _po }}</span>{% endif %}</span></a>
+      {% set _pr = pending_requests_count() %}
+      <a href="{{ url_for('user_requests') }}" class="{{ 'on' if request.endpoint == 'user_requests' }}"><span>📨</span><span>Requêtes{% if _pr %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _pr }}</span>{% endif %}</span></a>
       {% endif %}
       <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
       {% set _ns = npv_sidebar_stats() %}

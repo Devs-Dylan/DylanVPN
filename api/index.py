@@ -1860,6 +1860,14 @@ def ts_filter(v):
     return datetime.fromtimestamp(n, tz=TZ_CMR).strftime("%d/%m/%Y %H:%M (CMR)")
 
 
+def pending_requests_count():
+    try:
+        r = query_one("SELECT COUNT(*) AS c FROM support_requests WHERE status IN ('open','pending')")
+        return int(r["c"] or 0) if r else 0
+    except Exception:
+        return 0
+
+
 def pending_orders_count():
     try:
         r = query_one("SELECT COUNT(*) AS c FROM orders WHERE status='pending'")
@@ -1966,6 +1974,7 @@ app.jinja_env.globals.update(
     carrier_tabs=get_carrier_tabs,
     is_superadmin=is_superadmin,
     admin_quota=_admin_quota_info,
+    pending_requests_count=pending_requests_count,
     current_vps_id=current_vps_id,
     current_vps=current_vps,
     vps_nodes=get_vps_nodes,
@@ -7996,6 +8005,103 @@ def api_account_register():
         "invite_url": _invite_url_for(pcode),
         "message": "Inscription réussie ! Saisissez ce code dans l'application Android pour vous connecter.",
     })
+
+
+@app.route("/api/account/new-code", methods=["POST", "OPTIONS"])
+def api_account_new_code():
+    """Permet à un utilisateur déjà inscrit d'obtenir un nouveau compte + code depuis le site."""
+    if request.method == "OPTIONS":
+        return _cors_json({"ok": True}, 200)
+    j = request.get_json(silent=True) or {}
+    if limited("accnew:" + ip(), 6):
+        return _cors_json({"ok": False, "error": "Trop de tentatives, patientez une minute."}, 429)
+    phone_raw = (j.get("phone") or "").strip()
+    phone = re.sub(r"[^0-9]", "", phone_raw)[:20]
+    if len(phone) < 8:
+        return _cors_json({"ok": False, "error": "Indiquez le numéro WhatsApp utilisé lors de votre inscription (min 8 chiffres)."}, 400)
+    orig = query_one("SELECT id, full_name, phone FROM user_accounts WHERE phone=%s ORDER BY id ASC LIMIT 1", (phone,))
+    if not orig:
+        return _cors_json({
+            "ok": False,
+            "error": "Aucun compte trouvé avec ce numéro WhatsApp. Utilisez l'onglet Inscription pour créer votre premier compte.",
+        }, 404)
+    cnt_r = query_one("SELECT COUNT(*) AS c FROM user_accounts WHERE phone=%s OR phone LIKE %s", (phone, phone + "#%"))
+    n_existing = int(cnt_r["c"] or 1) if cnt_r else 1
+    if n_existing >= 5:
+        return _cors_json({
+            "ok": False,
+            "error": "Limite maximale de nouveaux codes atteinte pour ce numéro (5). Contactez le support Devs-Vpn.",
+        }, 429)
+    acode = _gen_access_code()
+    pcode = _gen_promo_code()
+    new_phone_key = f"{phone}#{n_existing + 1}"
+    full_name = (orig["full_name"] or "Client").strip()[:80]
+    db().execute(
+        "INSERT INTO user_accounts(full_name,phone,access_code,android_hwid,linked_pc_hwid,promo_code,referred_by_id,created) "
+        "VALUES(%s,%s,%s,'','',%s,0,%s)",
+        (full_name, new_phone_key, acode, pcode, now()),
+    )
+    new_acc = query_one("SELECT id FROM user_accounts WHERE access_code=%s", (acode,))
+    new_aid = int(new_acc["id"]) if new_acc else int(orig["id"])
+    db().execute(
+        "INSERT INTO support_requests(hwid,account_id,sender_name,target_type,target_id,target_name,req_type,config_id,message,status,created) "
+        "VALUES('',%s,%s,'admin',0,'Support','new_code',0,%s,'open',%s)",
+        (new_aid, full_name, f"Nouveau compte généré depuis le site (tel: {phone}) → Code: {acode}", now()),
+    )
+    audit("Nouveau code site", full_name, f"Tel={phone} -> {new_phone_key} · Code={acode}")
+    db().commit()
+    return _cors_json({
+        "ok": True,
+        "full_name": full_name,
+        "access_code": acode,
+        "promo_code": pcode,
+        "invite_url": _invite_url_for(pcode),
+        "message": "Nouveau compte créé ! Saisissez ce nouveau code dans l'application Android.",
+    })
+
+
+@app.route("/user-requests", methods=["GET", "POST"])
+@superadmin
+def user_requests():
+    msg = err = ""
+    if request.method == "POST":
+        if not verify_csrf():
+            return "CSRF invalide", 403
+        f = request.form
+        if f.get("resolve"):
+            rid = parse_int(f["resolve"], 0)
+            db().execute("UPDATE support_requests SET status='resolved' WHERE id=%s", (rid,))
+            audit("Requête traitée", f"ID {rid}")
+            db().commit()
+            return redirect(url_for("user_requests", msg="Requête marquée comme traitée."))
+        if f.get("del"):
+            rid = parse_int(f["del"], 0)
+            db().execute("DELETE FROM support_requests WHERE id=%s", (rid,))
+            audit("Requête supprimée", f"ID {rid}")
+            db().commit()
+            return redirect(url_for("user_requests", msg="Requête supprimée."))
+        if f.get("regen_acc"):
+            acc_id = parse_int(f["regen_acc"], 0)
+            acc = query_one("SELECT id, full_name, phone FROM user_accounts WHERE id=%s", (acc_id,))
+            if acc:
+                new_c = _gen_access_code()
+                db().execute("UPDATE user_accounts SET access_code=%s WHERE id=%s", (new_c, acc_id))
+                audit("Code compte régénéré", acc["full_name"] or f"ID {acc_id}", f"Tel={acc['phone']} · Nouveau={new_c}")
+                db().commit()
+                return redirect(url_for("user_requests", q=(acc["phone"] or "").split("#")[0], msg=f"Nouveau code généré : {new_c}"))
+    q = (request.args.get("q") or "").strip()[:60]
+    msg = msg or (request.args.get("msg") or "").strip()[:160]
+    reqs = query_all("SELECT * FROM support_requests ORDER BY (CASE WHEN status IN ('open','pending') THEN 0 ELSE 1 END), id DESC LIMIT 100")
+    accs = []
+    if q:
+        like_q = f"%{q}%"
+        accs = query_all(
+            "SELECT * FROM user_accounts WHERE full_name ILIKE %s OR phone ILIKE %s OR access_code ILIKE %s OR android_hwid ILIKE %s OR linked_pc_hwid ILIKE %s ORDER BY id DESC LIMIT 40",
+            (like_q, like_q, like_q, like_q, like_q),
+        )
+    else:
+        accs = query_all("SELECT * FROM user_accounts ORDER BY id DESC LIMIT 25")
+    return render_template("user_requests.html", reqs=reqs, accs=accs, q=q, msg=msg, err=err)
 
 
 @app.post("/api/account/login")
