@@ -624,10 +624,15 @@ def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
     fp = vc.get("fp") or "chrome"
     alpn = vc.get("alpn") or "http/1.1"
     tag = url_quote((label or f"DevsVpn-NPV-{cid}").strip())
+    srv_host = str(srv["host"] or "").strip()
+    vcn = str(vc.get("verifyCertName") or "").strip()
+    if not vcn and sec == "tls" and srv_host and sni.lower() != srv_host.lower() and not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", srv_host):
+        vcn = srv_host
+    vcn_q = f"&verifyPeerCertByName={url_quote(vcn)}" if vcn else ""
     return (
-        f"vless://{client_uuid}@{srv['host']}:{srv['port']}"
+        f"vless://{client_uuid}@{srv_host}:{srv['port']}"
         f"?encryption=none&security={url_quote(sec)}&sni={url_quote(sni)}"
-        f"&fp={url_quote(fp)}&alpn={url_quote(alpn)}&allowInsecure=1"
+        f"&fp={url_quote(fp)}&alpn={url_quote(alpn)}&allowInsecure=1{vcn_q}"
         f"&type={url_quote(tr)}&host={url_quote(ws_host)}&path={url_quote(ws_path)}#{tag}"
     )
 
@@ -1692,6 +1697,17 @@ def _srv_ep(s, host_override=None):
                 vcfg["path"] = str(vcfg.get("path") or "/vless").split("?", 1)[0] or "/vless"
             if _sec == "tls" and _tr in ("ws", "httpupgrade") and not str(vcfg.get("alpn") or "").strip():
                 vcfg["alpn"] = "http/1.1"
+            _srv_h = str(s["host"] or "").strip()
+            _srv_sni = str(s["sni"] or "").strip()
+            if (
+                _sec == "tls"
+                and not str(vcfg.get("verifyCertName") or "").strip()
+                and _srv_h
+                and _srv_sni
+                and _srv_sni.lower() != _srv_h.lower()
+                and not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", _srv_h)
+            ):
+                vcfg["verifyCertName"] = _srv_h
         ep["vless"] = vcfg
     return ep
 
