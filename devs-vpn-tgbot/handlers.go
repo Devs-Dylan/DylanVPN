@@ -97,6 +97,9 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 	case "/sni":
 		v, kb := b.sniView(ctx)
 		b.send(m.Chat.ID, v, kb)
+	case "/urgence", "/emergency":
+		v, kb := b.emergencyView(ctx)
+		b.send(m.Chat.ID, v, kb)
 	case "/find":
 		b.findConfigs(ctx, m.Chat.ID, strings.TrimSpace(strings.TrimPrefix(raw, parts[0])))
 	case "/device":
@@ -668,6 +671,87 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 	case data == "menu:audit":
 		b.answerCB(cq.ID, "", false)
 		b.edit(chatID, msgID, b.auditText(ctx), backHomeKB("menu:audit"))
+	case data == "menu:emergency":
+		b.answerCB(cq.ID, "", false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "emg:svc:"):
+		p := strings.Split(data, ":")
+		unit, act := p[2], p[3]
+		if err := systemctlAction(unit, act); err != nil {
+			b.answerCB(cq.ID, "Erreur: "+err.Error(), true)
+		} else {
+			b.logAudit(ctx, "tg_emg_svc", unit, act)
+			b.answerCB(cq.ID, unit+" -> "+act, false)
+		}
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:npv:block":
+		b.setNPVGlobalBlocked(ctx, true)
+		b.logAudit(ctx, "tg_emg_npv", "all", "blocked")
+		b.answerCB(cq.ID, "🔴 Tous les NPV bloqués (<15s)", false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:npv:unblock":
+		b.setNPVGlobalBlocked(ctx, false)
+		b.logAudit(ctx, "tg_emg_npv", "all", "unblocked")
+		b.answerCB(cq.ID, "🟢 Tous les NPV débloqués (<15s)", false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:cfg:pause":
+		n := b.pauseAllConfigs(ctx)
+		b.logAudit(ctx, "tg_emg_cfg", "all", fmt.Sprintf("paused=%d", n))
+		b.answerCB(cq.ID, fmt.Sprintf("⏸️ %d configs en pause", n), false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:cfg:resume":
+		n := b.resumeAllConfigs(ctx)
+		b.logAudit(ctx, "tg_emg_cfg", "all", fmt.Sprintf("resumed=%d", n))
+		b.answerCB(cq.ID, fmt.Sprintf("▶️ %d configs reprises", n), false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:srv:off":
+		n := b.disableAllServers(ctx)
+		b.logAudit(ctx, "tg_emg_srv", "all", fmt.Sprintf("disabled=%d", n))
+		b.answerCB(cq.ID, fmt.Sprintf("🔴 %d serveurs fermés", n), false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:srv:on":
+		n := b.restoreAllServers(ctx)
+		b.logAudit(ctx, "tg_emg_srv", "all", fmt.Sprintf("restored=%d", n))
+		b.answerCB(cq.ID, fmt.Sprintf("🟢 %d serveurs rouverts", n), false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:all:ask":
+		b.answerCB(cq.ID, "", false)
+		kb := &tgMarkup{InlineKeyboard: [][]tgButton{
+			{{Text: "⚠️ CONFIRMER : COUPER TOUT", CallbackData: "emg:all:stop"}},
+			{{Text: "Annuler", CallbackData: "menu:emergency"}},
+		}}
+		b.edit(chatID, msgID, "<b>🛑 COUPURE COMPLÈTE (MAINTENANCE)</b>\n\nCette action va :\n• Mettre en pause toutes les configs actives\n• Bloquer tous les utilisateurs NPV\n• Fermer les serveurs en base\n• Arrêter Panel Web, API Go et Xray Relay\n\n<i>Le bot Telegram, PostgreSQL et Caddy restent actifs pour tout réouvrir en 1 clic. Aucune donnée n'est supprimée.</i>", kb)
+	case data == "emg:all:stop":
+		pc := b.pauseAllConfigs(ctx)
+		b.setNPVGlobalBlocked(ctx, true)
+		ds := b.disableAllServers(ctx)
+		_ = systemctlAction("xray-relay", "stop")
+		_ = systemctlAction("devsvpn-panel-go", "stop")
+		_ = systemctlAction("devsvpn-panel-web", "stop")
+		b.logAudit(ctx, "tg_emg_all", "stop", fmt.Sprintf("paused=%d srvs=%d", pc, ds))
+		b.answerCB(cq.ID, "🛑 Tout coupé (bot actif)", false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "emg:all:start":
+		_ = systemctlAction("devsvpn-panel-web", "start")
+		_ = systemctlAction("devsvpn-panel-go", "start")
+		_ = systemctlAction("xray-relay", "start")
+		_ = systemctlAction("caddy", "start")
+		rs := b.restoreAllServers(ctx)
+		b.setNPVGlobalBlocked(ctx, false)
+		rc := b.resumeAllConfigs(ctx)
+		b.logAudit(ctx, "tg_emg_all", "start", fmt.Sprintf("resumed=%d srvs=%d", rc, rs))
+		b.answerCB(cq.ID, "✅ Tout réouvert !", false)
+		v, kb := b.emergencyView(ctx)
+		b.edit(chatID, msgID, v, kb)
 	case data == "menu:help":
 		b.answerCB(cq.ID, "", false)
 		b.edit(chatID, msgID, b.helpText(), backHomeKB(""))

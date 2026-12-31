@@ -157,6 +157,9 @@ func mainMenu() *tgMarkup {
 				{Text: "⚙️ Outils & Param.", CallbackData: "menu:tools"},
 			},
 			{
+				{Text: "🚨 URGENCE / MAINTENANCE", CallbackData: "menu:emergency"},
+			},
+			{
 				{Text: "🖥️ Ouvrir le Panel Web", URL: "https://panel.devs-dylan.site"},
 			},
 		},

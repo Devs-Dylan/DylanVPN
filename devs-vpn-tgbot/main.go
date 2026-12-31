@@ -305,6 +305,7 @@ func (b *Bot) registerBotProfile() {
 		{"command": "sni", "description": "SNI & Host Super Admin"},
 		{"command": "versions", "description": "Gérer les mises à jour apps"},
 		{"command": "audit", "description": "Journal d'audit"},
+		{"command": "urgence", "description": "Mode maintenance / couper ou ouvrir services"},
 		{"command": "cancel", "description": "Annuler l'assistant en cours"},
 		{"command": "help", "description": "Aide complète"},
 	}
