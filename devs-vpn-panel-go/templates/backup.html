@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="margin-bottom:18px">
+  <h1>Paramètres, Backup &amp; Annonces</h1>
+  <p class="sub" style="margin:0">Modifiez à tout moment les textes, numéros de contact, numéros OM/MoMo, annonces et sauvegardes du site.</p>
+</div>
+
+{% if msg %}<div class="card" style="border-color:var(--ok);color:var(--ok);padding:14px 18px"><b>{{ msg }}</b></div>{% endif %}
+
+<div class="grid g2" style="margin-bottom:16px">
+  <div class="card" style="margin:0">
+    <h2>🎨 Page de connexion &amp; Identité du site</h2>
+    <p class="m">Personnalisez le nom du site, le sous-titre, le message et le numéro affiché sur les pages de connexion (Admin &amp; Revendeur).</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_site_cfg" value="1">
+      <div class="grid g2">
+        <div class="f"><label>Nom du site / Marque</label><input name="site_brand" value="{{ scfg.site_brand }}" placeholder="Devs-Vpn"></div>
+        <div class="f"><label>Sous-titre connexion</label><input name="login_subtitle" value="{{ scfg.login_subtitle }}" placeholder="Devs-Dylan Control Center"></div>
+      </div>
+      <div class="f"><label>Numéro support / contact (page connexion)</label><input name="login_phone" value="{{ scfg.login_phone }}" placeholder="Ex. +237 699 00 00 00"></div>
+      <div class="f"><label>Message sur la page de connexion (optionnel)</label><textarea name="login_message" rows="2" placeholder="Ex. Bienvenue sur Devs-Vpn ! Contactez le support en cas de besoin.">{{ scfg.login_message }}</textarea></div>
+      <button class="btn full">Enregistrer la page de connexion</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin:0">
+    <h2>💳 Numéros &amp; Messages OM / MTN MoMo</h2>
+    <p class="m">Modifiables à tout moment — mis à jour instantanément dans l'onglet Forfaits des apps Android, Linux et Windows.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_payment" value="1">
+      <div class="grid g2">
+        <div class="f"><label>🟠 Numéro Orange Money</label><input name="om_number" value="{{ pay.om_number }}" placeholder="Ex. 699 00 00 00"></div>
+        <div class="f"><label>Nom compte OM</label><input name="om_name" value="{{ pay.om_name }}" placeholder="Ex. Devs-Dylan"></div>
+        <div class="f"><label>🟡 Numéro MTN MoMo</label><input name="momo_number" value="{{ pay.momo_number }}" placeholder="Ex. 677 00 00 00"></div>
+        <div class="f"><label>Nom compte MoMo</label><input name="momo_name" value="{{ pay.momo_name }}" placeholder="Ex. Devs-Dylan"></div>
+      </div>
+      <div class="f"><label>Message / Consignes de paiement</label><input name="payment_instructions" value="{{ pay.instructions }}"></div>
+      <button class="btn full">Enregistrer les numéros OM / MoMo</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>💾 Sauvegarde & Restauration (JSON)</h2>
+    <p class="m">Téléchargez une copie complète de vos serveurs, forfaits, clients, codes et paramètres de mise à jour.</p>
+    <a class="btn full" href="{{ url_for('export_backup_json') }}" style="margin-bottom:18px">Télécharger la sauvegarde (.json)</a>
+    <form method="post" enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="f">
+        <label>Importer une sauvegarde (.json)</label>
+        <input type="file" name="backup_file" accept=".json" required>
+      </div>
+      <button class="btn sec full">Restaurer serveurs & forfaits</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>📢 Annonce globale (Apps VPN)</h2>
+    <p class="m">Message affiché automatiquement dans les applications Android, Ubuntu et Windows lors de <code>/api/hello</code> et <code>/api/sync</code>.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="save_notice" value="1">
+      <div class="f">
+        <label>Message d'annonce (HTML, CSS inline, emojis et liens supportés — laisser vide pour désactiver)</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <button type="button" class="ib" onclick="insAnn('📢 <b>Info :</b> ')">📢 Info</button>
+          <button type="button" class="ib" onclick="insAnn('🎁 <span style=&quot;color:#c084fc;font-weight:700&quot;>Cadeau :</span> ')">🎁 Cadeau</button>
+          <button type="button" class="ib" onclick="insAnn('📣 <b>Partenaire :</b> ')">📣 Pub</button>
+          <button type="button" class="ib" onclick="insAnn('<a href=&quot;https://t.me/devsvpn&quot; style=&quot;color:#c084fc;text-decoration:underline&quot;>Rejoindre Telegram</a>')">🔗 Lien</button>
+        </div>
+        <textarea id="ann-in" name="announcement" rows="6" oninput="updAnnPrev()" placeholder="Ex. 📢 <b>Nouveau serveur dispo !</b> <a href=&quot;https://...&quot;>Voir ici</a>">{{ announcement }}</textarea>
+      </div>
+      <div style="margin-bottom:14px">
+        <label style="font-size:11px;color:var(--mut);text-transform:uppercase;display:block;margin-bottom:6px">Aperçu en direct</label>
+        <div id="ann-prev" style="padding:10px 14px;border-radius:12px;background:rgba(139,92,246,.14);border:1px solid rgba(167,139,250,.38);font-size:13px;min-height:40px"></div>
+      </div>
+      <button class="btn full">Enregistrer l'annonce</button>
+    </form>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2>🏷️ Onglets Opérateurs &amp; Catégories (Apps Android / Linux / Windows)</h2>
+  <p class="m">Dans le menu <b>Changer / Mes configurations</b> des applications VPN, les onglets <b>Tous</b>, <b>MTN</b> (logo MTN), <b>Orange</b> (logo Orange) et <b>Camtel</b> sont déjà intégrés. Ajoutez ici vos propres onglets supplémentaires (séparés par des virgules) : ils apparaîtront immédiatement dans les formulaires <b>Serveurs VPN</b> et <b>Codes serveur</b>, et automatiquement dans les apps dès qu'un client possède une config dans cet onglet.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+    <span class="badge b-gold">🌐 Tous</span>
+    <span class="badge b-mtn">🟡 MTN</span>
+    <span class="badge b-orange">🟠 Orange</span>
+    <span class="badge b-camtel">🔵 Camtel</span>
+    {% for ct in carrier_tabs() if ct.get('custom') %}
+    <span class="badge b-gold">🏷️ {{ ct.label }}</span>
+    {% endfor %}
+  </div>
+  <form method="post" class="grid g2" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="save_carriers" value="1">
+    <div class="f" style="margin-bottom:0">
+      <label>Onglets personnalisés (séparés par des virgules)</label>
+      <input name="custom_carriers" value="{{ custom_carriers }}" placeholder="Ex. Nexttel, VIP, Gaming, Wi-Fi">
+    </div>
+    <div class="f" style="margin-bottom:0">
+      <button class="btn full">Enregistrer les onglets</button>
+    </div>
+  </form>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2>🌐 Réseaux du créateur (Au fond de la page Options des apps VPN)</h2>
+  <p class="m">Ces icônes stylisées aux couleurs du panel (<b>WhatsApp</b> noir + trait vert, <b>Telegram</b> noir + trait bleu, <b>Facebook</b> noir + trait rouge) apparaissent automatiquement tout en bas de la page <b>Options</b> des applications Android, Linux et Windows dès qu'un lien est configuré ici. Laissez un champ vide pour masquer le logo correspondant.</p>
+  <form method="post" class="grid g3" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="save_socials" value="1">
+    <div class="f">
+      <label>WhatsApp (groupe / canal / numéro)</label>
+      <input name="social_whatsapp" value="{{ socials.whatsapp }}" placeholder="https://chat.whatsapp.com/...">
+    </div>
+    <div class="f">
+      <label>Telegram (groupe / canal / profil)</label>
+      <input name="social_telegram" value="{{ socials.telegram }}" placeholder="https://t.me/...">
+    </div>
+    <div class="f">
+      <label>Facebook (page / groupe)</label>
+      <input name="social_facebook" value="{{ socials.facebook }}" placeholder="https://facebook.com/...">
+    </div>
+    <div class="f" style="grid-column:1/-1">
+      <button class="btn full">Enregistrer les liens réseaux</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function insAnn(snippet){
+  var el = document.getElementById('ann-in');
+  var s = el.selectionStart || el.value.length, e = el.selectionEnd || el.value.length;
+  el.value = el.value.slice(0, s) + snippet + el.value.slice(e);
+  el.focus(); updAnnPrev();
+}
+function updAnnPrev(){
+  var raw = document.getElementById('ann-in').value || '';
+  var clean = raw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '');
+  document.getElementById('ann-prev').innerHTML = clean || '<span class="m">Aucune annonce active</span>';
+}
+updAnnPrev();
+</script>
+{% endblock %}

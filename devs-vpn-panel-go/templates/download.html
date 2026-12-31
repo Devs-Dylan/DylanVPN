@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>{{ BRAND_NAME }} — Connexion Chiffrée Haute Vitesse</title>
+  <meta name="description" content="Téléchargez Devs-Vpn officiel pour Android, Windows et Linux. Tunnel haute vitesse Orange & MTN, paiement Mobile Money intégré et parrainage.">
+  <meta name="theme-color" content="#8b5cf6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='dragon-logo.png') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='dragon-logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --bg:#050508;
+      --surface:rgba(12,11,18,.78);
+      --surface2:rgba(20,18,30,.86);
+      --line:rgba(255,255,255,.09);
+      --line-hi:rgba(192,132,252,.42);
+      --vio:#a855f7;
+      --ember:#f97316;
+      --gold:#facc15;
+      --cyan:#38bdf8;
+      --ok:#22c55e;
+      --txt:#f8f8fc;
+      --mut:#9ca0b3;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth;background:var(--bg)}
+    body{
+      margin:0;min-height:100vh;color:var(--txt);background:var(--bg);
+      font:15px/1.6 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      overflow-x:hidden;-webkit-font-smoothing:antialiased;
+    }
+
+    /* ===== CINEMATIC FIRE DRAGON BACKDROP ===== */
+    .stage{
+      position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;
+      background:#050508;
+    }
+    .dragon-layer{
+      position:absolute;inset:-3%;
+      background:url("{{ url_for('static', filename='dragon-hero.jpg') }}") 72% center / cover no-repeat;
+      transform:scale(1.03);
+      transition:transform .25s ease-out,opacity .4s ease;
+      will-change:transform;
+    }
+    #dragon-gl{
+      position:absolute;inset:-3%;width:106%;height:106%;display:block;
+      transition:transform .25s ease-out;will-change:transform;
+    }
+    .vignette{
+      position:absolute;inset:0;
+      background:
+        linear-gradient(90deg, rgba(5,5,8,.94) 0%, rgba(5,5,8,.78) 34%, rgba(5,5,8,.20) 66%, rgba(5,5,8,.40) 100%),
+        linear-gradient(180deg, rgba(5,5,8,.58) 0%, rgba(5,5,8,.08) 28%, rgba(5,5,8,.28) 75%, rgba(5,5,8,.97) 100%);
+    }
+    @media(max-width:860px){
+      .dragon-layer{background-position:76% top;opacity:.75}
+      .vignette{
+        background:
+          linear-gradient(180deg, rgba(5,5,8,.52) 0%, rgba(5,5,8,.30) 32%, rgba(5,5,8,.88) 70%, #050508 100%);
+      }
+    }
+    #fire-canvas{
+      position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
+    }
+
+    /* ===== LAYOUT ===== */
+    .wrap{position:relative;z-index:2;max-width:1160px;margin:0 auto;padding:0 24px}
+
+    /* ===== NAVBAR ===== */
+    .nav{
+      position:sticky;top:0;z-index:40;
+      background:rgba(5,5,8,.68);
+      backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+      border-bottom:1px solid var(--line);
+    }
+    .nav-in{
+      max-width:1160px;margin:0 auto;padding:14px 24px;
+      display:flex;align-items:center;justify-content:space-between;gap:16px;
+    }
+    .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--txt)}
+    .brand-mark{
+      width:38px;height:38px;border-radius:10px;overflow:hidden;
+      border:1px solid rgba(168,85,247,.45);background:#120d20;
+      box-shadow:0 0 22px rgba(168,85,247,.32);
+    }
+    .brand-mark img{width:100%;height:100%;object-fit:cover;display:block}
+    .brand-name{font:700 17px/1 "Syne",sans-serif;letter-spacing:.4px}
+    .brand-sub{display:block;font-size:11px;color:var(--mut);margin-top:2px;letter-spacing:.3px}
+    .nav-links{display:flex;align-items:center;gap:28px}
+    .nav-links a{color:var(--mut);text-decoration:none;font-size:13.5px;font-weight:500;transition:color .15s}
+    .nav-links a:hover{color:#fff}
+    .nav-btn{
+      display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:99px;
+      background:#fff;color:#050508;text-decoration:none;font-size:13.5px;font-weight:700;
+      transition:transform .15s,box-shadow .15s;white-space:nowrap;
+    }
+    .nav-btn:hover{transform:translateY(-1px);box-shadow:0 6px 24px rgba(249,115,22,.35)}
+    .nav-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2.3}
+    @media(max-width:780px){.nav-links{display:none}}
+
+    /* ===== HERO (EDITORIAL LEFT-ALIGNED) ===== */
+    .hero{
+      min-height:calc(100vh - 68px);
+      display:flex;flex-direction:column;justify-content:center;
+      padding:72px 0 56px;
+    }
+    .hero-box{max-width:600px}
+    .eyebrow{
+      display:inline-flex;align-items:center;gap:9px;
+      padding:6px 14px;border-radius:99px;
+      background:rgba(15,14,24,.72);border:1px solid var(--line);
+      font-family:"JetBrains Mono",monospace;font-size:11.5px;letter-spacing:.8px;
+      color:#d4d0e8;text-transform:uppercase;margin-bottom:24px;
+      backdrop-filter:blur(10px);
+    }
+    .eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 12px var(--ok)}
+    .hero h1{
+      margin:0;
+      font:800 clamp(40px,6.4vw,72px)/1.01 "Syne",sans-serif;
+      letter-spacing:-2px;
+    }
+    .fire-grad{
+      background:linear-gradient(95deg,#ffffff 0%,#e9d5ff 38%,#fb923c 72%,#facc15 100%);
+      -webkit-background-clip:text;background-clip:text;color:transparent;
+    }
+    .hero-p{
+      margin:22px 0 0;font-size:16.5px;line-height:1.68;color:#c2c4d4;max-width:520px;
+    }
+    .hero-acts{margin-top:32px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+    .cta-main{
+      display:inline-flex;align-items:center;gap:10px;
+      padding:15px 28px;border-radius:14px;border:0;cursor:pointer;text-decoration:none;
+      background:linear-gradient(135deg,#f97316 0%,#a855f7 58%,#6366f1 100%);
+      color:#fff;font-weight:700;font-size:15px;letter-spacing:.1px;
+      box-shadow:0 12px 36px rgba(249,115,22,.32),0 0 0 1px rgba(255,255,255,.16) inset;
+      transition:transform .16s,filter .16s,box-shadow .16s;
+    }
+    .cta-main:hover{transform:translateY(-2px);filter:brightness(1.08);box-shadow:0 16px 42px rgba(168,85,247,.42)}
+    .cta-main svg,.cta-sec svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2.1}
+    .cta-sec{
+      display:inline-flex;align-items:center;gap:8px;
+      padding:15px 22px;border-radius:14px;text-decoration:none;
+      background:rgba(14,13,22,.72);border:1px solid var(--line);color:#e4e5f1;
+      font-weight:600;font-size:14.5px;backdrop-filter:blur(10px);transition:.16s;
+    }
+    .cta-sec:hover{border-color:rgba(255,255,255,.28);background:rgba(24,22,36,.85)}
+
+    .spec-strip{
+      margin-top:46px;padding-top:24px;border-top:1px solid var(--line);
+      display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;max-width:680px;
+    }
+    @media(max-width:640px){.spec-strip{grid-template-columns:repeat(2,1fr)}}
+    .spec b{display:block;font-family:"JetBrains Mono",monospace;font-size:14px;color:#fff}
+    .spec span{display:block;font-size:12px;color:var(--mut);margin-top:2px}
+
+    /* ===== REFERRAL BANNER ===== */
+    .ref-bar{
+      margin:0 0 28px;padding:22px 26px;border-radius:20px;
+      background:linear-gradient(135deg,rgba(249,115,22,.14),rgba(168,85,247,.16));
+      border:1px solid rgba(251,146,60,.42);backdrop-filter:blur(16px);
+      display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:18px;
+    }
+    .ref-tag{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#fdba74;font-weight:700}
+    .ref-title{font-size:16.5px;font-weight:700;margin-top:4px}
+    .ref-sub{font-size:13.5px;color:#c9cad8;margin-top:3px}
+    .ref-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .ref-code{
+      font-family:"JetBrains Mono",monospace;font-size:22px;font-weight:700;letter-spacing:4px;
+      padding:9px 18px;border-radius:12px;background:rgba(5,5,8,.82);
+      border:1px solid rgba(251,146,60,.45);color:#fde047;
+    }
+    .ref-btn{
+      border:0;border-radius:12px;padding:12px 18px;cursor:pointer;
+      background:#fff;color:#050508;font-weight:700;font-size:13.5px;
+    }
+
+    /* ===== SECTIONS ===== */
+    .section{padding:72px 0 24px}
+    .sec-head{margin-bottom:32px;max-width:620px}
+    .sec-kicker{
+      font-family:"JetBrains Mono",monospace;font-size:11.5px;letter-spacing:2px;
+      text-transform:uppercase;color:#fb923c;font-weight:700;
+    }
+    .sec-head h2{
+      margin:8px 0 10px;font:700 clamp(26px,4vw,40px)/1.12 "Syne",sans-serif;letter-spacing:-1px;
+    }
+    .sec-head p{margin:0;color:var(--mut);font-size:15.5px}
+
+    /* ===== DOWNLOAD CARDS ===== */
+    .dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+    @media(max-width:920px){.dl-grid{grid-template-columns:1fr}}
+    .dl-card{
+      position:relative;border-radius:22px;padding:26px;
+      background:var(--surface);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+      border:1px solid var(--line);
+      display:flex;flex-direction:column;gap:16px;
+      transition:transform .2s,border-color .2s,box-shadow .2s;
+    }
+    .dl-card:hover{transform:translateY(-4px);border-color:rgba(255,255,255,.22);box-shadow:0 22px 50px rgba(0,0,0,.55)}
+    .dl-card.rec{
+      border-color:rgba(249,115,22,.55);
+      box-shadow:0 0 0 1px rgba(168,85,247,.25),0 24px 55px rgba(0,0,0,.6);
+    }
+    .rec-pill{
+      position:absolute;top:16px;right:16px;
+      font-family:"JetBrains Mono",monospace;font-size:10.5px;font-weight:700;letter-spacing:.8px;
+      text-transform:uppercase;padding:4px 10px;border-radius:99px;
+      background:rgba(249,115,22,.16);border:1px solid rgba(249,115,22,.45);color:#fdba74;
+      display:none;
+    }
+    .dl-card.rec .rec-pill{display:inline-block}
+    .dl-head{display:flex;align-items:center;gap:14px}
+    .dl-ic{
+      width:46px;height:46px;border-radius:13px;display:grid;place-items:center;
+      background:rgba(255,255,255,.04);border:1px solid var(--line);color:#fff;flex-shrink:0;
+    }
+    .dl-ic svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .dl-head b{display:block;font:700 20px/1.1 "Syne",sans-serif}
+    .dl-head small{display:block;font-size:12.5px;color:var(--mut);margin-top:3px}
+    .dl-meta{
+      border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+      padding:12px 0;display:grid;gap:7px;font-size:13px;
+    }
+    .dl-meta div{display:flex;justify-content:space-between;gap:10px}
+    .dl-meta span{color:var(--mut)}
+    .dl-meta b{font-weight:600;color:#ececf5;text-align:right}
+    .sha{
+      font-family:"JetBrains Mono",monospace;font-size:11px;color:#b8b2d4;
+      padding:8px 11px;border-radius:10px;background:rgba(255,255,255,.03);
+      border:1px solid var(--line);word-break:break-all;
+    }
+    .dl-desc{font-size:13.5px;color:var(--mut);line-height:1.58;min-height:44px}
+    .dl-cta{
+      margin-top:auto;display:flex;align-items:center;justify-content:center;gap:9px;
+      padding:14px 16px;border-radius:13px;text-decoration:none;font-weight:700;font-size:14.5px;
+      background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);color:#fff;
+      transition:.16s;
+    }
+    .dl-cta:hover{background:#fff;color:#050508}
+    .dl-card.rec .dl-cta{
+      background:linear-gradient(135deg,#f97316,#a855f7);border-color:transparent;color:#fff;
+      box-shadow:0 8px 26px rgba(249,115,22,.28);
+    }
+    .dl-card.rec .dl-cta:hover{filter:brightness(1.1);color:#fff}
+    .dl-cta.dis{opacity:.4;pointer-events:none}
+    .dl-cta svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2.1}
+
+    /* ===== FEATURES GRID ===== */
+    .feat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    @media(max-width:860px){.feat-grid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:560px){.feat-grid{grid-template-columns:1fr}}
+    .feat{
+      padding:22px;border-radius:20px;background:var(--surface);
+      border:1px solid var(--line);backdrop-filter:blur(14px);
+    }
+    .feat-ic{
+      width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
+      background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.28);color:#d8b4fe;
+      margin-bottom:14px;
+    }
+    .feat-ic.fire{background:rgba(249,115,22,.12);border-color:rgba(249,115,22,.32);color:#fdba74}
+    .feat-ic svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    .feat b{display:block;font-size:15.5px;font-weight:700;margin-bottom:6px}
+    .feat p{margin:0;font-size:13.5px;color:var(--mut);line-height:1.58}
+
+    /* ===== STEPS & NOTICE ===== */
+    .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    @media(max-width:740px){.steps{grid-template-columns:1fr}}
+    .step{padding:22px;border-radius:20px;background:var(--surface);border:1px solid var(--line);backdrop-filter:blur(14px)}
+    .step-n{font-family:"JetBrains Mono",monospace;font-size:12px;font-weight:700;color:#fb923c;margin-bottom:10px;display:block}
+    .step b{display:block;font-size:16px;margin-bottom:6px}
+    .step p{margin:0;font-size:13.5px;color:var(--mut)}
+
+    .notice{
+      margin-top:20px;padding:16px 20px;border-radius:16px;
+      background:rgba(18,16,28,.82);border:1px solid rgba(250,204,21,.28);
+      font-size:13.5px;color:#e5e3f0;line-height:1.6;backdrop-filter:blur(12px);
+    }
+    .notice b{color:#fde047}
+
+    /* Scroll reveal */
+    .reveal{opacity:0;transform:translateY(18px);transition:opacity .55s ease,transform .55s ease}
+    .reveal.in{opacity:1;transform:none}
+
+    footer{
+      position:relative;z-index:2;margin-top:64px;padding:28px 24px 40px;
+      border-top:1px solid var(--line);background:rgba(5,5,8,.85);
+      text-align:center;color:var(--mut);font-size:13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" aria-hidden="true">
+    <div class="dragon-layer" id="dragon-layer" data-src="{{ url_for('static', filename='dragon-hero.jpg') }}"></div>
+    <canvas id="dragon-gl"></canvas>
+    <div class="vignette"></div>
+    <canvas id="fire-canvas"></canvas>
+  </div>
+
+  <header class="nav">
+    <div class="nav-in">
+      <a class="brand" href="#top">
+        <div class="brand-mark"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>
+        <div>
+          <span class="brand-name">{{ BRAND_NAME }}</span>
+          <span class="brand-sub">Réseau Chiffré Officiel</span>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a href="#inscription">Inscription</a>
+        <a href="#telecharger">Télécharger</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#installation">Installation</a>
+      </nav>
+      <a class="nav-btn" href="#telecharger">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+        Télécharger
+      </a>
+    </div>
+  </header>
+
+  <main class="wrap" id="top">
+    <section class="hero">
+      <div class="hero-box">
+        <div class="eyebrow"><i></i> Orange &amp; MTN · Serveurs Haute Vitesse · Direct Download</div>
+        <h1>DOMPTEZ<br><span class="fire-grad">LE RÉSEAU.</span></h1>
+        <p class="hero-p">
+          L'application officielle <b>{{ BRAND_NAME }}</b> propulsée par notre moteur SSH Multi-Sessions &amp; Xray VLESS. Téléchargement direct depuis notre infrastructure, paiement Mobile Money intégré et parrainage récompensé.
+        </p>
+        <div class="hero-acts">
+          <a class="cta-main" id="auto-dl-btn" href="#telecharger">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+            <span id="auto-dl-txt">Télécharger maintenant</span>
+          </a>
+          <a class="cta-sec" href="#telecharger">
+            Toutes les versions
+            <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+        </div>
+        <div class="spec-strip">
+          <div class="spec"><b>AES-256-GCM</b><span>Chiffrement bout en bout</span></div>
+          <div class="spec"><b>ORANGE &amp; MTN</b><span>Forfaits &amp; 500 Mo/jour</span></div>
+          <div class="spec"><b>ARM64 + ARM32</b><span>Tous Samsung &amp; Android</span></div>
+          <div class="spec"><b>SHA-256</b><span>Binaires signés vérifiés</span></div>
+        </div>
+      </div>
+    </section>
+
+    {% if ref_code %}
+    <section class="ref-bar reveal">
+      <div style="flex:1;min-width:240px">
+        <div class="ref-tag">Invitation Parrainage Officielle</div>
+        <div class="ref-title">Saisissez ce code promo lors de l'installation dans l'application</div>
+        <div class="ref-sub">Dès votre premier paiement validé, votre parrain reçoit automatiquement <b>+{{ '%g'|format(bonus_gb or 1) }} Go</b> de connexion.</div>
+      </div>
+      <div class="ref-right">
+        <span class="ref-code" id="ref-code-val">{{ ref_code }}</span>
+        <button type="button" class="ref-btn" id="ref-copy-btn" onclick="copyRefCode()">Copier le code</button>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="section" id="inscription" style="padding-top:36px">
+      <div class="sec-head reveal">
+        <span class="sec-kicker">00 · Compte Android &amp; Parrainage</span>
+        <h2>Inscrivez-vous pour obtenir votre code d'accès</h2>
+        <p>Obligatoire pour la version Android : créez votre compte gratuit en 10 secondes et recevez immédiatement votre code d'accès personnel (HWID fixe) + votre code parrain.</p>
+      </div>
+      <div class="dl-card reveal" style="max-width:680px">
+        <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+          <button type="button" id="tab-reg" onclick="switchRegTab('reg')" class="cta-main" style="padding:9px 16px;font-size:13px">📝 Inscription</button>
+          <button type="button" id="tab-newcode" onclick="switchRegTab('newcode')" class="ref-btn" style="padding:9px 16px;font-size:13px">🔑 Avoir un autre code</button>
+        </div>
+        <div id="reg-form-wrap">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+            <input id="reg-name" placeholder="Votre nom complet *" maxlength="80" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+            <input id="reg-phone" type="tel" placeholder="Numéro WhatsApp * (ex: 699...)" maxlength="24" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center">
+            <input id="reg-ref" value="{{ ref_code or '' }}" placeholder="Code promo parrain (optionnel)" maxlength="12" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fde047;font-family:'JetBrains Mono',monospace;font-size:14.5px;text-transform:uppercase;letter-spacing:2px;outline:none">
+            <button type="button" id="reg-btn" class="cta-main" style="padding:13px 22px;font-size:14px" onclick="registerAccount()">Obtenir mon code</button>
+          </div>
+          <div id="reg-err" style="display:none;color:#f87171;font-size:13px;margin-top:10px"></div>
+        </div>
+        <div id="newcode-form-wrap" style="display:none">
+          <p style="font-size:13.5px;color:var(--mut);margin:0 0 12px">Si votre premier code ne fonctionne plus ou pose problème, saisissez le <b>numéro WhatsApp utilisé à l'inscription</b> pour générer immédiatement un nouveau compte et un nouveau code d'accès.</p>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center">
+            <input id="nc-phone" type="tel" placeholder="Numéro WhatsApp d'inscription * (ex: 699...)" maxlength="24" style="width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#fff;font-size:14.5px;outline:none">
+            <button type="button" id="nc-btn" class="cta-main" style="padding:13px 22px;font-size:14px" onclick="requestNewCode()">Générer un nouveau code</button>
+          </div>
+          <div id="nc-err" style="display:none;color:#f87171;font-size:13px;margin-top:10px"></div>
+        </div>
+        <div id="reg-ok-wrap" style="display:none">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:1.4px;text-transform:uppercase;color:#4ade80;font-weight:700">Compte prêt · Code d'accès Android</div>
+          <div id="reg-ok-msg" style="font-size:14px;color:#d4d5e2;margin:6px 0 12px"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;background:rgba(5,5,8,.82);border:1px solid rgba(249,115,22,.45);margin-bottom:12px">
+            <div>
+              <div style="font-size:11.5px;color:var(--mut)">Votre code d'accès à saisir dans l'app Android :</div>
+              <b id="reg-acode" style="font-family:'JetBrains Mono',monospace;font-size:24px;letter-spacing:3px;color:#fde047"></b>
+            </div>
+            <button type="button" class="ref-btn" id="reg-cp-btn" onclick="copyAccessCode()">Copier le code</button>
+          </div>
+          <div style="font-size:13px;color:var(--mut)">Votre code promo parrain : <b id="reg-pcode" style="color:#c084fc;font-family:'JetBrains Mono',monospace"></b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="telecharger">
+      <div class="sec-head reveal">
+        <span class="sec-kicker">01 · Téléchargement Direct</span>
+        <h2>Choisissez votre plateforme</h2>
+        <p>Hébergé directement sur notre serveur sécurisé Cloudflare — démarrage immédiat en 1 clic, sans Google Drive.</p>
+      </div>
+
+      <div class="dl-grid" {% if only_plat %}style="max-width:460px"{% endif %}>
+        {% for plat, title, sublbl, compat, desc in [
+          ('android', 'Android', 'APK Universel 64-bit & 32-bit', 'Android 7+ · Tous Samsung, Tecno, Infinix, Xiaomi', 'Hub Services complet (Forfaits Orange & MTN 500 Mo/jr, Commandes, Parrainage, Speedtest, Pub, Support) + moteur SSH 4 sessions & Xray-core.'),
+          ('windows', 'Windows', 'Installeur officiel (.exe)', 'Windows 10 / 11 (x64)', 'Application bureau avec mode TUN système, partage de connexion Wi-Fi, hub Services complet et reconnexion automatique.'),
+          ('ubuntu', 'Linux', 'Paquet .deb & .AppImage (amd64)', 'Ubuntu, Debian, Mint, Kali, Arch, Fedora', 'Client natif Linux haute performance avec interface TUN, partage réseau et tous les services intégrés.')
+        ] if (not only_plat or only_plat == plat) %}
+        {% set u = rows.get(plat, {}) %}
+        {% set url = u.get('download_url', '') %}
+        {% set is_self = ('/telecharger' in url or '/download' in url) %}
+        <article class="dl-card reveal" data-plat="{{ plat }}">
+          <span class="rec-pill">Votre appareil</span>
+          <div class="dl-head">
+            <div class="dl-ic">
+              {% if plat == 'android' %}
+              <svg viewBox="0 0 24 24"><rect x="6" y="9" width="12" height="10" rx="2"/><path d="M8 9a4 4 0 0 1 8 0M9 5l-1-2M15 5l1-2M9.5 19v2M14.5 19v2M4 11v5M20 11v5"/></svg>
+              {% elif plat == 'windows' %}
+              <svg viewBox="0 0 24 24"><path d="M3 5.5 11 4v7.5H3V5.5Zm9.5-1.7L21 2.5v9h-8.5V3.8ZM3 12.8h8V20l-8-1.3v-5.9Zm9.5 0H21v8.7l-8.5-1.3v-7.4Z"/></svg>
+              {% else %}
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15M12 15h5"/></svg>
+              {% endif %}
+            </div>
+            <div>
+              <b>{{ title }}</b>
+              <small>{{ sublbl }}</small>
+            </div>
+          </div>
+          <div class="dl-meta">
+            <div><span>Version</span><b>v{{ u.get('latest_version', '1.4.0') }}</b></div>
+            <div><span>Compatibilité</span><b>{{ compat }}</b></div>
+            <div><span>Mise à jour</span><b>{{ u.get('updated_at', '—')|cmr }}</b></div>
+          </div>
+          {% if u.get('sha256') %}
+          <div class="sha">SHA-256 · {{ u.get('sha256')[:18] }}…{{ u.get('sha256')[-10:] }}</div>
+          {% endif %}
+          <div class="dl-desc">{{ u.get('changelog') or desc }}</div>
+          {% if url and not is_self %}
+          {% if plat == 'ubuntu' %}
+          <div style="margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <a class="dl-cta" style="margin-top:0;font-size:13.5px;padding:13px 10px" href="{{ url }}" download>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+              .deb
+            </a>
+            <a class="dl-cta" style="margin-top:0;font-size:13.5px;padding:13px 10px" href="https://vpn.devs-dylan.site:8443/Devs-Vpn-1.4.2.AppImage" download>
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+              .AppImage
+            </a>
+          </div>
+          {% else %}
+          <a class="dl-cta" href="{{ url }}" download>
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
+            Télécharger v{{ u.get('latest_version', '1.4.0') }}
+          </a>
+          {% endif %}
+          {% else %}
+          <span class="dl-cta dis">Binaire indisponible</span>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="sec-head reveal">
+        <span class="sec-kicker">02 · Architecture &amp; Services</span>
+        <h2>Conçu pour la performance brute</h2>
+        <p>Chaque couche du tunnel et de l'application est optimisée pour le débit réel et la stabilité en mobilité.</p>
+      </div>
+
+      <div class="feat-grid">
+        <div class="feat reveal">
+          <div class="feat-ic fire"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+          <b>Moteur SSH 4x &amp; Xray VLESS</b>
+          <p>Pool de 4 sessions parallèles IPv4 pour MTN et transport WebSocket TLS haute capacité sur nos serveurs européens.</p>
+        </div>
+        <div class="feat reveal">
+          <div class="feat-ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg></div>
+          <b>Forfaits Orange &amp; MTN 500 Mo/jour</b>
+          <p>Sélectionnez votre opérateur directement dans l'application : forfaits Orange haut volume et offres MTN renouvelées chaque jour à minuit.</p>
+        </div>
+        <div class="feat reveal">
+          <div class="feat-ic fire"><svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+          <b>Paiement Mobile Money intégré</b>
+          <p>Réglez par Orange Money ou MTN MoMo directement dans l'onglet Services et recevez votre accès dès validation.</p>
+        </div>
+        <div class="feat reveal">
+          <div class="feat-ic"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <b>Parrainage automatique en Go</b>
+          <p>Invitez vos proches avec votre code promo personnel : votre bonus de connexion est crédité automatiquement à chaque paiement validé.</p>
+        </div>
+        <div class="feat reveal">
+          <div class="feat-ic fire"><svg viewBox="0 0 24 24"><path d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z"/><path d="m12 12 4-2"/></svg></div>
+          <b>Speedtest &amp; Diagnostic live</b>
+          <p>Mesurez le débit réel (Mbps / Mo/s), le ping et l'état du tunnel en un clic depuis votre application.</p>
+        </div>
+        <div class="feat reveal">
+          <div class="feat-ic"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <b>Compatibilité Universelle</b>
+          <p>APK signé incluant les bibliothèques natives 64-bit et 32-bit pour fonctionner sur 100 % des modèles Samsung, Tecno, Infinix et Xiaomi.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="installation">
+      <div class="sec-head reveal">
+        <span class="sec-kicker">03 · Guide d'utilisation par plateforme</span>
+        <h2>Comment installer et utiliser Devs-Vpn</h2>
+        <p>Suivez les instructions adaptées à votre appareil. Les mises à jour conservent toutes vos configurations existantes.</p>
+      </div>
+      <div class="steps">
+        <div class="step reveal">
+          <span class="step-n">ANDROID (.APK)</span>
+          <b>Installation &amp; connexion mobile</b>
+          <p>
+            1. Téléchargez <b>Devs-Vpn-1.4.2.apk</b> et appuyez dessus pour l'installer (autorisez les sources inconnues si demandé).<br>
+            2. Au premier lancement, saisissez le <b>code promo parrain</b> si un ami vous a invité.<br>
+            3. Ouvrez le gros bouton <b>Services</b> au centre pour commander un forfait (<b>Orange</b> ou <b>MTN 500 Mo/jour</b>) par OM/MoMo ou activer un code <code>BLK-USER-...</code>.<br>
+            4. Revenez sur <b>Accueil</b> et touchez le gros bouton central pour connecter le VPN.
+          </p>
+        </div>
+        <div class="step reveal">
+          <span class="step-n">WINDOWS (.EXE)</span>
+          <b>Installation PC Windows 10 / 11</b>
+          <p>
+            1. Lancez <b>Devs-Vpn-Setup-1.4.2.exe</b> (si SmartScreen apparaît : <i>Informations complémentaires → Exécuter quand même</i>).<br>
+            2. Ouvrez <b>Devs-Vpn</b> en tant qu'administrateur pour activer le tunnel système (mode TUN) sur toutes vos applications.<br>
+            3. Activez votre forfait dans <b>Services</b> puis cliquez sur <b>Connecter</b>.
+          </p>
+        </div>
+        <div class="step reveal">
+          <span class="step-n">LINUX (.DEB / .APPIMAGE)</span>
+          <b>Installation Ubuntu / Debian / Toutes distros</b>
+          <p>
+            • <b>Paquet .deb (recommandé) :</b> double-cliquez sur le fichier ou exécutez <code>sudo apt install ./Devs-Vpn-1.4.2-amd64.deb</code> puis lancez <b>Devs-Vpn</b>.<br>
+            • <b>Version .AppImage :</b> exécutez <code>chmod +x Devs-Vpn-1.4.2.AppImage &amp;&amp; ./Devs-Vpn-1.4.2.AppImage</code>.<br>
+            • Connectez-vous ensuite en 1 clic depuis l'accueil.
+          </p>
+        </div>
+      </div>
+      <div class="notice reveal">
+        <b>Utilisateurs Samsung (One UI 6 / 7) :</b> Si le téléphone bloque l'installation d'un APK hors Play Store, désactivez temporairement <i>Paramètres → Sécurité et confidentialité → Bloqueur automatique</i>. Pour éviter les coupures en veille, réglez <i>Devs-Vpn → Batterie → Non restreinte</i>.
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <b>{{ BRAND_NAME }}</b> · Infrastructure officielle de téléchargement direct · Tous les binaires sont signés et vérifiés (SHA-256).
+  </footer>
+
+  <script>
+    /* 1. OS auto-detection */
+    (function(){
+      var ua = navigator.userAgent || "";
+      var plat = /Android/i.test(ua) ? "android" : (/Win/i.test(ua) ? "windows" : (/Linux/i.test(ua) ? "ubuntu" : ""));
+      if(plat){
+        var card = document.querySelector('.dl-card[data-plat="'+plat+'"]');
+        if(card){
+          card.classList.add('rec');
+          var link = card.querySelector('a.dl-cta');
+          var heroBtn = document.getElementById('auto-dl-btn');
+          var heroTxt = document.getElementById('auto-dl-txt');
+          if(link && heroBtn && heroTxt){
+            heroBtn.href = link.href;
+            heroBtn.setAttribute('download', '');
+            var lbl = plat === 'android' ? 'Android (.apk)' : (plat === 'windows' ? 'Windows (.exe)' : 'Linux (.deb)');
+            heroTxt.textContent = 'Télécharger pour ' + lbl;
+          }
+        }
+      }
+    })();
+
+    /* 2. Copy referral code & Account registration */
+    function copyRefCode(){
+      var el = document.getElementById('ref-code-val');
+      if(!el) return;
+      var c = el.textContent.trim();
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(c).then(function(){
+          var b = document.getElementById('ref-copy-btn');
+          b.textContent = 'Copié ✓';
+          setTimeout(function(){ b.textContent = 'Copier le code'; }, 2000);
+        });
+      }
+    }
+    function copyAccessCode(){
+      var el = document.getElementById('reg-acode');
+      if(!el) return;
+      var c = el.textContent.trim();
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(c).then(function(){
+          var b = document.getElementById('reg-cp-btn');
+          b.textContent = 'Copié ✓';
+          setTimeout(function(){ b.textContent = 'Copier le code'; }, 2000);
+        });
+      }
+    }
+    function switchRegTab(tab){
+      var isNc = tab === 'newcode';
+      document.getElementById('reg-ok-wrap').style.display = 'none';
+      document.getElementById('reg-form-wrap').style.display = isNc ? 'none' : 'block';
+      document.getElementById('newcode-form-wrap').style.display = isNc ? 'block' : 'none';
+      document.getElementById('tab-reg').className = isNc ? 'ref-btn' : 'cta-main';
+      document.getElementById('tab-newcode').className = isNc ? 'cta-main' : 'ref-btn';
+    }
+    function requestNewCode(){
+      var phone = (document.getElementById('nc-phone').value || '').trim();
+      var err = document.getElementById('nc-err');
+      var btn = document.getElementById('nc-btn');
+      err.style.display = 'none';
+      if(phone.replace(/[^0-9]/g,'').length < 8){
+        err.textContent = 'Veuillez saisir le numéro WhatsApp utilisé lors de votre inscription (min 8 chiffres).';
+        err.style.display = 'block';
+        return;
+      }
+      btn.disabled = true; btn.textContent = 'Génération…';
+      fetch('https://panel.devs-dylan.site/api/account/new-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phone })
+      }).then(function(r){ return r.json(); }).then(function(d){
+        btn.disabled = false; btn.textContent = 'Générer un nouveau code';
+        if(!d || !d.ok){
+          err.textContent = (d && d.error) || 'Impossible de générer un nouveau code.';
+          err.style.display = 'block';
+          return;
+        }
+        document.getElementById('newcode-form-wrap').style.display = 'none';
+        document.getElementById('reg-ok-wrap').style.display = 'block';
+        document.getElementById('reg-ok-msg').textContent = d.message || 'Nouveau compte prêt !';
+        document.getElementById('reg-acode').textContent = d.access_code || '';
+        document.getElementById('reg-pcode').textContent = d.promo_code || '';
+      }).catch(function(){
+        btn.disabled = false; btn.textContent = 'Générer un nouveau code';
+        err.textContent = 'Erreur réseau — vérifiez votre connexion et réessayez.';
+        err.style.display = 'block';
+      });
+    }
+    function registerAccount(){
+      var name = (document.getElementById('reg-name').value || '').trim();
+      var phone = (document.getElementById('reg-phone').value || '').trim();
+      var ref = (document.getElementById('reg-ref').value || '').trim().toUpperCase();
+      var err = document.getElementById('reg-err');
+      var btn = document.getElementById('reg-btn');
+      err.style.display = 'none';
+      if(name.length < 2 || phone.replace(/[^0-9]/g,'').length < 8){
+        err.textContent = 'Veuillez saisir votre nom complet et votre numéro WhatsApp (min 8 chiffres).';
+        err.style.display = 'block';
+        return;
+      }
+      btn.disabled = true; btn.textContent = 'Création…';
+      fetch('https://panel.devs-dylan.site/api/account/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ full_name: name, phone: phone, ref_promo: ref })
+      }).then(function(r){ return r.json(); }).then(function(d){
+        btn.disabled = false; btn.textContent = 'Obtenir mon code';
+        if(!d || !d.ok){
+          err.textContent = (d && d.error) || 'Impossible de créer le compte.';
+          err.style.display = 'block';
+          return;
+        }
+        document.getElementById('reg-form-wrap').style.display = 'none';
+        document.getElementById('reg-ok-wrap').style.display = 'block';
+        document.getElementById('reg-ok-msg').textContent = d.message || 'Compte prêt !';
+        document.getElementById('reg-acode').textContent = d.access_code || '';
+        document.getElementById('reg-pcode').textContent = d.promo_code || '';
+      }).catch(function(){
+        btn.disabled = false; btn.textContent = 'Obtenir mon code';
+        err.textContent = 'Erreur réseau — vérifiez votre connexion et réessayez.';
+        err.style.display = 'block';
+      });
+    }
+
+    /* 3. Scroll reveal */
+    (function(){
+      var els = document.querySelectorAll('.reveal');
+      if(!('IntersectionObserver' in window)){ els.forEach(function(e){ e.classList.add('in'); }); return; }
+      var io = new IntersectionObserver(function(entries){
+        entries.forEach(function(en){ if(en.isIntersecting){ en.target.classList.add('in'); io.unobserve(en.target); } });
+      }, { threshold: 0.12 });
+      els.forEach(function(e){ io.observe(e); });
+    })();
+
+    /* 4 & 5. Live WebGL Fire-Breathing Dragon Shader + Volumetric Plasma/Fire/Lightning Canvas (60fps) */
+    (function(){
+      var dl = document.getElementById('dragon-layer');
+      var glCv = document.getElementById('dragon-gl');
+      var fxCv = document.getElementById('fire-canvas');
+      if(!dl || !fxCv) return;
+
+      var imgSrc = dl.getAttribute('data-src') || 'dragon-hero.jpg';
+      var mouseX = 0, mouseY = 0, curMX = 0, curMY = 0;
+      if(!window.matchMedia('(pointer: coarse)').matches){
+        window.addEventListener('mousemove', function(e){
+          mouseX = (e.clientX / window.innerWidth - 0.5) * -18;
+          mouseY = (e.clientY / window.innerHeight - 0.5) * -12;
+        }, { passive: true });
+      }
+
+      /* Shared exact cover-crop mapping (16:9 image -> viewport) so shader & 2D FX align pixel-perfectly */
+      var IMG_ASPECT = 16 / 9;
+      function getCover(){
+        var W = window.innerWidth, H = window.innerHeight;
+        var mobile = W <= 860;
+        var anchorX = mobile ? 0.76 : 0.72;
+        var anchorY = mobile ? 0.12 : 0.50;
+        var viewAspect = W / Math.max(1, H);
+        var scaleX = 1, scaleY = 1;
+        if(viewAspect > IMG_ASPECT){
+          scaleY = viewAspect / IMG_ASPECT;
+        } else {
+          scaleX = IMG_ASPECT / viewAspect;
+        }
+        return { W: W, H: H, scaleX: scaleX, scaleY: scaleY, anchorX: anchorX, anchorY: anchorY };
+      }
+      function uvToScreen(u, v, cov){
+        var sx = ((u - cov.anchorX) * cov.scaleX + cov.anchorX) * cov.W + curMX;
+        var sy = ((v - cov.anchorY) * cov.scaleY + cov.anchorY) * cov.H + curMY;
+        return { x: sx, y: sy };
+      }
+      /* Shared dragon breath surge cycle (0..1, spikes every ~3.8s) */
+      function getSurge(t){
+        var base = 0.5 + 0.5 * Math.sin(t * 1.65);
+        return Math.pow(base, 2.2) * 0.85 + 0.15 + 0.12 * Math.sin(t * 7.3);
+      }
+
+      /* --- A. WebGL Live Dragon Shader (breathing body, wing sway, flowing fire-breath advection, eye/rune flare) --- */
+      var gl = glCv ? (glCv.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'high-performance' }) || glCv.getContext('experimental-webgl')) : null;
+      var glReady = false, uTime, uRes, uScale, uAnchor, uSurge;
+      if(gl){
+        var vsSrc = 'attribute vec2 aPos;varying vec2 vUv;void main(){vUv=vec2(aPos.x*.5+.5,1.-(aPos.y*.5+.5));gl_Position=vec4(aPos,0.,1.);}';
+        var fsSrc = [
+          'precision highp float;',
+          'varying vec2 vUv;',
+          'uniform sampler2D uTex;',
+          'uniform float uTime;',
+          'uniform float uSurge;',
+          'uniform vec2 uScale;',
+          'uniform vec2 uAnchor;',
+          'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}',
+          'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}',
+          'float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.03;a*=.5;}return v;}',
+          'void main(){',
+          '  vec2 uv = (vUv - uAnchor) / uScale + uAnchor;',
+          '  if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.){gl_FragColor=vec4(0.02,0.02,0.03,1.);return;}',
+          '  /* 1. Living Dragon Breathing & Subtle Wing Motion */',
+          '  vec2 bodyC = vec2(0.75, 0.56);',
+          '  float bodyMask = smoothstep(0.42, 0.08, length((uv - bodyC) * vec2(1.1, 0.85)));',
+          '  float breath = sin(uTime * 1.65 - 0.5) * 0.0045;',
+          '  uv -= (uv - bodyC) * breath * bodyMask;',
+          '  float wingMask = smoothstep(0.72, 0.94, uv.x) * smoothstep(0.62, 0.14, uv.y);',
+          '  uv.y += sin(uTime * 1.35 + uv.x * 4.0) * 0.0065 * wingMask;',
+          '  uv.x += cos(uTime * 1.35 + uv.y * 3.0) * 0.003 * wingMask;',
+          '  /* 2. Fire-Breath Cone Flow & Heat-Haze Advection */',
+          '  vec2 mouth = vec2(0.615, 0.355);',
+          '  vec2 dir = normalize(vec2(-0.88, -0.47));',
+          '  vec2 perp = vec2(-dir.y, dir.x);',
+          '  vec2 rel = uv - mouth;',
+          '  float along = dot(rel, dir);',
+          '  float across = dot(rel, perp);',
+          '  float coneW = 0.042 + max(0.0, along) * 0.36;',
+          '  float inCone = smoothstep(-0.02, 0.035, along) * smoothstep(0.56, 0.14, along) * smoothstep(coneW, coneW * 0.18, abs(across));',
+          '  vec2 flowCoord = vec2(along * 9.0 - uTime * 3.4, across * 13.0 + sin(uTime * 2.2 + along * 8.0) * 0.6);',
+          '  float n1 = fbm(flowCoord);',
+          '  float n2 = fbm(flowCoord * 1.9 + vec2(-uTime * 2.6, 3.1));',
+          '  float turb = (n1 - 0.48) * 0.026 + (n2 - 0.48) * 0.014;',
+          '  vec2 heatDisp = (dir * (n1 - 0.45) * 0.018 + perp * turb) * inCone * (0.75 + uSurge * 0.75);',
+          '  vec3 col = texture2D(uTex, clamp(uv - heatDisp, 0.001, 0.999)).rgb;',
+          '  /* 3. Dynamic Flame Surge & Violet Plasma Glow inside the Breath */',
+          '  float fireEnergy = smoothstep(0.32, 0.85, n1 * 0.65 + n2 * 0.55) * inCone;',
+          '  vec3 molten = mix(vec3(1.0, 0.38, 0.06), vec3(0.75, 0.38, 1.0), smoothstep(0.18, 0.42, along));',
+          '  col += molten * fireEnergy * (0.28 + uSurge * 0.48);',
+          '  /* 4. Glowing Throat, Eye & Chest Runes Flare */',
+          '  float throatGlow = smoothstep(0.095, 0.0, length((uv - mouth) * vec2(1.0, 1.35)));',
+          '  col += vec3(0.95, 0.55, 1.0) * throatGlow * (0.25 + uSurge * 0.65);',
+          '  float eyeGlow = smoothstep(0.028, 0.0, length(uv - vec2(0.637, 0.270)));',
+          '  col += vec3(0.82, 0.55, 1.0) * eyeGlow * (0.35 + uSurge * 0.85);',
+          '  float chestGlow = smoothstep(0.09, 0.0, length(uv - vec2(0.750, 0.655)));',
+          '  col += vec3(0.55, 0.25, 0.95) * chestGlow * (0.12 + uSurge * 0.28);',
+          '  gl_FragColor = vec4(col, 1.0);',
+          '}'
+        ].join('\n');
+
+        function mkSh(type, src){
+          var s = gl.createShader(type);
+          gl.shaderSource(s, src); gl.compileShader(s);
+          return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+        }
+        var vs = mkSh(gl.VERTEX_SHADER, vsSrc), fs = mkSh(gl.FRAGMENT_SHADER, fsSrc);
+        if(vs && fs){
+          var prog = gl.createProgram();
+          gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+          if(gl.getProgramParameter(prog, gl.LINK_STATUS)){
+            gl.useProgram(prog);
+            var buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+            var loc = gl.getAttribLocation(prog, 'aPos');
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+            uTime = gl.getUniformLocation(prog, 'uTime');
+            uScale = gl.getUniformLocation(prog, 'uScale');
+            uAnchor = gl.getUniformLocation(prog, 'uAnchor');
+            uSurge = gl.getUniformLocation(prog, 'uSurge');
+            var tex = gl.createTexture();
+            var img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = function(){
+              gl.bindTexture(gl.TEXTURE_2D, tex);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+              glReady = true;
+              dl.style.opacity = '0';
+            };
+            img.src = imgSrc;
+          }
+        }
+      }
+
+      /* --- B. 2D Canvas Volumetric Fire Plumes, Electric Violet Lightning Arcs & Embers --- */
+      var ctx = fxCv.getContext('2d');
+      var W = 0, H = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      function resize(){
+        W = window.innerWidth; H = window.innerHeight;
+        fxCv.width = Math.round(W * dpr); fxCv.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if(glCv){
+          glCv.width = Math.round(W * 1.06 * Math.min(dpr, 1.5));
+          glCv.height = Math.round(H * 1.06 * Math.min(dpr, 1.5));
+        }
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      var flames = [], sparks = [], bolts = [];
+      var SPARK_COLORS = [[255,148,48],[255,214,96],[204,138,255],[138,216,255]];
+
+      function spawnFlame(cov, surge){
+        var m = uvToScreen(0.615, 0.355, cov);
+        var spd = (3.4 + Math.random() * 4.4) * (0.8 + surge * 0.65);
+        var spread = (Math.random() - 0.5) * 0.38;
+        var ang = Math.atan2(-0.47, -0.88) + spread;
+        return {
+          x: m.x + (Math.random() - 0.5) * 14,
+          y: m.y + (Math.random() - 0.5) * 14,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          r: 14 + Math.random() * 24,
+          life: 0,
+          maxLife: 0.42 + Math.random() * 0.55,
+          isViolet: Math.random() < 0.42
+        };
+      }
+      function spawnSpark(cov, initial){
+        var fromMouth = Math.random() < 0.78;
+        var m = uvToScreen(0.615, 0.355, cov);
+        var x = fromMouth ? (m.x + (Math.random() - 0.5) * 26) : (Math.random() * W);
+        var y = fromMouth ? (m.y + (Math.random() - 0.5) * 26) : (initial ? Math.random() * H : H + 12);
+        var ang = Math.atan2(-0.47, -0.88) + (Math.random() - 0.5) * 0.75;
+        var spd = fromMouth ? (2.2 + Math.random() * 5.2) : (0.6 + Math.random() * 1.4);
+        return {
+          x: x, y: y,
+          vx: fromMouth ? Math.cos(ang) * spd : -(0.3 + Math.random() * 1.1),
+          vy: fromMouth ? Math.sin(ang) * spd : -(0.5 + Math.random() * 1.4),
+          r: 1.0 + Math.random() * 2.3,
+          life: initial ? Math.random() : 0,
+          maxLife: 0.65 + Math.random() * 1.3,
+          c: SPARK_COLORS[Math.floor(Math.random() * SPARK_COLORS.length)],
+          wob: Math.random() * 6.28
+        };
+      }
+      function spawnBolt(cov){
+        var m = uvToScreen(0.615, 0.355, cov);
+        var end = uvToScreen(0.24 + Math.random() * 0.16, 0.14 + Math.random() * 0.16, cov);
+        var pts = [{ x: m.x, y: m.y }];
+        var steps = 9;
+        for(var i = 1; i < steps; i++){
+          var f = i / steps;
+          var jit = (1 - Math.abs(f - 0.5) * 1.4) * 34;
+          pts.push({
+            x: m.x + (end.x - m.x) * f + (Math.random() - 0.5) * jit,
+            y: m.y + (end.y - m.y) * f + (Math.random() - 0.5) * jit
+          });
+        }
+        pts.push(end);
+        return { pts: pts, life: 0, maxLife: 0.18 + Math.random() * 0.16 };
+      }
+
+      var initCov = getCover();
+      var SPARK_CNT = Math.min(95, Math.max(45, Math.floor(W / 16)));
+      for(var i = 0; i < SPARK_CNT; i++) sparks.push(spawnSpark(initCov, true));
+
+      var t0 = performance.now(), nextBoltAt = 0.6;
+      function frame(now){
+        if(!document.hidden){
+          var t = (now - t0) * 0.001;
+          var surge = getSurge(t);
+          curMX += (mouseX - curMX) * 0.08;
+          curMY += (mouseY - curMY) * 0.08;
+          var cov = getCover();
+
+          var tr = 'translate3d(' + curMX.toFixed(1) + 'px,' + curMY.toFixed(1) + 'px,0) scale(1.03)';
+          if(glCv && glReady){
+            glCv.style.transform = tr;
+            gl.viewport(0, 0, glCv.width, glCv.height);
+            gl.uniform1f(uTime, t);
+            gl.uniform1f(uSurge, surge);
+            gl.uniform2f(uScale, cov.scaleX, cov.scaleY);
+            gl.uniform2f(uAnchor, cov.anchorX, cov.anchorY);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          } else {
+            dl.style.transform = tr;
+          }
+
+          ctx.clearRect(0, 0, W, H);
+          ctx.globalCompositeOperation = 'lighter';
+
+          /* Spawn live fire plumes directly out of the dragon's mouth */
+          var spawnN = surge > 0.65 ? 3 : 2;
+          for(var s = 0; s < spawnN; s++){
+            if(flames.length < 75) flames.push(spawnFlame(cov, surge));
+          }
+          for(var i = flames.length - 1; i >= 0; i--){
+            var fl = flames[i];
+            fl.life += 0.016;
+            if(fl.life >= fl.maxLife){ flames.splice(i, 1); continue; }
+            var p = fl.life / fl.maxLife;
+            fl.x += fl.vx * (1 - p * 0.35);
+            fl.y += fl.vy * (1 - p * 0.35) - p * 0.6;
+            var rad = fl.r * (0.65 + p * 2.2);
+            var al = (p < 0.18 ? (p / 0.18) : (1 - p)) * (0.16 + surge * 0.16);
+            var grd = ctx.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, rad);
+            if(p < 0.22){
+              grd.addColorStop(0, 'rgba(255,245,230,' + (al * 1.1).toFixed(3) + ')');
+              grd.addColorStop(0.4, 'rgba(255,155,55,' + (al * 0.7).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(168,85,247,0)');
+            } else if(fl.isViolet){
+              grd.addColorStop(0, 'rgba(216,160,255,' + (al * 0.85).toFixed(3) + ')');
+              grd.addColorStop(0.45, 'rgba(139,92,246,' + (al * 0.45).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(88,28,135,0)');
+            } else {
+              grd.addColorStop(0, 'rgba(255,135,38,' + (al * 0.9).toFixed(3) + ')');
+              grd.addColorStop(0.5, 'rgba(234,68,22,' + (al * 0.42).toFixed(3) + ')');
+              grd.addColorStop(1, 'rgba(120,25,10,0)');
+            }
+            ctx.fillStyle = grd;
+            ctx.beginPath(); ctx.arc(fl.x, fl.y, rad, 0, 6.283); ctx.fill();
+          }
+
+          /* Crackling violet-white plasma lightning inside the fire stream */
+          if(t >= nextBoltAt){
+            bolts.push(spawnBolt(cov));
+            nextBoltAt = t + (surge > 0.65 ? (0.22 + Math.random() * 0.45) : (0.55 + Math.random() * 0.95));
+          }
+          for(var b = bolts.length - 1; b >= 0; b--){
+            var bt = bolts[b];
+            bt.life += 0.016;
+            if(bt.life >= bt.maxLife){ bolts.splice(b, 1); continue; }
+            var ba = (1 - bt.life / bt.maxLife) * (0.55 + surge * 0.35);
+            ctx.save();
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            ctx.strokeStyle = 'rgba(192,132,252,' + (ba * 0.55).toFixed(3) + ')';
+            ctx.lineWidth = 5.5;
+            ctx.beginPath();
+            for(var k = 0; k < bt.pts.length; k++){
+              if(k === 0) ctx.moveTo(bt.pts[k].x, bt.pts[k].y);
+              else ctx.lineTo(bt.pts[k].x, bt.pts[k].y);
+            }
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(245,235,255,' + ba.toFixed(3) + ')';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          /* Glowing Sparks & Embers */
+          for(var j = 0; j < sparks.length; j++){
+            var sp = sparks[j];
+            sp.life += 0.011;
+            sp.wob += 0.06;
+            sp.x += sp.vx + Math.sin(sp.wob) * 0.4;
+            sp.y += sp.vy;
+            var u = sp.life / sp.maxLife;
+            if(u >= 1 || sp.x < -30 || sp.y < -30){
+              sparks[j] = spawnSpark(cov, false);
+              continue;
+            }
+            var sa = (u < 0.12 ? (u / 0.12) : (1 - u)) * 0.9;
+            var sr = sp.r * (1.2 - u * 0.45);
+            var sg = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, sr * 4.0);
+            sg.addColorStop(0, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',' + sa.toFixed(3) + ')');
+            sg.addColorStop(0.4, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',' + (sa * 0.42).toFixed(3) + ')');
+            sg.addColorStop(1, 'rgba(' + sp.c[0] + ',' + sp.c[1] + ',' + sp.c[2] + ',0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath(); ctx.arc(sp.x, sp.y, sr * 4.0, 0, 6.283); ctx.fill();
+          }
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+  <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{});}</script>
+</body>
+</html>

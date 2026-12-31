@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Devs-Vpn</title>
+<style>
+  :root {
+    --bg: #07060d;
+    --surface: rgba(16, 14, 28, 0.58);
+    --surface-2: rgba(26, 22, 44, 0.72);
+    --line: rgba(167, 139, 250, 0.18);
+    --line-strong: rgba(192, 132, 252, 0.40);
+    --txt: #f5f4fa;
+    --mut: #9e9bb3;
+    --pri: #8b5cf6;
+    --pri-2: #c084fc;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --orange: #ff7900;
+    --mtn: #ffcc00;
+    --radius: 20px;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  }
+  body.light {
+    --bg: #f4f3fa;
+    --surface: rgba(255, 255, 255, 0.92);
+    --surface-2: rgba(242, 239, 252, 0.96);
+    --line: rgba(109, 40, 217, 0.14);
+    --line-strong: rgba(109, 40, 217, 0.34);
+    --txt: #181426;
+    --mut: #656078;
+    --shadow: 0 8px 24px rgba(24, 20, 38, 0.08);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--txt);
+    font-family: "Inter", "Figtree", system-ui, -apple-system, Roboto, sans-serif;
+    font-size: 14px; line-height: 1.45;
+  }
+
+  .shell {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    background:
+      radial-gradient(ellipse 80% 42% at 50% 12%, rgba(139, 92, 246, 0.14), transparent 70%),
+      linear-gradient(180deg, rgba(7, 6, 13, 0.28) 0%, rgba(7, 6, 13, 0.06) 45%, rgba(7, 6, 13, 0.44) 100%),
+      url("dragon-bg.jpg") center bottom / cover no-repeat,
+      var(--bg);
+  }
+  body.light .shell {
+    background:
+      radial-gradient(ellipse 80% 42% at 50% 0%, rgba(139, 92, 246, 0.12), transparent 65%),
+      var(--bg);
+  }
+
+  /* HEADER */
+  .topbar {
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: calc(12px + env(safe-area-inset-top)) 16px 10px;
+    background: linear-gradient(180deg, rgba(7, 6, 13, 0.88), rgba(7, 6, 13, 0));
+  }
+  body.light .topbar { background: linear-gradient(180deg, rgba(244, 243, 250, 0.96), rgba(244, 243, 250, 0)); }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-logo {
+    width: 38px; height: 38px; border-radius: 12px; overflow: hidden; flex-shrink: 0;
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 0 18px rgba(139, 92, 246, 0.32);
+  }
+  .brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .brand-name { font-size: 18px; font-weight: 700; letter-spacing: -0.2px; }
+  .brand-tag { font-size: 11px; color: var(--mut); display: block; margin-top: -2px; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 11px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
+    background: var(--surface); border: 1px solid var(--line); color: var(--mut);
+    backdrop-filter: blur(12px);
+  }
+  .status-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--mut); }
+  .status-pill.on { color: #86efac; border-color: rgba(34, 197, 94, 0.42); }
+  .status-pill.on i { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .status-pill.busy { color: #fcd34d; border-color: rgba(245, 158, 11, 0.42); }
+  .status-pill.busy i { background: var(--warn); animation: pulse 1s infinite; }
+  .icon-btn {
+    width: 38px; height: 38px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--pri-2);
+    display: grid; place-items: center; padding: 0; backdrop-filter: blur(12px);
+  }
+  .icon-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn.spin svg { animation: spin 0.9s linear infinite; }
+
+  /* SCROLL CONTENT */
+  .content {
+    flex: 1; min-height: 0;
+    overflow-y: auto; overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 16px 24px;
+  }
+  .pane { display: none; flex-direction: column; gap: 12px; animation: fadeUp 0.2s ease; }
+  .pane.on { display: flex; }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+
+  /* CARDS */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 15px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--shadow);
+  }
+  .sec-label {
+    font-size: 11px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase;
+    color: var(--mut); padding: 4px 2px 0;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .row-l { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+  .ico {
+    width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+    display: grid; place-items: center;
+    background: rgba(139, 92, 246, 0.16); color: var(--pri-2);
+    border: 1px solid rgba(192, 132, 252, 0.2);
+  }
+  .ico.green { background: rgba(34, 197, 94, 0.14); color: #4ade80; border-color: rgba(34, 197, 94, 0.24); }
+  .ico.amber { background: rgba(245, 158, 11, 0.14); color: #fbbf24; border-color: rgba(245, 158, 11, 0.24); }
+  .ico svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* HERO POWER ORB (responsive clamp) */
+  .hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 0 2px; }
+  .orb-stage {
+    position: relative;
+    width: clamp(184px, 52vw, 224px);
+    height: clamp(184px, 52vw, 224px);
+    display: grid; place-items: center; margin: 4px 0 10px;
+  }
+  .orb-track {
+    position: absolute; inset: 0; pointer-events: none;
+    animation: spin 10s linear infinite; will-change: transform;
+  }
+  .orb-stage.on .orb-track { animation-duration: 6.5s; }
+  .orb-stage.busy .orb-track { animation-duration: 2.5s; }
+  .orb-dragon {
+    position: absolute; top: -4px; left: 50%; width: 42px; height: 42px; object-fit: contain;
+    transform: translateX(-50%);
+    filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.92));
+  }
+  .orb-stage.on .orb-dragon { filter: drop-shadow(0 0 10px rgba(34, 197, 94, 0.95)); }
+  .orb-stage.busy .orb-dragon { filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.95)); }
+
+  .pwr {
+    width: 78%; height: 78%; border-radius: 50%; border: 0; padding: 0;
+    position: relative; display: grid; place-items: center;
+    background: radial-gradient(circle, rgba(139, 92, 246, 0.2), rgba(139, 92, 246, 0.02) 72%);
+    transition: transform 0.14s ease;
+  }
+  .pwr:active { transform: scale(0.95); }
+  .pwr::before {
+    content: ""; position: absolute; inset: 4px; border-radius: 50%;
+    border: 3.5px solid rgba(139, 92, 246, 0.65);
+    box-shadow: 0 0 36px rgba(139, 92, 246, 0.34);
+  }
+  .pwr .core {
+    width: 74%; height: 74%; border-radius: 50%;
+    background: linear-gradient(155deg, #9b6dff, #5b2fc9);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: inset 0 -10px 24px rgba(0, 0, 0, 0.28);
+  }
+  .pwr .core svg { width: 42%; height: 42%; stroke: #fff; fill: none; stroke-width: 2.1; stroke-linecap: round; }
+  .pwr.on { background: radial-gradient(circle, rgba(34, 197, 94, 0.22), rgba(34, 197, 94, 0.02) 72%); }
+  .pwr.on::before { border-color: rgba(34, 197, 94, 0.78); box-shadow: 0 0 42px rgba(34, 197, 94, 0.4); }
+  .pwr.on .core { background: linear-gradient(155deg, #22c55e, #15803d); }
+  .pwr.busy::before { border-color: transparent; border-top-color: #c084fc; border-right-color: #f59e0b; animation: spin 0.9s linear infinite; }
+
+  .hero-title { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: -0.3px; }
+  .hero-sub { font-size: 13px; color: var(--mut); margin: 3px 0 0; }
+
+  /* ACTIVE CONFIG BAR */
+  .cfg-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 12px; border-radius: 18px;
+    background: var(--surface); border: 1px solid var(--line-strong);
+    backdrop-filter: blur(14px); box-shadow: var(--shadow);
+  }
+  .cfg-bar b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cfg-bar small { display: block; font-size: 11.5px; color: var(--mut); }
+
+  /* STATS GRID */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    padding: 13px; backdrop-filter: blur(14px); box-shadow: var(--shadow);
+  }
+  .stat-top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mut); }
+  .stat-top .ico { width: 28px; height: 28px; border-radius: 9px; }
+  .stat-top .ico svg { width: 14px; height: 14px; }
+  .stat-val { font-size: 20px; font-weight: 700; margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
+  .stat-sub { font-size: 11.5px; color: var(--mut); }
+  .accent-line { height: 2px; border-radius: 99px; margin-top: 10px; background: linear-gradient(90deg, var(--pri), transparent); }
+  .accent-line.green { background: linear-gradient(90deg, var(--ok), transparent); }
+
+  /* QUOTA BAR */
+  .progress { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin: 10px 0 8px; }
+  body.light .progress { background: rgba(24, 20, 38, 0.08); }
+  .progress > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--pri), var(--pri-2)); transition: width 0.25s ease; }
+  .progress.warn > i { background: linear-gradient(90deg, #d97706, #fbbf24); }
+  .progress.bad > i { background: linear-gradient(90deg, #b91c1c, #f87171); }
+  .badge {
+    padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700;
+    background: rgba(139, 92, 246, 0.18); color: var(--pri-2);
+  }
+
+  /* BUTTONS & INPUTS */
+  .btn {
+    border: 0; border-radius: 13px; padding: 11px 14px; font-weight: 700; font-size: 13.5px;
+    color: #fff; background: linear-gradient(135deg, #8b5cf6, #c084fc);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn.sec { background: var(--surface-2); color: var(--txt); border: 1px solid var(--line); }
+  .btn.pill { border-radius: 99px; padding: 7px 13px; font-size: 12px; background: rgba(139, 92, 246, 0.2); color: var(--pri-2); border: 1px solid rgba(192, 132, 252, 0.24); }
+  .btn2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 10px; }
+  .input {
+    width: 100%; padding: 12px 13px; border-radius: 13px;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--txt);
+    font-size: 13.5px; outline: none; font-family: inherit;
+  }
+  .input:focus { border-color: var(--pri); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18); }
+
+  /* TABS INSIDE SERVICES */
+  .seg {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
+    padding: 5px; border-radius: 15px; background: var(--surface); border: 1px solid var(--line);
+  }
+  .seg button {
+    border: 0; border-radius: 11px; padding: 8px 4px; font-size: 11.5px; font-weight: 600;
+    background: transparent; color: var(--mut); white-space: nowrap;
+  }
+  .seg button.on { background: linear-gradient(135deg, #8b5cf6, #c084fc); color: #fff; box-shadow: 0 4px 14px rgba(139, 92, 246, 0.3); }
+
+  .filters { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  .filters::-webkit-scrollbar { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+    padding: 7px 12px; border-radius: 99px; font-size: 12.5px; font-weight: 600;
+    background: var(--surface); border: 1px solid var(--line); color: var(--mut);
+  }
+  .chip.on { background: rgba(139, 92, 246, 0.22); border-color: var(--pri); color: var(--txt); }
+  .chip .cnt { font-size: 11px; opacity: 0.8; }
+
+  .cfg-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px; border-radius: 16px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 4px solid var(--pri);
+  }
+  .cfg-item.orange { border-left-color: var(--orange); }
+  .cfg-item.mtn { border-left-color: var(--mtn); }
+  .cfg-item.on { border-color: var(--pri); background: rgba(58, 36, 102, 0.72); }
+  .cfg-item .meta { flex: 1; min-width: 0; }
+  .cfg-item .meta b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cfg-item .meta small { display: block; font-size: 11.5px; color: var(--mut); }
+  .cfg-del { background: none; border: 0; color: var(--mut); font-size: 15px; padding: 4px 6px; }
+
+  /* LIST MENU */
+  .list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 2px 14px; box-shadow: var(--shadow); }
+  .item { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item .tx { flex: 1; min-width: 0; }
+  .item .tx b { display: block; font-size: 14.5px; font-weight: 600; }
+  .item .tx small { display: block; font-size: 12px; color: var(--mut); margin-top: 1px; }
+  .chev { width: 17px; height: 17px; stroke: var(--mut); fill: none; stroke-width: 2; flex-shrink: 0; }
+  .tog { width: 44px; height: 26px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); position: relative; flex-shrink: 0; padding: 0; }
+  .tog::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--mut); transition: 0.18s; }
+  .tog.on { background: #5b2fc9; border-color: #a78bfa; }
+  .tog.on::after { left: 21px; background: #fff; }
+
+  /* CHART & LOGS */
+  .chart-wrap { position: relative; height: 180px; margin-top: 10px; }
+  .chart-wrap canvas { width: 100%; height: 100%; display: block; }
+  .chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--mut); font-size: 12.5px; pointer-events: none; }
+  .logbox {
+    background: rgba(6, 5, 11, 0.9); border: 1px solid var(--line); border-radius: 14px;
+    padding: 10px; font: 11px/1.5 ui-monospace, Menlo, monospace;
+    max-height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .l-ok { color: #4ade80; } .l-warn { color: #fbbf24; } .l-err { color: #f87171; } .l-info { color: #b9b7c3; }
+  .ok-box { padding: 10px 12px; border-radius: 12px; background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.36); color: #86efac; font-size: 13px; margin-bottom: 10px; }
+  .ver-foot { text-align: center; font-size: 12px; color: var(--mut); padding: 8px 0 4px; }
+
+  /* BOTTOM NAV — FLEX CHILD, NEVER OVERLAPS CONTENT */
+  .bnav {
+    flex-shrink: 0;
+    display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+    padding: 8px 4px max(12px, env(safe-area-inset-bottom));
+    background: rgba(11, 10, 18, 0.95);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(167, 139, 250, 0.22);
+    position: relative; z-index: 20;
+  }
+  body.light .bnav { background: rgba(255, 255, 255, 0.96); }
+  .bnav button {
+    background: none; border: 0; color: var(--mut);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 600; padding: 2px 0;
+  }
+  .bnav button .ni { width: 46px; height: 28px; border-radius: 99px; display: grid; place-items: center; transition: 0.16s; }
+  .bnav button svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .bnav button.on { color: var(--pri-2); }
+  .bnav button.on .ni { background: rgba(139, 92, 246, 0.24); }
+  .bnav .center-btn { margin-top: -22px; color: var(--pri-2); }
+  .bnav .center-btn .ni {
+    width: 58px; height: 58px; border-radius: 50%; overflow: hidden;
+    background: linear-gradient(135deg, #8b5cf6, #c084fc);
+    padding: 3px;
+    box-shadow: 0 6px 22px rgba(139, 92, 246, 0.55), 0 0 0 4px rgba(11, 10, 18, 0.96);
+  }
+  .bnav .center-btn .ni img {
+    width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;
+  }
+  body.light .bnav .center-btn .ni { box-shadow: 0 6px 20px rgba(139, 92, 246, 0.42), 0 0 0 4px #fff; }
+
+  /* COMMUNITY SHADOW BUTTONS (Black-Blue Telegram / Black-Green WhatsApp) */
+  .comm-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 14px; border-radius: 18px;
+    background: rgba(12, 11, 20, 0.72); border: 1px solid var(--line);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--shadow);
+  }
+  .comm-txt b { display: block; font-size: 13.5px; font-weight: 700; }
+  .comm-txt small { display: block; font-size: 11.5px; color: var(--mut); }
+  .comm-btns { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .soc-btn {
+    width: 46px; height: 46px; border-radius: 14px; padding: 0;
+    background: #090a10; display: grid; place-items: center;
+    cursor: pointer; transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+  .soc-btn:active { transform: scale(0.92); }
+  .soc-btn svg { width: 23px; height: 23px; display: block; }
+  .soc-btn.tg {
+    border: 1.6px solid rgba(56, 189, 248, 0.78);
+    color: #38bdf8;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.36), 0 8px 18px rgba(0, 0, 0, 0.55);
+  }
+  .soc-btn.wa {
+    border: 1.6px solid rgba(34, 197, 94, 0.78);
+    color: #22c55e;
+    box-shadow: 0 0 18px rgba(34, 197, 94, 0.36), 0 8px 18px rgba(0, 0, 0, 0.55);
+  }
+
+  /* TOAST */
+  .toast {
+    position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%) translateY(14px);
+    background: rgba(24, 20, 40, 0.96); border: 1px solid var(--line-strong);
+    color: #fff; padding: 9px 16px; border-radius: 99px; font-size: 13px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: 0.22s; z-index: 99; white-space: nowrap;
+  }
+  .toast.on { opacity: 1; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo"><img src="dragon-logo.png" alt="Devs-Vpn"></div>
+      <div>
+        <span class="brand-name">Devs-Vpn</span>
+        <span class="brand-tag" id="top-tag">Xray VLESS · SSH</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill" id="st-pill"><i></i><span id="st-pill-txt">Hors ligne</span></span>
+      <button class="icon-btn" id="hdr-sync" onclick="syncNow()" aria-label="Synchroniser">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="content" id="scroll">
+    <!-- 1. ACCUEIL -->
+    <section id="p-home" class="pane on">
+      <div class="hero">
+        <div class="orb-stage" id="orb">
+          <div class="orb-track"><img class="orb-dragon" src="dragon-orb.png" alt=""></div>
+          <button class="pwr" id="pwr" onclick="toggleVpn()" aria-label="Connecter">
+            <span class="core">
+              <svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.3a8 8 0 1 0 11.4 0"/></svg>
+            </span>
+          </button>
+        </div>
+        <h1 class="hero-title" id="st-title">Déconnecté</h1>
+        <p class="hero-sub" id="st-sub">Appuyez sur le bouton pour sécuriser votre connexion.</p>
+        <div id="live-timer-pill" class="status-pill on" style="display:none;margin-top:8px;font-variant-numeric:tabular-nums"><i></i><span id="live-timer">00:00</span></div>
+      </div>
+
+      <div class="cfg-bar" onclick="go('play')">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></div>
+        <div style="flex:1;min-width:0">
+          <b id="ac-name">Aucune configuration</b>
+          <small id="ac-sub">Appuyez pour choisir ou synchroniser</small>
+        </div>
+        <span id="ac-logo"></span>
+        <button class="btn pill" type="button" onclick="event.stopPropagation();go('play')">Changer</button>
+      </div>
+
+      <div class="grid2">
+        <div class="stat-card">
+          <div class="stat-top"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg></div>Download</div>
+          <div class="stat-val" id="sp-down">0 B/s</div>
+          <div class="stat-sub" id="tot-rx">Reçu : 0 B</div>
+          <div class="accent-line"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-top"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-5 5m5-5 5 5"/></svg></div>Upload</div>
+          <div class="stat-val" id="sp-up">0 B/s</div>
+          <div class="stat-sub" id="tot-tx">Envoyé : 0 B</div>
+          <div class="accent-line green"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <div class="row-l">
+            <div class="ico"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
+            <div style="min-width:0">
+              <div style="font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:1.2px">Mon forfait</div>
+              <b id="p-name" style="font-size:15px">—</b>
+            </div>
+          </div>
+          <span class="badge" id="p-pct">—</span>
+        </div>
+        <div id="p-left" style="font-size:20px;font-weight:700;margin-top:10px;color:var(--pri-2)">—</div>
+        <div class="progress" id="p-bar"><i id="p-fill" style="width:0%"></i></div>
+        <div style="font-size:12px;color:var(--mut)" id="p-meta">Sélectionnez ou synchronisez une configuration.</div>
+      </div>
+
+      <div class="comm-card">
+        <div class="comm-txt">
+          <b>Rejoindre la communauté</b>
+          <small>Astuces, mises à jour &amp; support</small>
+        </div>
+        <div class="comm-btns">
+          <button type="button" class="soc-btn tg" onclick="openSocial('telegram')" aria-label="Telegram">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7z"/></svg>
+          </button>
+          <button type="button" class="soc-btn wa" onclick="openSocial('whatsapp')" aria-label="WhatsApp">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21"/><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. ACTIVITÉ -->
+    <section id="p-act" class="pane">
+      <div class="sec-label">Activité en direct</div>
+      <div class="card">
+        <div class="row">
+          <b style="font-size:15.5px">Trafic réseau</b>
+          <span class="status-pill" id="obs-pill"><i></i><span id="obs-txt">EN VEILLE</span></span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="cv"></canvas>
+          <div class="chart-empty" id="cv-empty">Connectez le VPN pour observer le débit</div>
+        </div>
+      </div>
+      <div class="list">
+        <div class="item"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg></div><div class="tx"><b>Total téléchargé</b></div><b id="a-rx">0 B</b></div>
+        <div class="item"><div class="ico green"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-5 5m5-5 5 5"/></svg></div><div class="tx"><b>Total envoyé</b></div><b id="a-tx">0 B</b></div>
+        <div class="item"><div class="ico amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div class="tx"><b>Durée session</b></div><b id="a-dur">00:00</b></div>
+      </div>
+    </section>
+
+    <!-- 3. SERVICES (Uniquement Mes configurations — épuré) -->
+    <section id="p-play" class="pane">
+      <div class="sec-label">Mes configurations</div>
+      <div class="filters">
+        <button class="chip on" id="ct-all" onclick="setFilter('all')">🌐 Tous <span class="cnt" id="cnt-all">0</span></button>
+        <button class="chip" id="ct-orange" onclick="setFilter('orange')"><svg width="40" height="16" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-weight="800" font-size="10.5">orange</text></svg> <span class="cnt" id="cnt-orange">0</span></button>
+        <button class="chip" id="ct-mtn" onclick="setFilter('mtn')"><svg width="36" height="16" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,sans-serif" font-weight="900" font-size="10.5">MTN</text></svg> <span class="cnt" id="cnt-mtn">0</span></button>
+      </div>
+      <div id="cfg-list" style="display:flex;flex-direction:column;gap:9px"></div>
+    </section>
+
+    <!-- 4. RÉGLAGES (Style épuré par sections) -->
+    <section id="p-set" class="pane">
+      <h2 style="margin:2px 0 0;font-size:24px;font-weight:500">À votre façon</h2>
+      <div style="font-size:12.5px;color:var(--mut);margin-top:-6px">Les réglages qui vous sont utiles.</div>
+
+      <div class="sec-label">Connexion</div>
+      <div class="list">
+        <div class="item" onclick="toggleEnginePicker()">
+          <div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
+          <div class="tx"><b>Moteur de connexion</b><small id="eng-lbl">Automatique (recommandé)</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div id="eng-picker" style="display:none;padding:0 0 12px;border-bottom:1px solid var(--line)">
+          <div class="filters" style="gap:6px">
+            <button type="button" class="chip on" id="eng-auto" onclick="setEngineMode('auto')">Auto (Go + Xray/SSH)</button>
+            <button type="button" class="chip" id="eng-xray" onclick="setEngineMode('xray')">Xray uniquement</button>
+            <button type="button" class="chip" id="eng-ssh" onclick="setEngineMode('ssh')">SSH uniquement</button>
+          </div>
+        </div>
+        <div class="item" onclick="toggleAutoReconnect()">
+          <div class="ico green"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></div>
+          <div class="tx"><b>Auto-reconnexion</b><small id="ar-lbl">Reprendre automatiquement en cas de coupure</small></div>
+          <button type="button" class="tog on" id="ar-tog"></button>
+        </div>
+      </div>
+
+      <div class="sec-label">Partage de connexion (LAN / Hotspot)</div>
+      <div class="list">
+        <div class="item" onclick="toggleShare()">
+          <div class="ico"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></div>
+          <div class="tx"><b>Partager ma connexion VPN</b><small id="share-lbl">Partager via Wi-Fi / point d'accès (SOCKS5)</small></div>
+          <button type="button" class="tog" id="share-tog"></button>
+        </div>
+        <div id="share-cfg" style="display:none;padding:2px 0 12px">
+          <div style="font-size:12px;color:var(--mut);margin-bottom:6px">Port SOCKS5 personnalisé (1024–65535)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="share-port-in" class="input" type="number" min="1024" max="65535" value="10808" style="max-width:130px;padding:9px 11px">
+            <button type="button" class="btn pill" onclick="saveSharePort()">Appliquer</button>
+            <button type="button" class="btn pill" onclick="copyShareAddr()">Copier IP:Port</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-label">Application</div>
+      <div class="list">
+        <div class="item" onclick="checkOta()">
+          <div class="ico green"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg></div>
+          <div class="tx"><b>Mise à jour rapide (OTA)</b><small id="ota-sub">Met à jour uniquement les fichiers modifiés</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">Apparence et confort</div>
+      <div class="list">
+        <div class="item" onclick="toggleTheme()">
+          <div class="ico amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2"/></svg></div>
+          <div class="tx"><b>Apparence</b><small id="theme-lbl">Sombre</small></div>
+          <button type="button" class="tog" id="theme-tog"></button>
+        </div>
+        <div class="item" onclick="toggleSpeedUnit()">
+          <div class="ico"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+          <div class="tx"><b>Unité des débits</b><small id="unit-lbl">Automatique · o/s, Ko/s, Mo/s</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">Vos informations</div>
+      <div class="list">
+        <div class="item" onclick="toggleConnInfo()">
+          <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <div class="tx"><b>Informations de connexion</b><small>Comprendre l'état et le moteur actif</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div id="conn-info-card" style="display:none;padding:0 0 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut);line-height:1.6">
+          <div>État : <b id="ci-state" style="color:var(--txt)">Déconnecté</b></div>
+          <div>Moteur sélectionné : <b id="ci-mode" style="color:var(--txt)">Automatique</b></div>
+          <div>Moteur actif : <b id="ci-engine" style="color:var(--txt)">—</b></div>
+          <div>Cœur natif Go : <b id="ci-go" style="color:var(--txt)">—</b></div>
+        </div>
+        <div class="item" onclick="resetLiveStats()">
+          <div class="ico"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></div>
+          <div class="tx"><b>Effacer le suivi en direct</b><small>Réinitialiser la courbe et le compteur affiché</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+      </div>
+
+      <div class="ver-foot" id="ver-set">Devs-Vpn v3.4.0</div>
+    </section>
+
+    <!-- 5. OPTIONS (Import, Parrainage, Ordi PC, HWID, Journal, Site) -->
+    <section id="p-opt" class="pane">
+      <div class="sec-label">Plus d'options</div>
+      <div class="list">
+        <div class="item" onclick="toggleOptPanel('opt-import')">
+          <div class="ico"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+          <div class="tx"><b>Importer une config</b><small>Code BLK-..., lien devsvpn:// ou fichier</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="toggleOptPanel('opt-diag');runDiag()">
+          <div class="ico green"><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
+          <div class="tx"><b>Diagnostic &amp; IP VPN</b><small>Vérifier l'IP publique et le tunnel</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="toggleOptPanel('opt-speed');runSpeed()">
+          <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></div>
+          <div class="tx"><b>Test de débit</b><small>Mesurer la latence et la vitesse réelle</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="toggleOptPanel('opt-ref');fetchReferral()">
+          <div class="ico amber"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <div class="tx"><b>Parrainage</b><small>Code promo, lien d'invitation &amp; bonus</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="toggleOptPanel('opt-pc');fetchAccount()">
+          <div class="ico green"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>
+          <div class="tx"><b>Synchroniser avec mon PC</b><small>Partager mes forfaits avec Windows / Linux</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="copyHwid()">
+          <div class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></div>
+          <div class="tx"><b>Mon HWID</b><small id="hwid-opt" style="font-family:ui-monospace,monospace">—</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="toggleOptPanel('logs-card')">
+          <div class="ico"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+          <div class="tx"><b>Journal technique</b><small>Détails de connexion et diagnostic</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+        <div class="item" onclick="AndroidVpn.openUrl('https://vpn.devs-dylan.site:8443/')">
+          <div class="ico amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></div>
+          <div class="tx"><b>Site officiel Devs-Vpn</b><small>Téléchargements &amp; mises à jour</small></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </div>
+      </div>
+
+      <div class="card opt-panel" id="opt-import" style="display:none">
+        <b style="display:block;margin-bottom:8px">Importer une config</b>
+        <input id="imp-in" class="input" placeholder="Collez un code BLK-... ou lien devsvpn://">
+        <div class="btn2">
+          <button class="btn" onclick="doImport()">Ajouter</button>
+          <button class="btn sec" onclick="AndroidVpn.importFile()">Fichier</button>
+        </div>
+      </div>
+
+      <div class="card opt-panel" id="opt-diag" style="display:none">
+        <div class="row" style="margin-bottom:8px">
+          <b>Diagnostic &amp; IP VPN</b>
+          <button class="btn pill" onclick="runDiag()">Relancer</button>
+        </div>
+        <div id="diag-out" style="font-size:12.5px;color:var(--mut);line-height:1.6">Cliquez pour tester l'IP publique et le tunnel.</div>
+      </div>
+
+      <div class="card opt-panel" id="opt-speed" style="display:none">
+        <div class="row" style="margin-bottom:8px">
+          <b>Test de débit (Speedtest)</b>
+          <button class="btn pill" onclick="runSpeed()">Tester</button>
+        </div>
+        <div id="speed-out" style="font-size:12.5px;color:var(--mut);line-height:1.6">Cliquez pour mesurer la latence et la vitesse réelle.</div>
+      </div>
+
+      <div class="card opt-panel" id="opt-ref" style="display:none">
+        <b style="display:block;margin-bottom:8px">Parrainage</b>
+        <div class="row" style="padding:10px 12px;border-radius:14px;background:var(--surface-2);border:1px dashed var(--line-strong);margin-bottom:10px">
+          <b id="ref-code" style="font-family:ui-monospace,monospace;font-size:19px;letter-spacing:3px;color:var(--pri-2)">—</b>
+          <div style="display:flex;gap:6px">
+            <button class="btn pill" onclick="copyRefCode()">Code</button>
+            <button class="btn pill" onclick="copyRefUrl()">Lien</button>
+          </div>
+        </div>
+        <div class="grid2" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
+          <div class="stat-card" style="text-align:center;padding:10px 6px"><div class="stat-val" id="ref-cnt" style="margin:0;font-size:18px">0</div><div class="stat-sub">Filleuls</div></div>
+          <div class="stat-card" style="text-align:center;padding:10px 6px"><div class="stat-val" id="ref-paid" style="margin:0;font-size:18px">0</div><div class="stat-sub">Validés</div></div>
+          <div class="stat-card" style="text-align:center;padding:10px 6px"><div class="stat-val" id="ref-bonus" style="margin:0;font-size:18px;color:var(--ok)">0 Mo</div><div class="stat-sub">Bonus</div></div>
+        </div>
+        <button class="btn" style="width:100%;margin-bottom:10px" onclick="AndroidVpn.claimReferralBonus()">Activer ma Config Bonus</button>
+        <div id="ref-apply-wrap">
+          <input id="ref-in" class="input" placeholder="Code promo d'un parrain" maxlength="16" style="text-transform:uppercase;letter-spacing:1.5px">
+          <button class="btn sec" style="width:100%;margin-top:8px" onclick="applyRef()">Appliquer ce code parrain</button>
+        </div>
+        <div id="ref-applied-box" class="ok-box" style="display:none;margin-bottom:0"></div>
+      </div>
+
+      <div class="card opt-panel" id="opt-pc" style="display:none">
+        <b style="display:block;margin-bottom:6px">Partager avec mon PC (Windows / Linux)</b>
+        <p style="margin:0 0 10px;color:var(--mut);font-size:12.5px">Associez le HWID de votre ordinateur pour partager vos forfaits, puis cliquez sur <b>Synchroniser</b> sur votre PC.</p>
+        <div id="pc-linked" class="ok-box" style="display:none"></div>
+        <input id="pc-in" class="input" placeholder="Ex: 727A-9F3A-C018-46B2" maxlength="24" style="text-transform:uppercase;letter-spacing:1.2px;font-family:ui-monospace,monospace">
+        <div class="btn2">
+          <button class="btn" onclick="linkPc()">Associer PC</button>
+          <button class="btn sec" onclick="unlinkPc()">Dissocier</button>
+        </div>
+      </div>
+
+      <div class="card opt-panel" id="logs-card" style="display:none">
+        <div class="row" style="margin-bottom:8px">
+          <b>Journal technique</b>
+          <div style="display:flex;gap:6px">
+            <button class="btn pill" onclick="copyLogs()">Copier</button>
+            <button class="btn pill" onclick="clearLogs()">Effacer</button>
+          </div>
+        </div>
+        <div class="logbox" id="logbox"></div>
+      </div>
+      <div class="ver-foot" id="ver-opt">Devs-Vpn v3.4.0</div>
+    </section>
+  </main>
+
+  <nav class="bnav">
+    <button class="on" data-v="home" onclick="go('home')">
+      <span class="ni"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z"/></svg></span>
+      Accueil
+    </button>
+    <button data-v="act" onclick="go('act')">
+      <span class="ni"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+      Activité
+    </button>
+    <button class="center-btn" data-v="play" onclick="go('play')">
+      <span class="ni"><img src="dragon-logo.png" alt="Services"></span>
+      Services
+    </button>
+    <button data-v="set" onclick="go('set')">
+      <span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+      Réglages
+    </button>
+    <button data-v="opt" onclick="go('opt')">
+      <span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span>
+      Options
+    </button>
+  </nav>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let S = { hwid: "", version: "3.4.0", uiVersion: "3.4.0", connected: false, connecting: false, activeCid: -1, activeEngine: "", goCoreReady: true, engineMode: "auto", autoReconnect: true, speedUnit: "auto", connectedAt: 0, configs: [], socials: {} };
+let LOGS = [], FILTER = "all", toastT = null, cDown = [], cUp = [];
+const fmtSpeed = bps => {
+  bps = Number(bps || 0);
+  if ((S.speedUnit || "auto") === "mbps") return ((bps * 8) / 1e6).toFixed(2) + " Mbps";
+  if (bps < 1024) return bps + " o/s";
+  if (bps < 1048576) return (bps / 1024).toFixed(1) + " Ko/s";
+  return (bps / 1048576).toFixed(2) + " Mo/s";
+};
+const ENGINE_LABELS = {
+  auto: "Automatique (recommandé)",
+  xray: "Xray-core uniquement",
+  ssh: "SSH-Payload uniquement"
+};
+function toggleEnginePicker() {
+  const p = $("eng-picker");
+  p.style.display = p.style.display === "none" ? "block" : "none";
+}
+function setEngineMode(m) {
+  S.engineMode = m;
+  try { AndroidVpn.setSetting("engine_mode", m); } catch {}
+  renderSettings();
+  $("eng-picker").style.display = "none";
+  toast("Moteur : " + (ENGINE_LABELS[m] || m));
+}
+function toggleShare() {
+  const next = !S.shareEnabled;
+  S.shareEnabled = next;
+  try { AndroidVpn.setSetting("share_enabled", next ? "true" : "false"); } catch {}
+  renderSettings();
+  toast(S.connected ? "Partage mis à jour — reconnectez pour appliquer" : (next ? "Partage VPN activé" : "Partage VPN désactivé"));
+}
+function saveSharePort() {
+  const p = parseInt(($("share-port-in").value || "10808"), 10);
+  if (!p || p < 1024 || p > 65535) { toast("Port invalide (1024–65535)"); return; }
+  S.sharePort = p;
+  try { AndroidVpn.setSetting("share_port", String(p)); } catch {}
+  renderSettings();
+  toast(S.connected ? `Port ${p} enregistré — reconnectez pour appliquer` : `Port SOCKS5 : ${p}`);
+}
+function copyShareAddr() {
+  const ip = S.lanIp || "192.168.43.1";
+  const p = S.sharePort || S.socksPort || 10808;
+  AndroidVpn.copyText(`${ip}:${p}`);
+  toast(`Copié : ${ip}:${p}`);
+}
+function toggleAutoReconnect() {
+  const next = S.autoReconnect === false;
+  S.autoReconnect = next;
+  try { AndroidVpn.setSetting("auto_reconnect", next ? "true" : "false"); } catch {}
+  renderSettings();
+  toast(next ? "Auto-reconnexion activée" : "Auto-reconnexion désactivée");
+}
+function toggleSpeedUnit() {
+  const next = (S.speedUnit || "auto") === "mbps" ? "auto" : "mbps";
+  S.speedUnit = next;
+  try { AndroidVpn.setSetting("speed_unit", next); } catch {}
+  renderSettings();
+  toast(next === "mbps" ? "Unité : Mbps" : "Unité : Auto (o/s, Ko/s, Mo/s)");
+}
+function toggleConnInfo() {
+  const c = $("conn-info-card");
+  c.style.display = c.style.display === "none" ? "block" : "none";
+  renderSettings();
+}
+function renderSettings() {
+  const m = S.engineMode || "auto";
+  if ($("eng-lbl")) $("eng-lbl").textContent = ENGINE_LABELS[m] || ENGINE_LABELS.auto;
+  ["auto","xray","ssh"].forEach(k => { const el = $("eng-" + k); if (el) el.classList.toggle("on", k === m); });
+  const ar = S.autoReconnect !== false;
+  if ($("ar-tog")) $("ar-tog").classList.toggle("on", ar);
+  if ($("ar-lbl")) $("ar-lbl").textContent = ar ? "Reprendre automatiquement en cas de coupure" : "Reconnexion manuelle uniquement";
+  const sh = !!S.shareEnabled;
+  if ($("share-tog")) $("share-tog").classList.toggle("on", sh);
+  if ($("share-cfg")) $("share-cfg").style.display = sh ? "block" : "none";
+  if ($("share-port-in") && document.activeElement !== $("share-port-in")) $("share-port-in").value = S.sharePort || 10808;
+  if ($("share-lbl")) {
+    const sp = S.sharePort || S.socksPort || 10808;
+    if (sh && S.lanIp) $("share-lbl").textContent = `Actif : ${S.lanIp} · SOCKS5 :${sp}`;
+    else if (sh) $("share-lbl").textContent = `Activé (activez le point d'accès) · SOCKS5 :${sp}`;
+    else $("share-lbl").textContent = "Partager via Wi-Fi / point d'accès (SOCKS5)";
+  }
+  const isMbps = (S.speedUnit || "auto") === "mbps";
+  if ($("unit-lbl")) $("unit-lbl").textContent = isMbps ? "Mbps (mégabits/s)" : "Automatique · o/s, Ko/s, Mo/s";
+  if ($("ci-state")) $("ci-state").textContent = S.connected ? "Connecté" : (S.connecting ? "Connexion…" : "Déconnecté");
+  if ($("ci-mode")) $("ci-mode").textContent = ENGINE_LABELS[m] || "Automatique";
+  if ($("ci-engine")) $("ci-engine").textContent = S.activeEngine || "Aucun";
+  if ($("ci-go")) $("ci-go").textContent = S.goCoreReady === false ? "Indisponible (secours Kotlin)" : "Actif (libdevsvpn-core.so)";
+}
+function openSocial(k) {
+  const s = (S && S.socials) || {};
+  const fallback = k === "telegram"
+    ? "https://t.me/devsvpnofficial"
+    : "https://chat.whatsapp.com/CAWSXalh9K76ZboRIEeRuc";
+  const url = String(s[k] || fallback).trim();
+  if (!url) { toast("Lien non configuré"); return; }
+  AndroidVpn.openUrl(url);
+}
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const fmtB = b => {
+  b = Number(b || 0);
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+  if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
+  return (b / 1073741824).toFixed(2) + " GB";
+};
+const fmtDur = ms => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return (h ? String(h).padStart(2,"0") + ":" : "") + String(m).padStart(2,"0") + ":" + String(r).padStart(2,"0");
+};
+const fmtExp = ts => ts ? new Date(Number(ts) * 1000).toLocaleDateString("fr-FR") : "Illimitée";
+const carrierLogo = c => {
+  c = String(c || "").toLowerCase();
+  if (c === "orange") return '<svg width="44" height="18" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-weight="800" font-size="10.5">orange</text></svg>';
+  if (c === "mtn") return '<svg width="38" height="18" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,sans-serif" font-weight="900" font-size="10.5">MTN</text></svg>';
+  return '';
+};
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2300);
+}
+function go(v) {
+  document.querySelectorAll(".bnav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p-" + v));
+  $("scroll").scrollTop = 0;
+  if (v === "act") drawChart();
+}
+function toggleOptPanel(id) {
+  const el = $(id);
+  const show = el.style.display === "none";
+  document.querySelectorAll(".opt-panel").forEach(p => p.style.display = "none");
+  if (show) {
+    el.style.display = "block";
+    setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
+  }
+}
+function resetLiveStats() {
+  cDown = []; cUp = [];
+  $("sp-down").textContent = fmtSpeed(0); $("sp-up").textContent = fmtSpeed(0);
+  $("tot-rx").textContent = "Reçu : 0 B"; $("tot-tx").textContent = "Envoyé : 0 B";
+  $("a-rx").textContent = "0 B"; $("a-tx").textContent = "0 B";
+  drawChart(); toast("Suivi réinitialisé ✓");
+}
+function setHub() {}
+let REF_URL = "", REF_CODE = "";
+function fetchReferral() { try { AndroidVpn.fetchReferral(); } catch {} }
+function copyRefCode() { if (REF_CODE) { AndroidVpn.copyText(REF_CODE); toast("Code promo copié ✓"); } }
+function copyRefUrl() { if (REF_URL) { AndroidVpn.copyText(REF_URL); toast("Lien d'invitation copié ✓"); } }
+function applyRef() {
+  const v = ($("ref-in").value || "").trim().toUpperCase();
+  if (!v) { toast("Saisissez un code parrain"); return; }
+  AndroidVpn.applyReferral(v);
+}
+function setFilter(f) {
+  FILTER = f;
+  ["all","orange","mtn"].forEach(k => $("ct-" + k).classList.toggle("on", k === f));
+  renderConfigs();
+  renderSettings();
+}
+function toggleTheme() {
+  const light = document.body.classList.toggle("light");
+  $("theme-tog").classList.toggle("on", light);
+  $("theme-lbl").textContent = light ? "Clair" : "Sombre";
+  localStorage.setItem("dv_theme", light ? "light" : "dark");
+}
+function toggleLogs() {
+  const c = $("logs-card");
+  c.style.display = c.style.display === "none" ? "block" : "none";
+}
+function addLog(msg, level = "info") {
+  const ts = new Date().toLocaleTimeString("fr-FR");
+  LOGS.push({ ts, msg, level });
+  if (LOGS.length > 200) LOGS.shift();
+  const box = $("logbox");
+  if (box) {
+    box.innerHTML = LOGS.map(l => `<div class="l-${esc(l.level)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+}
+function drawChart() {
+  const cv = $("cv"); if (!cv) return;
+  const r = cv.parentElement.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr); ctx.clearRect(0, 0, r.width, r.height);
+  const maxV = Math.max(10240, ...cDown, ...cUp);
+  const plot = (arr, col) => {
+    if (arr.length < 2) return;
+    ctx.beginPath(); ctx.strokeStyle = col; ctx.lineWidth = 2.4;
+    arr.forEach((v, i) => {
+      const x = (i / Math.max(1, arr.length - 1)) * r.width;
+      const y = r.height - 6 - (v / maxV) * (r.height - 16);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+  };
+  plot(cDown, "#a78bfa"); plot(cUp, "#22c55e");
+  $("cv-empty").style.display = cDown.length > 1 ? "none" : "grid";
+}
+function renderConfigs() {
+  const all = S.configs || [];
+  $("cnt-all").textContent = all.length;
+  $("cnt-orange").textContent = all.filter(c => String(c.carrier || "").toLowerCase() === "orange").length;
+  $("cnt-mtn").textContent = all.filter(c => String(c.carrier || "").toLowerCase() === "mtn").length;
+  const list = FILTER === "all" ? all : all.filter(c => String(c.carrier || "").toLowerCase() === FILTER);
+  const el = $("cfg-list");
+  if (!list.length) { el.innerHTML = '<div class="card" style="text-align:center;color:var(--mut)">Aucune configuration.</div>'; return; }
+  el.innerHTML = list.map(c => {
+    const car = String(c.carrier || "").toLowerCase();
+    const isAct = Number(c.cid) === Number(S.activeCid);
+    const lim = Number(c.gb || 0);
+    const q = lim > 0 ? `${fmtB(c.used || 0)} / ${lim.toFixed(lim < 1 ? 2 : 1)} Go` : "Illimité";
+    return `<div class="cfg-item ${car} ${isAct ? "on" : ""}" onclick="selectCfg(${c.cid})">
+      <div class="meta"><b>${esc(c.name || "Config")}</b><small>${q} · Exp. ${fmtExp(c.exp)}</small></div>
+      ${carrierLogo(car)}
+      <span class="badge" style="font-size:11px">${isAct ? "Active" : esc(c.state || "actif")}</span>
+      <button class="cfg-del" type="button" onclick="event.stopPropagation();delCfg(${c.cid})">✕</button>
+    </div>`;
+  }).join("");
+}
+function render() {
+  const vs = `Devs-Vpn v${S.version || "3.0.0"} · UI v${S.uiVersion || S.version || "3.0.0"}`;
+  $("ver-set").textContent = vs; $("ver-opt").textContent = vs;
+  $("hwid-opt").textContent = S.hwid || "—";
+
+  const on = !!S.connected, busy = !!S.connecting;
+  $("pwr").classList.toggle("on", on); $("pwr").classList.toggle("busy", busy);
+  $("orb").classList.toggle("on", on); $("orb").classList.toggle("busy", busy);
+  $("st-pill").classList.toggle("on", on); $("st-pill").classList.toggle("busy", busy);
+  $("obs-pill").classList.toggle("on", on);
+  $("obs-txt").textContent = on ? "ACTIF" : "EN VEILLE";
+  $("st-pill-txt").textContent = on ? "Actif" : (busy ? "Connexion" : "Hors ligne");
+  $("st-title").textContent = on ? "Connecté" : (busy ? "Connexion…" : "Déconnecté");
+  $("st-sub").textContent = on ? (S.activeName || "Tunnel actif") : (busy ? "Ouverture du tunnel sécurisé…" : "Appuyez sur le bouton pour sécuriser votre connexion.");
+  $("live-timer-pill").style.display = on ? "inline-flex" : "none";
+  if (on && S.connectedAt) $("live-timer").textContent = fmtDur(Date.now() - S.connectedAt);
+
+  const cfgs = S.configs || [];
+  const cur = cfgs.find(c => Number(c.cid) === Number(S.activeCid)) || cfgs[0];
+  if (cur) {
+    $("ac-name").textContent = cur.name || "Config";
+    $("ac-logo").innerHTML = carrierLogo(cur.carrier);
+    $("p-name").textContent = cur.plan || cur.name || "Forfait";
+    const limB = Number(cur.gb || 0) * 1073741824, used = Number(cur.used || 0);
+    if (limB > 0) {
+      const left = Math.max(0, limB - used), pct = Math.max(0, Math.min(100, Math.round(left / limB * 100)));
+      $("ac-sub").textContent = `${fmtB(left)} restants · Exp. ${fmtExp(cur.exp)}`;
+      $("p-pct").textContent = pct + "%";
+      $("p-left").textContent = fmtB(left) + " restants";
+      $("p-fill").style.width = pct + "%";
+      $("p-bar").className = "progress" + (pct < 15 ? " bad" : (pct < 35 ? " warn" : ""));
+      $("p-meta").textContent = `Utilisé : ${fmtB(used)} / ${fmtB(limB)} · Exp. ${fmtExp(cur.exp)}`;
+    } else {
+      $("ac-sub").textContent = `Illimité · Exp. ${fmtExp(cur.exp)}`;
+      $("p-pct").textContent = "∞"; $("p-left").textContent = "Illimité";
+      $("p-fill").style.width = "100%"; $("p-bar").className = "progress";
+      $("p-meta").textContent = `Exp. ${fmtExp(cur.exp)} · ${cur.state || "actif"}`;
+    }
+  } else {
+    $("ac-name").textContent = "Aucune configuration"; $("ac-sub").textContent = "Appuyez pour synchroniser";
+    $("ac-logo").innerHTML = ""; $("p-name").textContent = "Aucun forfait";
+    $("p-pct").textContent = "—"; $("p-left").textContent = "—"; $("p-fill").style.width = "0%";
+  }
+  renderConfigs();
+  renderSettings();
+}
+function toggleVpn() {
+  if (S.connected || S.connecting) { AndroidVpn.disconnect(); return; }
+  const cfgs = S.configs || [], cur = cfgs.find(c => Number(c.cid) === Number(S.activeCid)) || cfgs[0];
+  if (!cur) { toast("Aucune configuration — cliquez Sync"); go("play"); setHub("configs"); return; }
+  AndroidVpn.connect(Number(cur.cid));
+}
+function selectCfg(cid) { AndroidVpn.selectConfig(Number(cid)); go("home"); }
+function delCfg(cid) { AndroidVpn.deleteConfig(Number(cid)); toast("Config supprimée"); }
+function syncNow() {
+  const b = $("hdr-sync"); b.classList.add("spin");
+  setTimeout(() => b.classList.remove("spin"), 2200);
+  toast("Synchronisation…"); AndroidVpn.syncNow();
+}
+function checkOta() { $("ota-sub").textContent = "Vérification en cours…"; AndroidVpn.checkOtaUpdate(); }
+function doImport() {
+  const v = ($("imp-in").value || "").trim();
+  if (!v) { toast("Collez un code ou un lien"); return; }
+  AndroidVpn.importInput(v); $("imp-in").value = ""; setHub("configs");
+}
+function runDiag() {
+  const el = $("diag-out");
+  if (el) el.textContent = "Test en cours…";
+  try { AndroidVpn.runDiagnostic(); } catch {}
+}
+function runSpeed() {
+  const el = $("speed-out");
+  if (el) el.textContent = "Mesure de latence & téléchargement en cours…";
+  try { AndroidVpn.runSpeedtest(); } catch {}
+}
+function fetchAccount() { try { AndroidVpn.fetchAccount(); } catch {} }
+function linkPc() {
+  const v = ($("pc-in").value || "").trim().toUpperCase();
+  if (!v) { toast("Saisissez le HWID du PC"); return; }
+  toast("Association…"); AndroidVpn.linkPc(v);
+}
+function unlinkPc() { toast("Dissociation…"); AndroidVpn.linkPc(""); }
+function copyHwid() { AndroidVpn.copyText(S.hwid || ""); toast("HWID copié ✓"); }
+function copyLogs() { AndroidVpn.copyText(LOGS.map(l => `[${l.ts}] ${l.msg}`).join("\n")); toast("Journal copié ✓"); }
+function clearLogs() { LOGS = []; $("logbox").innerHTML = ""; }
+
+window.__onAppEvent = (ev, data) => {
+  if (ev === "state") { S = Object.assign({}, S, data); render(); }
+  else if (ev === "log") { addLog(data.msg, data.level); }
+  else if (ev === "toast") { toast(data.msg || ""); }
+  else if (ev === "stats") {
+    $("sp-down").textContent = fmtSpeed(data.down);
+    $("sp-up").textContent = fmtSpeed(data.up);
+    $("tot-rx").textContent = "Reçu : " + fmtB(data.rx);
+    $("tot-tx").textContent = "Envoyé : " + fmtB(data.tx);
+    $("a-rx").textContent = fmtB(data.rx); $("a-tx").textContent = fmtB(data.tx);
+    const dur = data.connectedAt ? fmtDur(Date.now() - data.connectedAt) : "00:00";
+    $("a-dur").textContent = dur;
+    $("live-timer").textContent = dur;
+    cDown.push(data.down || 0); if (cDown.length > 48) cDown.shift();
+    cUp.push(data.up || 0); if (cUp.length > 48) cUp.shift();
+    if ($("p-act").classList.contains("on")) drawChart();
+  } else if (ev === "speedResult" && data) {
+    const el = $("speed-out");
+    if (el) {
+      if (!data.ok) el.textContent = data.error || "Test impossible";
+      else el.innerHTML = `<div>Download : <b style="color:var(--pri-2)">${Number(data.downMbps || 0).toFixed(2)} Mbps</b></div>` +
+        `<div>Latence : <b style="color:var(--ok)">${data.pingMs || 0} ms</b></div>` +
+        `<div>Données testées : <b style="color:var(--txt)">${fmtB(data.bytes || 0)}</b> en ${Number(data.durationSec || 0).toFixed(1)} s</div>`;
+    }
+  } else if (ev === "diagResult" && data) {
+    const el = $("diag-out");
+    if (el) {
+      const ok = !!data.ok;
+      el.innerHTML = `<div>IP publique : <b style="color:var(--txt)">${esc(data.ip || "—")}</b></div>` +
+        `<div>Statut : <b style="color:${ok ? "var(--ok)" : "var(--warn)"}">${esc(data.msg || (ok ? "OK" : "Échec"))}</b></div>` +
+        (data.ms ? `<div>Latence : <b style="color:var(--txt)">${data.ms} ms</b></div>` : "") +
+        `<div>Cœur Go : <b style="color:var(--txt)">${data.goCore ? "Actif" : "Secours"}</b></div>`;
+    }
+  } else if (ev === "accountData" && data && data.ok) {
+    const acc = data.account || data, pc = acc.linked_pc_hwid || "";
+    if (pc) { $("pc-linked").style.display = "block"; $("pc-linked").textContent = "✓ PC associé : " + pc; $("pc-in").value = pc; }
+    else $("pc-linked").style.display = "none";
+  } else if (ev === "linkPcResult") {
+    if (data && data.ok) { toast(data.message || "PC mis à jour ✓"); if (!data.linked_pc_hwid) $("pc-in").value = ""; fetchAccount(); }
+    else toast((data && data.error) || "Erreur association PC");
+  } else if (ev === "otaResult") {
+    $("ota-sub").textContent = (data && data.msg) || "Terminé";
+    toast((data && data.msg) || "OTA terminé");
+    if (data && data.updated > 0) setTimeout(() => AndroidVpn.reloadUi(), 900);
+  } else if (ev === "importResult") {
+    if (data && data.ok) { toast("Ajouté : " + (data.name || "OK")); go("play"); }
+    else toast((data && data.error) || "Erreur import");
+  } else if (ev === "referralData" && data && data.ok) {
+    REF_CODE = data.promo || ""; REF_URL = data.invite_url || "";
+    $("ref-code").textContent = REF_CODE || "—";
+    $("ref-cnt").textContent = data.referrals_count || 0;
+    $("ref-paid").textContent = data.paid_referrals_count || 0;
+    const mb = Number(data.total_referral_mb || 0), bgb = Number(data.total_bonus_gb || 0);
+    $("ref-bonus").textContent = bgb >= 1 ? (bgb.toFixed(1) + " Go") : (mb + " Mo");
+    const by = data.referred_by_promo || "";
+    if (by) { $("ref-apply-wrap").style.display = "none"; $("ref-applied-box").style.display = "block"; $("ref-applied-box").textContent = "✓ Parrainé par : " + by; }
+    else { $("ref-apply-wrap").style.display = "block"; $("ref-applied-box").style.display = "none"; }
+  } else if (ev === "referralApplyResult") {
+    if (data && data.ok) { toast(data.message || "Code parrain appliqué ✓"); fetchReferral(); }
+    else toast((data && data.error) || "Code parrain invalide");
+  } else if (ev === "claimBonusResult") {
+    if (data && data.ok) { toast(data.message || "Bonus activé ✓"); fetchReferral(); }
+    else toast((data && data.error) || "Aucun bonus disponible");
+  }
+};
+
+if (localStorage.getItem("dv_theme") === "light") {
+  document.body.classList.add("light"); $("theme-tog").classList.add("on"); $("theme-lbl").textContent = "Clair";
+}
+setInterval(() => {
+  if (S.connected && S.connectedAt) {
+    const d = fmtDur(Date.now() - S.connectedAt);
+    $("live-timer").textContent = d;
+    $("a-dur").textContent = d;
+  }
+}, 1000);
+try { S = JSON.parse(AndroidVpn.getState()); render(); fetchAccount(); } catch {}
+</script>
+</body>
+</html>

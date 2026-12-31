@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}Revendeurs · {{ BRAND_NAME }}{% endblock %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Revendeurs</h1>
+    <p class="sub" style="margin:0">Créez des comptes revendeurs avec crédit Go, limite de codes et portail dédié isolé.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn sec" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
+    <a class="btn sec" href="{{ url_for('reseller_login') }}" target="_blank">Ouvrir portail</a>
+    <button class="btn" onclick="tg('addres')">+ Nouveau revendeur</button>
+  </div>
+</div>
+
+<div class="card {{ '' if (err or e) else 'hide' }}" id="addres">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <h2 style="margin:0">{{ 'Modifier le revendeur @' ~ e.username if e else 'Créer un compte revendeur' }}</h2>
+    {% if e %}<a class="ib" href="{{ url_for('resellers') }}">✕ Annuler</a>{% endif %}
+  </div>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="rid" value="{{ e.id }}">{% endif %}
+    <div class="grid g3">
+      <div class="f"><label>Identifiant (connexion)</label><input name="username" value="{{ e.username if e else '' }}" {{ 'readonly' if e else 'required minlength=3' }} placeholder="Ex. revendeur01"></div>
+      <div class="f"><label>{{ 'Nouveau mot de passe (laisser vide = inchangé)' if e else 'Mot de passe' }}</label><input name="password" type="password" {{ '' if e else 'required minlength=4' }} placeholder="••••••••"></div>
+      <div class="f"><label>Nom affiché</label><input name="display_name" value="{{ e.display_name if e else '' }}" placeholder="Ex. Boutique Douala"></div>
+    </div>
+    <div class="grid g3">
+      <div class="f"><label>Crédit total (Go)</label><input name="credit_gb" type="number" step="1" min="0" value="{{ e.credit_gb if e else 100 }}"></div>
+      <div class="f"><label>Limite max de codes</label><input name="max_codes" type="number" min="1" value="{{ e.max_codes if e else 100 }}"></div>
+      <div class="f"><label>Note interne (optionnel)</label><input name="note" value="{{ e.note if e else '' }}" placeholder="Téléphone, WhatsApp, commission..."></div>
+    </div>
+    <button class="btn full">{{ 'Enregistrer les modifications' if e else 'Créer le revendeur' }}</button>
+  </form>
+  {% if err %}<p class="err">{{ err }}</p>{% endif %}
+</div>
+
+{% if reseller_reqs %}
+<div class="card" style="padding:0;margin-bottom:16px">
+  <div style="padding:12px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
+    <b>🤝 Demandes pour devenir revendeur ({{ reseller_reqs|length }})</b>
+    <span class="m" style="font-size:12px">Soumises depuis l'application</span>
+  </div>
+  <table>
+    <thead><tr><th>Candidat</th><th>WhatsApp</th><th>Ville &amp; Note</th><th>Date</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for rq in reseller_reqs %}
+      <tr>
+        <td><b>{{ rq.name }}</b>{% if rq.hwid %}<div class="m mono" style="font-size:11px">{{ rq.hwid }}</div>{% endif %}</td>
+        <td class="mono">{{ rq.whatsapp }}</td>
+        <td><b>{{ rq.city or '—' }}</b>{% if rq.note %}<div class="m" style="max-width:260px">{{ rq.note }}</div>{% endif %}</td>
+        <td class="m">{{ rq.created|cmr }}</td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            <a class="ib" style="color:var(--ok);border-color:rgba(34,197,94,.45)" target="_blank" href="https://wa.me/{{ rq.whatsapp|replace('+','')|replace(' ','')|replace('-','') }}">💬 WhatsApp</a>
+            <form method="post" data-confirm="Supprimer cette demande ?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="del_req_id" value="{{ rq.id }}">
+              <button class="ib red">🗑️</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card" style="padding:0;overflow:visible">
+  {% if is_superadmin() and all_admins %}
+  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)">
+    <span class="m" style="font-size:12px">Filtrer par admin :</span>
+    <button type="button" class="ib on" onclick="fltAdmin('all',this)" style="border-color:var(--ac)">Tous ({{ rows|length }})</button>
+    <button type="button" class="ib" onclick="fltAdmin('0',this)">👑 {{ ADMIN_USER }}</button>
+    {% for a in all_admins %}
+    <button type="button" class="ib" onclick="fltAdmin('{{ a.id }}',this)">🛡️ {{ a.display_name or a.username }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <table id="res-tbl">
+    <thead><tr><th>Revendeur</th>{% if is_superadmin() %}<th>Créé par</th>{% endif %}<th>Crédit Go</th><th>Codes vendus</th><th>Conso clients</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      {% set rem = [0, (r.credit_gb or 0) - (r.used_gb or 0)]|max %}
+      {% set pct = [100 * (r.used_gb or 0) / (r.credit_gb or 1), 100]|min if (r.credit_gb or 0) > 0 else 0 %}
+      <tr data-aid="{{ r.admin_id or 0 }}">
+        <td>
+          <b>{{ r.display_name or r.username }}</b>
+          <div class="m mono">@{{ r.username }}{% if r.note %} · {{ r.note }}{% endif %}</div>
+          <div class="m">Créé le {{ r.created|cmr }}</div>
+        </td>
+        {% if is_superadmin() %}
+        <td>
+          {% if (r.admin_id or 0) == 0 %}
+            <span class="badge b-ok">👑 {{ ADMIN_USER }}</span>
+          {% else %}
+            <span class="badge b-gold">🛡️ {{ r.owner_display_name or r.owner_username or ('Admin #' ~ r.admin_id) }}</span>
+            {% if r.owner_username %}<div class="m mono">@{{ r.owner_username }}</div>{% endif %}
+          {% endif %}
+        </td>
+        {% endif %}
+        <td>
+          <span><b>{{ '%.1f'|format(rem) }} Go</b> restants</span>
+          <div class="m">{{ '%.1f'|format(r.used_gb or 0) }} / {{ '%.1f'|format(r.credit_gb or 0) }} Go</div>
+          <div class="bar"><i style="width:{{ pct }}%"></i></div>
+        </td>
+        <td class="mono">{{ r.nb_codes or 0 }} / {{ r.max_codes or 100 }}</td>
+        <td class="mono">{{ (r.clients_used or 0)|fmt }}</td>
+        <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            {% if is_superadmin() %}
+            <form method="post" action="{{ url_for('resellers_view', rid=r.id) }}" style="margin:0">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" title="Entrer dans l'espace de ce revendeur">👁 Voir son espace</button>
+            </form>
+            {% endif %}
+            <form method="post">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="gbv">
+              <button type="button" class="ib" name="add_gb" value="{{ r.id }}" onclick="openFormPrompt(this,'gbv','Crédit revendeur','Go à ajouter (ou négatif pour retirer)','50','number')">+Go</button>
+            </form>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                <a href="{{ url_for('resellers', edit=r.id) }}">✏️ Éditer le revendeur</a>
+                <button type="button" data-c="{{ portal_url }}" onclick="cp(this)">🔗 Copier lien portail</button>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="tog" value="{{ r.id }}">{{ '⏸️ Désactiver' if r.enabled else '▶️ Activer' }}</button></form>
+                <div class="dd-sep"></div>
+                <form method="post" data-confirm="Supprimer ce compte revendeur ? (ses codes existants resteront)"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="{{ 7 if is_superadmin() else 6 }}" class="empty">Aucun revendeur pour le moment. Cliquez sur « + Nouveau revendeur » pour démarrer.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if is_superadmin() %}
+<script>
+  function fltAdmin(aid, btn){
+    btn.parentElement.querySelectorAll('button').forEach(b => b.style.borderColor = '');
+    btn.style.borderColor = 'var(--ac)';
+    document.querySelectorAll('#res-tbl tbody tr[data-aid]').forEach(tr => {
+      tr.style.display = (aid === 'all' || tr.dataset.aid === aid) ? '' : 'none';
+    });
+  }
+</script>
+{% endif %}
+{% endblock %}

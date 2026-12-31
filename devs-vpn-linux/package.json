@@ -1,19 +1,22 @@
 {
   "name": "devs-vpn",
-  "version": "1.4.0",
+  "version": "1.5.3",
   "description": "Devs-Vpn Desktop Client for Linux (AppImage)",
   "main": "main.js",
   "author": "Devs-Dylan <yomec774@gmail.com>",
+  "homepage": "https://panel.devs-dylan.site",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --linux AppImage"
+    "build": "electron-builder --linux AppImage",
+    "build:deb": "electron-builder --linux dir && bash build/make-deb.sh",
+    "build:arm64": "bash build/build-arm64.sh"
   },
   "build": {
     "appId": "com.devsdylan.devsvpn",
     "productName": "Devs-Vpn",
     "electronDist": "node_modules/electron/dist",
-    "files": ["**/*", "!*.AppImage"],
+    "files": ["**/*", "!*.AppImage", "!*.deb"],
     "afterPack": "build/afterPack.js",
     "extraResources": [
       {
@@ -22,10 +25,29 @@
       }
     ],
     "linux": {
-      "target": ["AppImage"],
+      "target": ["AppImage", "deb"],
       "category": "Network",
       "icon": "build/icon.png",
       "executableArgs": ["--no-sandbox"]
+    },
+    "deb": {
+      "depends": [
+        "libnss3",
+        "libgtk-3-0 | libgtk-3-0t64",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libuuid1",
+        "openssh-client",
+        "iproute2",
+        "polkitd | policykit-1"
+      ],
+      "desktop": {
+        "Name": "Devs-Vpn",
+        "Comment": "Tunnel VPN sécurisé Devs-Vpn",
+        "Categories": "Network;VPN;",
+        "StartupWMClass": "Devs-Vpn"
+      }
     }
   },
   "devDependencies": {

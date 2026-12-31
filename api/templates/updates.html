@@ -7,9 +7,9 @@
 
 <div class="grid g3">
   {% for plat, title, icon, placeholder in [
-    ('android', 'Android (.apk)', '🤖', 'https://devs-vpn-panel.vercel.app/static/DevsVpn.apk'),
-    ('ubuntu', 'Ubuntu / Linux (.AppImage)', '🐧', 'https://devs-vpn-panel.vercel.app/static/Devs-Vpn.AppImage'),
-    ('windows', 'Windows (.exe)', '🪟', 'https://devs-vpn-panel.vercel.app/static/DevsVpn-Setup.exe')
+    ('android', 'Android (.apk)', '🤖', 'https://vpn.devs-dylan.site:8443/Devs-Vpn-3.4.12.apk'),
+    ('ubuntu', 'Ubuntu / Linux (.AppImage)', '🐧', 'https://vpn.devs-dylan.site:8443/Devs-Vpn-1.5.3.AppImage'),
+    ('windows', 'Windows (.exe)', '🪟', 'https://vpn.devs-dylan.site:8443/Devs-Vpn-Setup-1.5.3.exe')
   ] %}
   {% set u = rows.get(plat, {}) %}
   <div class="card">

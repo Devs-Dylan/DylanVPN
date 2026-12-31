@@ -55,7 +55,7 @@ app.config.update(
     SESSION_REFRESH_EACH_REQUEST=True,
 )
 
-SITE_VERSION = "1.4.0"
+SITE_VERSION = "1.4.2"
 START_TS = time.time()
 MB = 1024 * 1024
 SRV_MSG = "Le serveur a été supprimé. Contactez l'administrateur."
@@ -599,7 +599,39 @@ def get_vps_sync_secret():
     return sec
 
 
-def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
+def _resolve_owner_sni_host(cid=0):
+    """Retourne (custom_sni, custom_host) pour le revendeur, l'admin ou le super admin."""
+    csni, chost = "", ""
+    try:
+        if cid and int(cid) > 0:
+            crow = query_one("SELECT COALESCE(reseller_id,0) AS rid, COALESCE(admin_id,0) AS aid FROM configs WHERE id=%s", (int(cid),))
+            if crow:
+                rid = int(crow["rid"] or 0)
+                aid = int(crow["aid"] or 0)
+                if rid > 0:
+                    rrow = query_one("SELECT COALESCE(custom_sni,'') AS s, COALESCE(custom_host,'') AS h FROM resellers WHERE id=%s", (rid,))
+                    if rrow:
+                        csni = (rrow["s"] or "").strip()
+                        chost = (rrow["h"] or "").strip()
+                if (not csni and not chost) and aid > 0:
+                    arow = query_one("SELECT COALESCE(custom_sni,'') AS s, COALESCE(custom_host,'') AS h FROM admins WHERE id=%s", (aid,))
+                    if arow:
+                        csni = (arow["s"] or "").strip()
+                        chost = (arow["h"] or "").strip()
+        if not csni:
+            srow = query_one("SELECT COALESCE(value,'') AS v FROM app_settings WHERE key='super_custom_sni'")
+            if srow:
+                csni = (srow["v"] or "").strip()
+        if not chost:
+            hrow = query_one("SELECT COALESCE(value,'') AS v FROM app_settings WHERE key='super_custom_host'")
+            if hrow:
+                chost = (hrow["v"] or "").strip()
+    except Exception:
+        pass
+    return csni, chost
+
+
+def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host="", custom_sni="", custom_host=""):
     if not srv or not client_uuid:
         return ""
     proto = ((srv["protocol"] if "protocol" in srv.keys() else None) or "ssh").lower()
@@ -620,11 +652,14 @@ def build_npv_vless_uri(srv, client_uuid, cid=0, label="", relay_host=""):
     ws_path = vc.get("path") or "/vless"
     sec = vc.get("security") or "tls"
     tr = vc.get("transport") or "ws"
-    sni = (srv["sni"] or ws_host or srv["host"]).strip()
+    _osni, _ohost = _resolve_owner_sni_host(cid)
+    eff_sni = (custom_sni or _osni or "").strip()
+    eff_host = (custom_host or _ohost or "").strip()
+    sni = (eff_sni or srv["sni"] or ws_host or srv["host"]).strip()
     fp = vc.get("fp") or "chrome"
     alpn = vc.get("alpn") or "http/1.1"
     tag = url_quote((label or f"DevsVpn-NPV-{cid}").strip())
-    srv_host = str(srv["host"] or "").strip()
+    srv_host = (eff_host or str(srv["host"] or "")).strip()
     vcn = str(vc.get("verifyCertName") or "").strip()
     if not vcn and sec == "tls" and srv_host and sni.lower() != srv_host.lower() and not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", srv_host):
         vcn = srv_host
@@ -7024,7 +7059,8 @@ def resellers():
             _aq_rc = _admin_quota_info(cur_aid)
             err = f"Quota Admin Cat. B insuffisant ({_aq_rc['rem_gb']:.1f} Go restants, {cgb:.1f} Go requis)."
         else:
-            cur_vid_r = current_vps_id()
+            cur_vid_r = parse_int(f.get("vps_id"), current_vps_id()) if is_sup else current_vps_id()
+            if cur_vid_r not in (1, 2, 3): cur_vid_r = current_vps_id()
             db().execute(
                 "INSERT INTO resellers(username,password_hash,display_name,credit_gb,max_codes,note,admin_id,vps_id,created) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (uname, _hash_pw(pw), dname, cgb, mcodes, note, cur_aid, cur_vid_r, now()),
@@ -7610,16 +7646,22 @@ def admins_mgmt():
                 elif uname == ADMIN_USER.lower() or query_one("SELECT 1 FROM admins WHERE username=%s", (uname,)):
                     err = "Cet identifiant administrateur existe déjà."
                 else:
-                    cur_vid_a = current_vps_id()
+                    cur_vid_a = parse_int(f.get("vps_id"), current_vps_id())
+                    if cur_vid_a not in (1, 2, 3):
+                        cur_vid_a = current_vps_id()
                     db().execute(
                         "INSERT INTO admins(username,password_hash,display_name,enabled,note,admin_cat,quota_gb,used_gb,vps_id,last_login,created) VALUES(%s,%s,%s,TRUE,%s,%s,%s,0,%s,'',%s)",
                         (uname, _hash_pw(pw), dname, note, a_cat, a_qgb, cur_vid_a, now()),
                     )
                     new_row = query_one("SELECT id FROM admins WHERE username=%s", (uname,))
                     if new_row:
-                        for s_id in [parse_int(x, 0) for x in f.getlist("allowed_sids")]:
-                            if s_id > 0:
-                                db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (new_row["id"], s_id))
+                        picked_sids = [parse_int(x, 0) for x in f.getlist("allowed_sids") if parse_int(x, 0) > 0]
+                        if a_cat == "B":
+                            # Class B admin: strictly confined to their single assigned VPS
+                            vps_sids = [int(x["id"]) for x in query_all("SELECT id FROM servers WHERE COALESCE(vps_id,1)=%s AND enabled=TRUE", (cur_vid_a,))]
+                            picked_sids = [sid for sid in picked_sids if sid in vps_sids] or vps_sids
+                        for s_id in picked_sids:
+                            db().execute("INSERT INTO admin_servers(admin_id, server_id) VALUES(%s,%s) ON CONFLICT DO NOTHING", (new_row["id"], s_id))
                     audit("Admin créé", uname, f"{dname} · Cat.{a_cat}" + (f" ({a_qgb:g} Go)" if a_cat == "B" else "") + f" · VPS #{cur_vid_a}")
                     db().commit()
                     return redirect(url_for("admins_mgmt"))
@@ -8566,6 +8608,49 @@ def orders():
     except Exception:
         sup_reqs = []
     return render_template("orders.html", rows=rows, pay=get_payment_settings(), sup_reqs=sup_reqs)
+
+
+
+
+@app.route("/api/sni-profile", methods=["GET", "POST"])
+def api_sni_profile():
+    """Permet à chaque revendeur, admin ou super admin de définir son SNI & Host personnalisés."""
+    res_id = int(session.get("reseller_id") or 0)
+    adm_id = int(session.get("admin_id") or 0)
+    is_super = bool(session.get("auth")) and not res_id and not adm_id
+    if not res_id and not adm_id and not is_super:
+        return jsonify(ok=False, error="Non authentifié"), 401
+    if request.method == "GET":
+        if res_id:
+            r = query_one("SELECT COALESCE(custom_sni,'') AS s, COALESCE(custom_host,'') AS h FROM resellers WHERE id=%s", (res_id,))
+            return jsonify(ok=True, role="reseller", custom_sni=(r["s"] if r else ""), custom_host=(r["h"] if r else ""))
+        if adm_id:
+            r = query_one("SELECT COALESCE(custom_sni,'') AS s, COALESCE(custom_host,'') AS h FROM admins WHERE id=%s", (adm_id,))
+            return jsonify(ok=True, role="admin", custom_sni=(r["s"] if r else ""), custom_host=(r["h"] if r else ""))
+        srow = query_one("SELECT COALESCE(value,'') AS v FROM app_settings WHERE key='super_custom_sni'")
+        hrow = query_one("SELECT COALESCE(value,'') AS v FROM app_settings WHERE key='super_custom_host'")
+        return jsonify(ok=True, role="super", custom_sni=(srow["v"] if srow else ""), custom_host=(hrow["v"] if hrow else ""))
+    j = request.get_json(silent=True) or request.form or {}
+    csni = str(j.get("custom_sni") or "").strip()[:190]
+    chost = str(j.get("custom_host") or "").strip()[:190]
+    if is_super and j.get("target_type") in ("reseller", "admin") and j.get("target_id"):
+        tid = parse_int(j.get("target_id"), 0)
+        tbl = "resellers" if j.get("target_type") == "reseller" else "admins"
+        db().execute(f"UPDATE {tbl} SET custom_sni=%s, custom_host=%s WHERE id=%s", (csni, chost, tid))
+        db().commit()
+        return jsonify(ok=True, custom_sni=csni, custom_host=chost)
+    if res_id:
+        db().execute("UPDATE resellers SET custom_sni=%s, custom_host=%s WHERE id=%s", (csni, chost, res_id))
+        db().commit()
+        return jsonify(ok=True, role="reseller", custom_sni=csni, custom_host=chost)
+    if adm_id:
+        db().execute("UPDATE admins SET custom_sni=%s, custom_host=%s WHERE id=%s", (csni, chost, adm_id))
+        db().commit()
+        return jsonify(ok=True, role="admin", custom_sni=csni, custom_host=chost)
+    db().execute("INSERT INTO app_settings (key, value) VALUES ('super_custom_sni', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", (csni,))
+    db().execute("INSERT INTO app_settings (key, value) VALUES ('super_custom_host', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", (chost,))
+    db().commit()
+    return jsonify(ok=True, role="super", custom_sni=csni, custom_host=chost)
 
 
 if __name__ == "__main__":

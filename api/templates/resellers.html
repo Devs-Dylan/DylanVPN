@@ -30,6 +30,7 @@
       <div class="f"><label>Crédit total (Go)</label><input name="credit_gb" type="number" step="1" min="0" value="{{ e.credit_gb if e else 100 }}"></div>
       <div class="f"><label>Limite max de codes</label><input name="max_codes" type="number" min="1" value="{{ e.max_codes if e else 100 }}"></div>
       <div class="f"><label>Note interne (optionnel)</label><input name="note" value="{{ e.note if e else '' }}" placeholder="Téléphone, WhatsApp, commission..."></div>
+      {% if is_superadmin() %}<div class="f"><label>VPS / Serveur assigné (unique)</label><select name="vps_id"><option value="1" {{ 'selected' if e and (e.vps_id or 1)==1 else '' }}>VPS #1 · DevsVpn1</option><option value="2" {{ 'selected' if e and (e.vps_id or 1)==2 else '' }}>VPS #2 · DevsVpn2</option><option value="3" {{ 'selected' if e and (e.vps_id or 1)==3 else '' }}>VPS #3 · DevsVpn3</option></select></div>{% endif %}
     </div>
     <button class="btn full">{{ 'Enregistrer les modifications' if e else 'Créer le revendeur' }}</button>
   </form>
@@ -108,7 +109,7 @@
         </td>
         <td class="mono">{{ r.nb_codes or 0 }} / {{ r.max_codes or 100 }}</td>
         <td class="mono">{{ (r.clients_used or 0)|fmt }}</td>
-        <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
+        <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span> <span class="badge" style="background:rgba(99,102,241,.2);color:#c7d2fe;margin-left:4px">VPS #{{ r.vps_id or 1 }}</span></td>
         <td style="text-align:right">
           <div class="act" style="justify-content:flex-end">
             {% if is_superadmin() %}

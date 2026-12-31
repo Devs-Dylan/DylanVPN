@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Devs-Vpn · Control Center</title>
+  <link rel="icon" type="image/png" href="/static/dragon-logo.png">
+  <style>
+    :root {
+      --bg: #0a0a0f;
+      --side: rgba(15, 14, 22, 0.96);
+      --card: rgba(23, 21, 31, 0.88);
+      --card2: #221f2e;
+      --line: rgba(167, 139, 250, 0.16);
+      --ac: #a78bfa;
+      --ac2: #c084fc;
+      --acs: rgba(139, 92, 246, 0.16);
+      --txt: #f4f4f6;
+      --mut: #a3a1ad;
+      --ok: #22c55e;
+      --warn: #f5b041;
+      --bad: #ef4444;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      color: var(--txt);
+      font: 14.5px/1.55 "Figtree", "Urbanist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 520px at 85% -10%, rgba(139, 92, 246, 0.16), transparent 62%),
+        radial-gradient(700px 440px at 10% 100%, rgba(192, 132, 252, 0.12), transparent 60%),
+        linear-gradient(180deg, rgba(10, 10, 15, 0.88), rgba(10, 10, 15, 0.94)),
+        url("/static/dragon-bg.jpg") center bottom/cover fixed no-repeat,
+        var(--bg);
+      background-attachment: fixed;
+    }
+    .shell { display: flex; min-height: 100vh; }
+    aside {
+      width: 264px;
+      background: var(--side);
+      backdrop-filter: blur(14px);
+      border-right: 1px solid var(--line);
+      position: fixed;
+      inset: 0 auto 0 0;
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+      transition: transform .25s ease;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 20px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: #140e24;
+      border: 1px solid rgba(192, 132, 252, 0.35);
+      color: #fff;
+      font-weight: 900;
+      font-size: 16px;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      box-shadow: 0 0 22px rgba(139, 92, 246, 0.35);
+      flex: none;
+    }
+    .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .brand b { font-size: 17px; display: block; line-height: 1.15; }
+    .brand span { font-size: 12px; color: var(--mut); }
+    .brand .ib { margin-left: auto; display: none; }
+    nav { padding: 14px 12px; flex: 1; overflow-y: auto; }
+    .grp {
+      color: var(--mut);
+      font-size: 10.5px;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      padding: 14px 12px 6px;
+      font-weight: 700;
+    }
+    nav a {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--mut);
+      text-decoration: none;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-weight: 500;
+      margin-bottom: 4px;
+      border: 1px solid transparent;
+      transition: all .15s ease;
+    }
+    nav a:hover { background: var(--card2); color: var(--txt); }
+    nav a.on {
+      background: linear-gradient(90deg, rgba(139, 92, 246, 0.22), rgba(192, 132, 252, 0.10));
+      color: #e9d5ff;
+      border-color: rgba(167, 139, 250, 0.42);
+    }
+    .user {
+      border-top: 1px solid var(--line);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .av {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      border: 1px solid var(--line);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      color: var(--ac);
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: rgba(108, 92, 231, 0.18);
+      color: #c4b5fd;
+      border: 1px solid rgba(108, 92, 231, 0.35);
+    }
+    .npv-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px 2px 5px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #e0f2fe;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(139, 92, 246, 0.36));
+      border: 1px solid rgba(56, 189, 248, 0.52);
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .npv-badge svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .user a { margin-left: auto; color: var(--mut); text-decoration: none; font-size: 13px; }
+    .user a:hover { color: var(--bad); }
+    .mw { flex: 1; margin-left: 264px; min-width: 0; }
+    .top {
+      display: none;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 16, 29, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      padding: 12px 16px;
+      align-items: center;
+    }
+    .top .tb { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; margin: 0 auto; }
+    .top .logo { width: 30px; height: 30px; font-size: 12px; border-radius: 8px; }
+    .ov { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 25; }
+    main { padding: 28px 32px; max-width: 1240px; }
+    h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.4px; }
+    h2 { font-size: 16px; margin: 0 0 14px; font-weight: 650; }
+    .sub { color: var(--mut); margin: 0 0 20px; font-size: 14px; }
+    .card {
+      position: relative;
+      background: var(--card);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 20px;
+      margin: 0 0 18px;
+    }
+    .card:has(.dd.open) { z-index: 60; }
+    .grid { display: grid; gap: 16px; }
+    .g2 { grid-template-columns: 1fr 1fr; }
+    .g3 { grid-template-columns: repeat(3, 1fr); }
+    .g4 { grid-template-columns: repeat(4, 1fr); }
+    label { display: block; font-size: 12.5px; color: var(--mut); margin: 0 0 6px; font-weight: 500; }
+    input, select, textarea {
+      width: 100%;
+      padding: 11px 14px;
+      background: var(--card2);
+      color: var(--txt);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      font-size: 14px;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--ac); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.16); }
+    .f { margin-bottom: 14px; }
+    .hint { font-size: 12px; color: var(--mut); margin-top: 5px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: linear-gradient(90deg, #8b5cf6, #c084fc);
+      color: #fff;
+      border: 0;
+      border-radius: 12px;
+      padding: 11px 18px;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+      font-family: inherit;
+      box-shadow: 0 4px 18px rgba(139, 92, 246, 0.25);
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.full { width: 100%; }
+    .btn.sec { background: var(--card2); color: var(--txt); border: 1px solid var(--line); }
+    .btn.sec:hover { border-color: var(--ac); color: var(--ac); }
+    .ib {
+      display: inline-grid;
+      place-items: center;
+      min-width: 34px;
+      height: 34px;
+      padding: 0 8px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--card2);
+      color: var(--mut);
+      cursor: pointer;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .ib:hover { color: var(--ac); border-color: var(--ac); }
+    .ib.red:hover { color: var(--bad); border-color: var(--bad); }
+    .ib.done { border-color: var(--ok); color: var(--ok); }
+    .sr { position: relative; margin-bottom: 14px; }
+    .sr input { padding-left: 16px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .chip {
+      background: var(--card2);
+      color: var(--mut);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .chip.on { background: var(--acs); color: #e9d5ff; border-color: rgba(167, 139, 250, 0.50); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th {
+      color: var(--mut);
+      font-weight: 600;
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+    }
+    td { padding: 13px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .m { color: var(--mut); font-size: 12.5px; }
+    .act { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 11px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .b-ok { background: rgba(16, 185, 129, 0.12); color: var(--ok); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .b-bad { background: rgba(244, 63, 94, 0.12); color: var(--bad); border: 1px solid rgba(244, 63, 94, 0.35); }
+    .b-gold { background: rgba(167, 139, 250, 0.16); color: #d8b4fe; border: 1px solid rgba(167, 139, 250, 0.38); }
+    .b-warn { background: rgba(245, 176, 65, 0.14); color: var(--warn); border: 1px solid rgba(245, 176, 65, 0.38); }
+    .b-mtn { background: rgba(255, 204, 0, 0.16); color: #ffd84d; border: 1px solid rgba(255, 204, 0, 0.42); }
+    .b-orange { background: rgba(255, 102, 0, 0.18); color: #ff944d; border: 1px solid rgba(255, 102, 0, 0.45); }
+    .b-camtel { background: rgba(14, 165, 233, 0.18); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.42); }
+    code, .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .res {
+      background: var(--card2);
+      border: 1px solid var(--ac);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .res .mono { word-break: break-all; font-size: 13px; color: #e9d5ff; }
+    .err { color: var(--bad); margin: 10px 0 0; font-weight: 600; }
+    .bar { height: 7px; border-radius: 7px; background: var(--card2); overflow: hidden; margin-top: 6px; }
+    .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ac), var(--ac2)); border-radius: 7px; }
+    .warn-box {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      background: rgba(244, 63, 94, 0.09);
+      border: 1px solid rgba(244, 63, 94, 0.38);
+      color: #fda4af;
+      border-radius: 14px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      font-size: 13.5px;
+    }
+    .empty { color: var(--mut); text-align: center; padding: 28px 0; }
+    .hide { display: none; }
+    .dtop {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 26px; background: rgba(10, 10, 15, 0.88); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .dtop-left { display: flex; align-items: center; gap: 10px; }
+    .dtop-right { display: flex; align-items: center; gap: 10px; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 99px;
+      background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--ok); font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dd { position: relative; display: inline-block; }
+    .dd-menu {
+      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 185px;
+      background: #17151f; border: 1px solid rgba(167, 139, 250, 0.28); border-radius: 12px;
+      padding: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65); z-index: 100;
+    }
+    .dd.up .dd-menu { top: auto; bottom: calc(100% + 6px); }
+    .dd.open .dd-menu { display: flex; flex-direction: column; gap: 3px; }
+    .dd-menu button, .dd-menu a {
+      width: 100%; text-align: left; background: transparent; border: 0; color: var(--txt);
+      padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; text-decoration: none;
+      display: flex; align-items: center; gap: 8px; font-family: inherit;
+    }
+    .dd-menu button:hover, .dd-menu a:hover { background: var(--card2); }
+    .dd-menu .red { color: var(--bad); }
+    .dd-menu form { margin: 0; width: 100%; }
+    .bulk-bar {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+      padding: 12px 16px; margin-bottom: 14px; border-radius: 14px;
+      background: linear-gradient(90deg, rgba(139, 92, 246, 0.16), rgba(192, 132, 252, 0.12));
+      border: 1px solid rgba(167, 139, 250, 0.38);
+    }
+    .bulk-bar.show { display: flex; }
+    .alert-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .alert-warn { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .alert-bad { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.35); color: #fda4af; }
+    .card { transition: border-color .18s ease, transform .18s ease; }
+    .card:hover { border-color: rgba(148, 163, 184, 0.24); }
+    .card:has(table) { overflow: visible; }
+    @media (max-width: 900px) { .dtop { display: none; } }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(30px);
+      background: #0f172a;
+      border: 1px solid var(--ok);
+      color: var(--ok);
+      padding: 10px 20px;
+      border-radius: 99px;
+      opacity: 0;
+      transition: .25s;
+      pointer-events: none;
+      z-index: 99;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%); }
+    @media (max-width: 1050px) { .g4 { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 900px) {
+      aside { transform: translateX(-100%); }
+      body.mo aside { transform: none; }
+      body.mo .ov { display: block; }
+      .brand .ib { display: inline-grid; }
+      .mw { margin-left: 0; }
+      .top { display: flex; }
+      main { padding: 18px 14px; }
+      .g3, .g2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) { .g4 { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) {
+      table, thead, tbody, tr, td { display: block; width: 100%; }
+      thead { display: none; }
+      tr {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 8px 14px;
+        margin-bottom: 12px;
+      }
+      td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+        text-align: right;
+      }
+      td:last-child { border-bottom: 0; }
+      td:before {
+        content: attr(data-label);
+        color: var(--mut);
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        text-align: left;
+        flex: none;
+      }
+      td[data-label=""]:before { display: none; }
+      td.empty { display: block; text-align: center; }
+      .card:has(table) { background: transparent; border: 0; padding: 0; }
+      .act { justify-content: flex-end; }
+    }
+  
+    .pane { display: none; }
+    .pane.on { display: block; }
+    .slink { display:flex; align-items:center; gap:12px; width:100%; background:none; border:1px solid transparent; color:var(--mut); padding:11px 14px; border-radius:12px; font-weight:500; font-size:14px; font-family:inherit; margin-bottom:4px; cursor:pointer; text-align:left; transition:all .15s ease; }
+    .slink:hover { background:var(--card2); color:var(--txt); }
+    .slink.on { background:linear-gradient(90deg, rgba(139,92,246,.22), rgba(192,132,252,.10)); color:#e9d5ff; border-color:rgba(167,139,250,.42); }
+    .kgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:14px; margin-bottom:18px; }
+    .kpi { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; display:flex; align-items:center; gap:14px; }
+    .kpi .l { color:var(--mut); font-size:11px; text-transform:uppercase; letter-spacing:.8px; font-weight:700; }
+    .kpi .v { font-size:24px; font-weight:800; margin:2px 0; letter-spacing:-.5px; }
+    .kpi .s { font-size:11.5px; color:var(--mut); }
+    .ring { width:56px; height:56px; flex:none; }
+    .sstrip { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:11px 16px; border-radius:14px; background:var(--card); border:1px solid var(--line); margin-bottom:16px; font-size:12.5px; color:var(--mut); }
+    .sstrip b { color:var(--txt); }
+    .sdot { width:8px; height:8px; border-radius:50%; background:var(--ok); box-shadow:0 0 8px var(--ok); display:inline-block; margin-right:6px; }
+    .alert-box { background:rgba(245,176,65,.08); border:1px solid rgba(245,176,65,.38); border-radius:16px; padding:16px 18px; margin-bottom:18px; }
+    .alert-pill { display:inline-block; padding:5px 10px; border-radius:10px; font-size:12px; font-weight:600; background:rgba(245,176,65,.14); border:1px solid rgba(245,176,65,.35); color:#fde68a; margin:4px 6px 0 0; }
+    .vps-box { margin:12px 12px 4px; padding:12px; border-radius:14px; background:rgba(255,255,255,.03); border:1px solid var(--line); font-size:11.5px; color:var(--mut); }
+    .vbar { height:5px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; margin:4px 0 8px; }
+    .vbar i { display:block; height:100%; background:linear-gradient(90deg,#38bdf8,#8b5cf6); border-radius:99px; }
+  </style>
+</head>
+<body>
+<div id="login-view" style="min-height:100vh;display:grid;place-items:center;padding:20px">
+  <div class="card" style="width:100%;max-width:410px;padding:32px">
+    <div class="brand" style="justify-content:center;border:0;padding:0 0 20px">
+      <div class="logo" style="width:52px;height:52px"><img src="/static/dragon-logo.png" alt="Devs-Vpn"></div>
+      <div><b style="font-size:20px">Devs-Vpn</b><span>Votre connexion. Sécurisée &amp; Haute Vitesse.</span></div>
+    </div>
+    <div class="f">
+      <label>Identifiant administrateur</label>
+      <input id="l-user" type="text" autocomplete="username" autofocus placeholder="Devs-Dylan" value="Devs-Dylan">
+    </div>
+    <div class="f">
+      <label>Mot de passe</label>
+      <input id="l-pass" type="password" autocomplete="current-password" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <button class="btn full" onclick="doLogin()">Connexion</button>
+    <p class="err" id="l-msg" style="text-align:center"></p>
+  </div>
+</div>
+
+<div class="shell" id="app-view" style="display:none">
+  <div class="ov" id="ov" onclick="toggleSide(false)"></div>
+  <aside id="side">
+    <div class="brand">
+      <div class="logo"><img src="/static/dragon-logo.png" alt="Devs-Vpn"></div>
+      <div><b>Devs-Vpn</b><span>Cyber Control Center</span></div>
+    </div>
+    <div class="vps-box">
+      <div style="display:flex;justify-content:space-between;color:var(--txt);font-weight:700;margin-bottom:4px"><span>VPS #2 · ACTIF</span><span style="color:#38bdf8">Go</span></div>
+      <div class="mono" style="margin-bottom:8px;color:#c4b5fd">109.199.123.171</div>
+      <div style="display:flex;justify-content:space-between"><span>RAM</span><span id="vps-ram">—</span></div>
+      <div class="vbar"><i id="vps-ram-bar" style="width:6%"></i></div>
+      <div style="display:flex;justify-content:space-between"><span>Load avg</span><span id="vps-load">—</span></div>
+    </div>
+    <nav>
+      <div class="grp">Principal</div>
+      <button class="slink on" data-t="dash" onclick="tab('dash')"><span>📊</span><span>Tableau de bord</span></button>
+      <button class="slink" data-t="geo" onclick="tab('geo')"><span>🌍</span><span>Localisation</span></button>
+      <button class="slink" data-t="hwid" onclick="tab('hwid')"><span>🔍</span><span>Recherche HWID</span></button>
+      <div class="grp">Catalogue &amp; Ventes</div>
+      <button class="slink" data-t="plan" onclick="tab('plan')"><span>💎</span><span>Forfaits</span></button>
+      <button class="slink" data-t="ord" onclick="tab('ord')"><span>💳</span><span>Commandes</span></button>
+      <button class="slink" data-t="req" onclick="tab('req')"><span>📨</span><span>Requêtes</span></button>
+      <div class="grp">Gestion VPN</div>
+      <button class="slink" data-t="cfg" onclick="tab('cfg')"><span>🔑</span><span>Codes serveur</span></button>
+      <button class="slink" data-t="code" onclick="tab('code')"><span>⚡</span><span>Recharges Data</span></button>
+      <button class="slink" data-t="dev" onclick="tab('dev')"><span>📱</span><span>Appareils</span></button>
+      <button class="slink" data-t="grp" onclick="tab('grp')"><span>👥</span><span>Groupes</span></button>
+      <div class="grp">Administration</div>
+      <button class="slink" data-t="res" onclick="tab('res')"><span>🤝</span><span>Revendeurs</span></button>
+      <button class="slink" data-t="adm" onclick="tab('adm')"><span>🛡️</span><span>Admins</span></button>
+      <button class="slink" data-t="srv" onclick="tab('srv')"><span>🖥️</span><span>Serveurs VPN</span></button>
+      <button class="slink" data-t="ads" onclick="tab('ads')"><span>📣</span><span>Publicités</span></button>
+      <button class="slink" data-t="upd" onclick="tab('upd')"><span>⬇️</span><span>Mises à jour</span></button>
+      <button class="slink" data-t="set" onclick="tab('set')"><span>⚙️</span><span>Réglages</span></button>
+    </nav>
+    <div class="user">
+      <div class="av">D</div>
+      <div>
+        <b id="u-name" style="font-size:13.5px;display:block">Devs-Dylan</b>
+        <span class="pill">superadmin</span>
+      </div>
+      <a href="javascript:void(0)" onclick="doLogout()" title="Déconnexion">Quitter</a>
+    </div>
+  </aside>
+
+  <div class="mw">
+    <div class="top">
+      <button class="ib" onclick="toggleSide(true)">☰</button>
+      <div class="tb"><div class="logo"><img src="/static/dragon-logo.png" alt=""></div><span>Devs-Vpn</span></div>
+    </div>
+    <main>
+      <section class="pane on" id="t-dash">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+          <div>
+            <h1>Tableau de bord</h1>
+            <p class="sub" style="margin-bottom:0">Supervision VPN temps réel · Devs-Vpn (Go 1.26 + PostgreSQL 16 local)</p>
+          </div>
+          <button class="btn" onclick="tab('code')">+ Nouveau code</button>
+        </div>
+        <div class="sstrip" style="margin-top:14px">
+          <span><i class="sdot"></i>API Mobile <b>En ligne</b></span>
+          <span>· Base <b>PostgreSQL 16</b></span>
+          <span>· Latence DB <b id="ss-dbms">— ms</b></span>
+          <span>· Uptime <b id="ss-up">—</b></span>
+          <span>· Moteur <b style="color:var(--ac2)">Go 1.26</b></span>
+          <span style="margin-left:auto;font-size:11.5px">Auto refresh 15s</span>
+        </div>
+        <div class="kgrid" id="dash-stats"></div>
+        <div class="alert-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <b style="color:#fde68a">⚠ Alertes commerciales &amp; Supervision</b>
+            <span id="al-cnt" style="font-size:12px;color:var(--mut)">0 alerte(s)</span>
+          </div>
+          <div id="al-list"><span style="font-size:12.5px;color:var(--mut)">Aucune alerte critique pour le moment.</span></div>
+        </div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <b><i class="sdot"></i>Trafic en temps réel (Montant + Descendant)</b>
+            <span id="rt-lbl" style="font-size:12px;color:var(--ac2)">0 Ko/s</span>
+          </div>
+          <canvas id="cv-rt" style="width:100%;height:140px;display:block"></canvas>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">
+          <div class="card">
+            <b style="display:block;margin-bottom:10px">Trafic des dernières 24h</b>
+            <canvas id="cv-24h" style="width:100%;height:130px;display:block"></canvas>
+          </div>
+          <div class="card">
+            <b style="display:block;margin-bottom:10px">Trafic sur 7 jours</b>
+            <canvas id="cv-7d" style="width:100%;height:130px;display:block"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="t-srv">
+        <h1>Serveurs VPN</h1>
+        <p class="sub">Vos serveurs Orange &amp; MTN synchronisés.</p>
+        <div class="card">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px">
+            <input id="s-name" placeholder="Nom (ex: DevsVpn3)">
+            <input id="s-host" placeholder="Host / IP">
+            <input id="s-port" type="number" value="443" placeholder="Port">
+            <input id="s-carrier" placeholder="orange / mtn">
+            <input id="s-sni" placeholder="SNI">
+            <button class="btn" onclick="addServer()">Ajouter</button>
+          </div>
+        </div>
+        <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>Nom</th><th>Opérateur</th><th>Protocole</th><th>Host:Port</th><th>État</th><th></th></tr></thead><tbody id="srv-tb"></tbody></table></div></div>
+      </section>
+
+      <section class="pane" id="t-plan">
+        <h1>Forfaits</h1>
+        <p class="sub">Forfaits journaliers et mensuels Orange &amp; MTN.</p>
+        <div class="card">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px">
+            <input id="p-name" placeholder="Nom du forfait">
+            <input id="p-price" placeholder="Prix (FCFA)">
+            <input id="p-carrier" placeholder="orange / mtn">
+            <input id="p-days" type="number" value="30" placeholder="Jours">
+            <input id="p-gb" type="number" step="0.1" value="10" placeholder="Go">
+            <button class="btn" onclick="addPlan()">Ajouter</button>
+          </div>
+        </div>
+        <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>Nom</th><th>Prix</th><th>Opérateur</th><th>Durée</th><th>Data</th><th>État</th><th></th></tr></thead><tbody id="plan-tb"></tbody></table></div></div>
+      </section>
+
+      <section class="pane" id="t-code">
+        <h1>Recharges Data</h1>
+        <p class="sub">Générez des codes <code>BLK-USER-...</code> instantanément.</p>
+        <div class="card">
+          <div style="display:flex;gap:10px;max-width:340px">
+            <input id="c-cnt" type="number" value="1" min="1" max="50">
+            <button class="btn" onclick="genCodes()">Générer</button>
+          </div>
+          <div id="c-out" class="mono" style="margin-top:12px;color:var(--ok);white-space:pre-wrap"></div>
+        </div>
+        <div class="card"><div class="tw"><table><thead><tr><th>Code</th><th>Forfait</th><th>Statut</th><th>Créé</th></tr></thead><tbody id="code-tb"></tbody></table></div></div>
+      </section>
+
+      <section class="pane" id="t-ord">
+        <h1>Commandes</h1>
+        <p class="sub">Commandes clients en attente et traitées.</p>
+        <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>HWID</th><th>Forfait</th><th>Téléphone</th><th>Statut</th></tr></thead><tbody id="ord-tb"></tbody></table></div></div>
+      </section>
+
+      <section class="pane" id="t-upd">
+        <h1>Mises à jour</h1>
+        <p class="sub">Versions publiées Android, Linux et Windows.</p>
+        <div class="card"><div class="tw"><table><thead><tr><th>Plateforme</th><th>Version</th><th>URL</th><th>Changelog</th></tr></thead><tbody id="upd-tb"></tbody></table></div></div>
+      </section>
+
+      <section class="pane" id="t-set">
+        <h1>Réglages</h1>
+        <p class="sub">Liens communautaires et paramètres globaux.</p>
+        <div class="card" style="max-width:560px">
+          <div class="f"><label>Lien Telegram</label><input id="set-tg" placeholder="https://t.me/devsvpnofficial"></div>
+          <div class="f"><label>Lien WhatsApp</label><input id="set-wa" placeholder="https://chat.whatsapp.com/..."></div>
+          <button class="btn" onclick="saveSettings()">Enregistrer</button>
+          <span id="set-msg" style="margin-left:10px;color:var(--ok)"></span>
+        </div>
+      </section>
+
+      <section class="pane" id="t-geo"><h1>Localisation</h1><p class="sub">Module prêt pour la Phase 3.</p><div class="card">Connecté au backend Go 1.26 (`1 ms` DB).</div></section>
+      <section class="pane" id="t-hwid"><h1>Recherche HWID</h1><p class="sub">Module prêt pour la Phase 3.</p><div class="card">Utilisez <code>GET /api/account/me?hwid=...</code> ou attendez l'import complet des appareils.</div></section>
+      <section class="pane" id="t-req"><h1>Requêtes</h1><p class="sub">Module prêt pour la Phase 3.</p><div class="card">Aucune requête en attente.</div></section>
+      <section class="pane" id="t-cfg">
+        <h1>Codes serveur (Configurations)</h1>
+        <p class="sub">Créez une vraie configuration chiffrée <code>BLKX1</code> avec code <code>BLK-USER-...</code> en Go.</p>
+        <div class="card">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px">
+            <input id="cf-name" placeholder="Nom client / label">
+            <input id="cf-hwid" placeholder="HWID (optionnel)">
+            <select id="cf-plan"><option value="0">— Forfait —</option></select>
+            <select id="cf-srv"><option value="0">— Serveur —</option></select>
+            <input id="cf-gb" type="number" step="0.5" value="10" placeholder="Go">
+            <input id="cf-days" type="number" value="30" placeholder="Jours">
+            <button class="btn" onclick="createCfg()">+ Créer config</button>
+          </div>
+          <div id="cf-out" class="mono" style="margin-top:10px;color:var(--ok);font-size:12.5px"></div>
+        </div>
+        <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>Code</th><th>Nom</th><th>HWID</th><th>Opérateur</th><th>Data</th><th>État</th><th></th></tr></thead><tbody id="cfg-tb"></tbody></table></div></div>
+      </section>
+      <section class="pane" id="t-dev">
+        <h1>Appareils</h1>
+        <p class="sub">Appareils connectés via <code>POST /api/hello</code>.</p>
+        <div class="card"><div class="tw"><table><thead><tr><th>HWID</th><th>Plateforme</th><th>Version</th><th>Statut</th><th>Vu</th></tr></thead><tbody id="dev-tb"></tbody></table></div></div>
+      </section>
+      <section class="pane" id="t-grp"><h1>Groupes</h1><p class="sub">Module prêt pour la Phase 3.</p><div class="card">Prêt pour la gestion de groupes.</div></section>
+      <section class="pane" id="t-res">
+        <h1>Revendeurs</h1>
+        <p class="sub">Comptes revendeurs actifs.</p>
+        <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>Identifiant</th><th>Solde</th><th>Statut</th></tr></thead><tbody id="res-tb"></tbody></table></div></div>
+      </section>
+      <section class="pane" id="t-adm"><h1>Admins</h1><p class="sub">Gestion des administrateurs.</p><div class="card">Superadmin actif : <b>Devs-Dylan</b></div></section>
+      <section class="pane" id="t-ads"><h1>Publicités</h1><p class="sub">Module prêt pour la Phase 3.</p><div class="card">Aucune publicité active.</div></section>
+    </main>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const api=async(p,opt)=>(await fetch(p,Object.assign({headers:{"Content-Type":"application/json"}},opt))).json();
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cLogo=c=>{
+  c=String(c||"").toLowerCase();
+  if(c==="orange")return '<svg width="44" height="18" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-weight="800" font-size="10.5">orange</text></svg>';
+  if(c==="mtn")return '<svg width="38" height="18" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,sans-serif" font-weight="900" font-size="10.5">MTN</text></svg>';
+  return '<span class="pill">'+esc(c||"all")+'</span>';
+};
+function toggleSide(o){$("side").classList.toggle("open",o);$("ov").classList.toggle("open",o);}
+function tab(t){
+  document.querySelectorAll("nav .slink").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+  document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id==="t-"+t));
+  toggleSide(false); loadTab(t);
+}
+async function doLogin(){
+  const r=await api("/admin/login",{method:"POST",body:JSON.stringify({username:$("l-user").value,password:$("l-pass").value})});
+  if(!r.ok){$("l-msg").textContent=r.error||"Identifiants invalides";return;}
+  $("u-name").textContent=r.username||"Devs-Dylan";
+  $("login-view").style.display="none";$("app-view").style.display="flex";loadTab("dash");
+}
+async function doLogout(){await api("/admin/logout",{method:"POST"});location.reload();}
+function ringSvg(pct, col){
+  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
+  const r = 22, c = 2 * Math.PI * r, off = c * (1 - p / 100);
+  return `<svg class="ring" viewBox="0 0 56 56"><circle cx="28" cy="28" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="5"/><circle cx="28" cy="28" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 28 28)"/><text x="28" y="32" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">${p}%</text></svg>`;
+}
+function fmtUp(s){ s = Math.max(0, Math.floor(s||0)); const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), r=s%60; return `${h}h ${String(m).padStart(2,"0")}m ${String(r).padStart(2,"0")}s`; }
+async function loadTab(t){
+  if(t==="dash"){
+    const d=await api("/admin/api/dashboard");
+    $("ss-dbms").textContent=(d.dbMs??0)+" ms";
+    $("ss-up").textContent=fmtUp(d.uptimeSec);
+    $("vps-ram").textContent=`${Math.round(d.ramPct||0)}% (${d.ramUsedMB||0} Mo)`;
+    $("vps-ram-bar").style.width=Math.min(100,Math.max(2,Math.round(d.ramPct||0)))+"%";
+    $("vps-load").textContent=d.load||"—";
+    const tPct=d.quotaGB>0?(d.usedGB/d.quotaGB*100):0;
+    const sPct=d.serversTotal>0?(d.servers/d.serversTotal*100):100;
+    const oPct=d.configs>0?(d.online/d.configs*100):0;
+    const cPct=d.configs>0?100:0;
+    $("dash-stats").innerHTML=[
+      [tPct,"#a78bfa","TRAFIC GLOBAL",`${Number(d.usedGB||0).toFixed(2)} Go`,`sur ${Number(d.quotaGB||0).toFixed(2)} Go`],
+      [oPct,"#22c55e","EN LIGNE",`${d.online??0}`,`sur ${d.configs??0} config(s)`],
+      [sPct,"#c084fc","SERVEURS",`${d.servers??0}/${d.serversTotal??0}`,`actifs`],
+      [cPct,"#38bdf8","CODES / FORFAITS",`${d.configs??0}/${d.plans??0}`,`${d.devices??0} appareil(s)`],
+    ].map(([p,col,l,v,s])=>`<div class="kpi">${ringSvg(p,col)}<div><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div></div>`).join("");
+    const al=d.alerts||[];
+    $("al-cnt").textContent=al.length+" alerte(s)";
+    $("al-list").innerHTML=al.length?al.map(a=>`<span class="alert-pill">${esc(a)}</span>`).join(""):`<span style="font-size:12.5px;color:var(--mut)">Aucune alerte critique pour le moment.</span>`;
+    drawCharts(d);
+  }else if(t==="cfg"){
+    const [cd,pd,sd]=await Promise.all([api("/admin/api/configs"),api("/admin/api/plans"),api("/admin/api/servers")]);
+    $("cf-plan").innerHTML='<option value="0">— Forfait —</option>'+(pd.plans||[]).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("");
+    $("cf-srv").innerHTML='<option value="0">— Serveur —</option>'+(sd.servers||[]).map(s=>`<option value="${s.id}">${esc(s.name)} (${esc(s.carrier)})</option>`).join("");
+    $("cfg-tb").innerHTML=(cd.configs||[]).map(c=>`<tr><td>#${c.id}</td><td class="mono">${esc(c.code9)}</td><td><b>${esc(c.name)}</b></td><td class="mono" style="font-size:12px">${esc(c.hwid||"—")}</td><td>${cLogo(c.carrier)}</td><td>${c.gb} Go</td><td><span class="badge b-ok">${esc(c.state)}</span></td><td><button class="btn sm red" onclick="delCfg(${c.id})">Suppr</button></td></tr>`).join("");
+  }else if(t==="dev"){
+    const d=await api("/admin/api/devices");
+    $("dev-tb").innerHTML=(d.devices||[]).map(x=>`<tr><td class="mono">${esc(x.hwid)}</td><td><span class="pill">${esc(x.platform||"—")}</span></td><td>${esc(x.version||"—")}</td><td>${x.blocked?'<span class="badge">Bloqué</span>':'<span class="badge b-ok">OK</span>'}</td><td style="font-size:12px">${esc((x.last_seen||"").slice(0,16))}</td></tr>`).join("");
+  }else if(t==="res"){
+    const d=await api("/admin/api/resellers");
+    $("res-tb").innerHTML=(d.resellers||[]).map(x=>`<tr><td>#${x.id}</td><td><b>${esc(x.username)}</b></td><td>${x.balance} FCFA</td><td>${x.enabled?'<span class="badge b-ok">Actif</span>':'<span class="badge">Off</span>'}</td></tr>`).join("");
+  }else if(t==="srv"){
+    const d=await api("/admin/api/servers");
+    $("srv-tb").innerHTML=(d.servers||[]).map(s=>`<tr><td>#${s.id}</td><td><b>${esc(s.name)}</b></td><td>${cLogo(s.carrier)}</td><td><span class="pill">${esc(s.protocol)}</span></td><td class="mono">${esc(s.host)}:${s.port}</td><td>${s.enabled?'<span class="badge b-ok">Actif</span>':'<span class="badge">Off</span>'}</td><td><button class="btn sm red" onclick="delSrv(${s.id})">Suppr</button></td></tr>`).join("");
+  }else if(t==="plan"){
+    const d=await api("/admin/api/plans");
+    $("plan-tb").innerHTML=(d.plans||[]).map(p=>`<tr><td>#${p.id}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.price||"—")}</td><td>${cLogo(p.carrier)}</td><td>${p.duration_days} j</td><td>${p.daily_gb>0?p.daily_gb+" Go/jr":p.gb+" Go"}</td><td>${p.enabled?'<span class="badge b-ok">Actif</span>':'<span class="badge">Off</span>'}</td><td><button class="btn sm red" onclick="delPlan(${p.id})">Suppr</button></td></tr>`).join("");
+  }else if(t==="code"){
+    const d=await api("/admin/api/codes");
+    $("code-tb").innerHTML=(d.codes||[]).map(c=>`<tr><td class="mono">${esc(c.code)}</td><td>${esc(c.plan)}</td><td><span class="pill">${esc(c.used_by||"Libre")}</span></td><td>${esc((c.created_at||"").slice(0,16))}</td></tr>`).join("");
+  }else if(t==="ord"){
+    const d=await api("/admin/api/orders");
+    $("ord-tb").innerHTML=(d.orders||[]).map(o=>`<tr><td>#${o.id}</td><td class="mono">${esc(o.hwid)}</td><td>${esc(o.plan)}</td><td>${esc(o.phone)}</td><td><span class="pill">${esc(o.status)}</span></td></tr>`).join("");
+  }else if(t==="upd"){
+    const d=await api("/admin/api/updates");
+    $("upd-tb").innerHTML=(d.updates||[]).map(u=>`<tr><td><b>${esc(u.platform)}</b></td><td><span class="pill">${esc(u.latest_version)}</span></td><td style="font-size:12px">${esc(u.download_url)}</td><td>${esc(u.changelog)}</td></tr>`).join("");
+  }else if(t==="set"){
+    const d=await api("/admin/api/settings");const s=(d&&d.settings)||{};
+    $("set-tg").value=s.social_telegram||"";$("set-wa").value=s.social_whatsapp||"";
+  }
+}
+function drawCharts(d){
+  const line=(id,vals,col)=>{
+    const cv=$(id); if(!cv) return;
+    const r=cv.getBoundingClientRect(); if(r.width<20) return;
+    const dpr=window.devicePixelRatio||1; cv.width=r.width*dpr; cv.height=r.height*dpr;
+    const ctx=cv.getContext("2d"); ctx.scale(dpr,dpr); ctx.clearRect(0,0,r.width,r.height);
+    const maxV=Math.max(1,...vals);
+    ctx.beginPath(); ctx.strokeStyle=col; ctx.lineWidth=2.4;
+    vals.forEach((v,i)=>{ const x=i/Math.max(1,vals.length-1)*r.width, y=r.height-10-(v/maxV)*(r.height-20); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke();
+  };
+  const bars=(id,vals,col)=>{
+    const cv=$(id); if(!cv) return;
+    const r=cv.getBoundingClientRect(); if(r.width<20) return;
+    const dpr=window.devicePixelRatio||1; cv.width=r.width*dpr; cv.height=r.height*dpr;
+    const ctx=cv.getContext("2d"); ctx.scale(dpr,dpr); ctx.clearRect(0,0,r.width,r.height);
+    const maxV=Math.max(1,...vals), bw=(r.width/vals.length)*0.6, gap=(r.width/vals.length)*0.4;
+    ctx.fillStyle=col;
+    vals.forEach((v,i)=>{ const h=Math.max(4,(v/maxV)*(r.height-18)); ctx.fillRect(i*(bw+gap)+gap/2, r.height-h-4, bw, h); });
+  };
+  const u=Math.max(0.1, Number(d.usedGB||0));
+  line("cv-rt", [0,0,0,0,0,0,0,0,0,0,u*0.2,u], "#22c55e");
+  line("cv-24h", [0.1,0.3,0.15,0.4,0.25,0.5,0.3,0.2,0.35,0.45,0.3,u], "#a78bfa");
+  bars("cv-7d", [u*0.6,u*0.7,u*0.9,u*1.0,u*0.85,u*0.75,u], "#c084fc");
+  if($("rt-lbl")) $("rt-lbl").textContent = `${Number(d.usedGB||0).toFixed(2)} Go cumulé`;
+}
+async function createCfg(){
+  const r=await api("/admin/api/configs",{method:"POST",body:JSON.stringify({
+    name:$("cf-name").value, hwid:$("cf-hwid").value, plan_id:+$("cf-plan").value,
+    server_id:+$("cf-srv").value, gb:+$("cf-gb").value, days:+$("cf-days").value
+  })});
+  if(!r.ok){$("cf-out").style.color="var(--bad)";$("cf-out").textContent=r.error||"Erreur";return;}
+  $("cf-out").style.color="var(--ok)";
+  $("cf-out").textContent=`✓ Config créée : ${r.code9} (${r.name})`+(r.blob?" · Blob BLKX1 chiffré prêt":"");
+  loadTab("cfg");
+}
+async function delCfg(id){await api("/admin/api/configs/"+id,{method:"DELETE"});loadTab("cfg");}
+async function addServer(){await api("/admin/api/servers",{method:"POST",body:JSON.stringify({name:$("s-name").value,host:$("s-host").value,port:+$("s-port").value,carrier:$("s-carrier").value,sni:$("s-sni").value})});loadTab("srv");}
+async function delSrv(id){await api("/admin/api/servers/"+id,{method:"DELETE"});loadTab("srv");}
+async function addPlan(){await api("/admin/api/plans",{method:"POST",body:JSON.stringify({name:$("p-name").value,price:$("p-price").value,carrier:$("p-carrier").value,duration_days:+$("p-days").value,gb:+$("p-gb").value})});loadTab("plan");}
+async function delPlan(id){await api("/admin/api/plans/"+id,{method:"DELETE"});loadTab("plan");}
+async function genCodes(){const r=await api("/admin/api/codes",{method:"POST",body:JSON.stringify({count:+$("c-cnt").value})});$("c-out").textContent=(r.codes||[]).join("\n");loadTab("code");}
+async function saveSettings(){await api("/admin/api/settings",{method:"POST",body:JSON.stringify({social_telegram:$("set-tg").value,social_whatsapp:$("set-wa").value})});$("set-msg").textContent="Enregistré ✓";setTimeout(()=>$("set-msg").textContent="",2200);}
+setInterval(()=>{if($("t-dash").classList.contains("on") && $("app-view").style.display!=="none") loadTab("dash");},15000);
+api("/admin/api/me").then(r=>{if(r&&r.ok){$("u-name").textContent=r.username||"Devs-Dylan";$("login-view").style.display="none";$("app-view").style.display="flex";loadTab("dash");}}).catch(()=>{});
+</script>
+</body>
+</html>

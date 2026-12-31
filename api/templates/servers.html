@@ -303,8 +303,14 @@
           {% set sp = (s.protocol or 'ssh')|lower %}
           <span class="badge {{ 'b-gold' if sp != 'ssh' else '' }}">{{ sp|upper if sp != 'ssh' else ('TCP Payload' if s.mode == 'tcp' else ('TLS/SNI' if s.sni else 'SSH Auto')) }}</span>
           <br>
-          {% if s.carrier == 'orange' %}<span class="badge b-orange" style="margin-top:4px">🟠 Orange</span>
-          {% elif s.carrier == 'mtn' %}<span class="badge b-mtn" style="margin-top:4px">🟡 MTN</span>
+          {% if s.carrier == 'orange' %}
+          <span title="Orange Cameroun" style="display:inline-flex;align-items:center;margin-top:4px;border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.35)">
+            <svg width="50" height="20" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="10.5" letter-spacing="0.2">orange</text></svg>
+          </span>
+          {% elif s.carrier == 'mtn' %}
+          <span title="MTN Cameroun" style="display:inline-flex;align-items:center;margin-top:4px;border-radius:99px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.35)">
+            <svg width="44" height="20" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="10.5" letter-spacing="0.4">MTN</text></svg>
+          </span>
           {% elif s.carrier == 'camtel' %}<span class="badge b-camtel" style="margin-top:4px">🔵 Camtel</span>
           {% elif s.carrier and s.carrier != 'all' %}<span class="badge b-gold" style="margin-top:4px">🏷️ {{ s.carrier|capitalize }}</span>
           {% else %}<span class="m">🌐 Tous</span>{% endif %}

@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Forfaits VPN</h1>
+    <p class="sub" style="margin:0">Créez des offres complètes (durée J/H/M/S, quota, débit, appareils, protocoles) pour générer des comptes en 1 clic.</p>
+  </div>
+  {% if is_superadmin() %}
+  <button class="btn" onclick="tg('addplan')">+ Créer un forfait</button>
+  {% else %}
+  <span class="badge b-warn">🔒 Lecture seule</span>
+  {% endif %}
+</div>
+
+{% if is_superadmin() %}
+<div class="card {{ '' if e else 'hide' }}" id="addplan">
+  <h2>{{ 'Modifier le forfait' if e else 'Nouveau forfait' }}</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="pid" value="{{ e.id }}">{% endif %}
+    <div class="grid g4">
+      <div class="f"><label>Nom du forfait</label><input name="name" value="{{ e.name if e else '' }}" placeholder="Ex. VIP Gaming 30J" required></div>
+      <div class="f">
+        <label>Opérateur</label>
+        {% set ec = (e.carrier if (e and e.carrier) else 'all')|lower %}
+        <select name="carrier">
+          <option value="all" {{ 'selected' if ec == 'all' else '' }}>🌐 Orange & MTN</option>
+          <option value="orange" {{ 'selected' if ec == 'orange' else '' }}>🟠 Orange uniquement</option>
+          <option value="mtn" {{ 'selected' if ec == 'mtn' else '' }}>🟡 MTN uniquement</option>
+        </select>
+      </div>
+      <div class="f"><label>Prix affiché</label><input name="price" value="{{ e.price if e else '' }}" placeholder="Ex. 2000 FCFA / 5 €"></div>
+      <div class="f"><label>Couleur badge</label><input name="badge_color" type="color" value="{{ e.badge_color if e else '#00e5ff' }}" style="height:44px;padding:4px"></div>
+    </div>
+    <div class="f"><label>Description courte</label><input name="description" value="{{ e.description if e else '' }}" placeholder="Accès illimité haute vitesse + Anti-P2P"></div>
+
+    <div class="grid g4">
+      <div class="f"><label>Jours</label><input name="duration_days" type="number" min="0" value="{{ e.duration_days if e else 30 }}"></div>
+      <div class="f"><label>Heures</label><input name="duration_hours" type="number" min="0" max="23" value="{{ e.duration_hours if e else 0 }}"></div>
+      <div class="f"><label>Minutes</label><input name="duration_minutes" type="number" min="0" max="59" value="{{ e.duration_minutes if e else 0 }}"></div>
+      <div class="f"><label>Secondes</label><input name="duration_seconds" type="number" min="0" max="59" value="{{ e.duration_seconds if e else 0 }}"></div>
+    </div>
+
+    <div class="grid g4">
+      <div class="f"><label>Quota Data (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ e.gb if e else 10 }}"></div>
+      <div class="f"><label>Quota / jour (Go · 0 = global)</label><input name="daily_gb" type="number" step="0.1" min="0" value="{{ e.daily_gb if (e and e.daily_gb) else 0 }}" placeholder="Ex. 1 pour 1 Go/jr"></div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ e.down_mbps if e else 0 }}"></div>
+      <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ e.max_users if e else 1 }}"></div>
+    </div>
+
+    <div class="grid g2">
+      <div class="f">
+        <label>Serveur par défaut</label>
+        <select name="server_id">
+          <option value="">-- Au choix lors de la création --</option>
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if e and e.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Protocoles inclus</label>
+        {% set cur_p = (e.protocols if e else 'SSH,WS,TLS,UDP').split(',') %}
+        <div class="chips" style="margin:0">
+          {% for p in ['SSH','WS','TLS','UDP','SlowDNS','VLESS'] %}
+          <label style="display:inline-flex;align-items:center;gap:6px;margin:0;background:var(--card2);padding:7px 11px;border-radius:10px;border:1px solid var(--line);cursor:pointer">
+            <input type="checkbox" name="protocols" value="{{ p }}" {{ 'checked' if p in cur_p else '' }} style="width:auto;margin:0"> {{ p }}
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="f">
+      <label>🖼️ Image / Bannière du forfait (compressée automatiquement)</label>
+      <input type="hidden" name="image_b64" id="plan-img-b64">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <input type="file" accept="image/*" onchange="compressPlanImg(this)" style="max-width:300px">
+        {% if e and e.image_b64 %}
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="clear_image" value="1" style="width:auto;margin:0"> Supprimer l'image actuelle</label>
+        {% endif %}
+      </div>
+      <img id="plan-img-prev" src="{{ e.image_b64 if (e and e.image_b64) else '' }}" alt="" style="display:{{ 'block' if (e and e.image_b64) else 'none' }};margin-top:8px;max-width:260px;max-height:110px;border-radius:10px;border:1px solid var(--line);object-fit:cover">
+    </div>
+
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="block_p2p" value="1" {{ 'checked' if (not e or e.block_p2p) else '' }} style="width:auto;margin:0">
+        Bloquer Torrent / P2P sur ce forfait
+      </label>
+    </div>
+
+    <button class="btn full">{{ 'Enregistrer le forfait' if e else 'Créer le forfait' }}</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="grid g3">
+  {% for p in rows %}
+  {% set pc = (p.carrier or 'all')|lower %}
+  {% set pname = (p.name or '')|lower %}
+  {% set border_col = '#FF7900' if pc == 'orange' else ('#FFCC00' if pc == 'mtn' else (p.badge_color or '#00e5ff')) %}
+  <div class="card" style="border-top:3px solid {{ border_col }};display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden">
+    <div>
+      {% if p.image_b64 %}
+      <img src="{{ p.image_b64 }}" alt="{{ p.name }}" style="width:100%;height:115px;object-fit:cover;border-radius:10px;margin-bottom:10px;border:1px solid var(--line)">
+      {% endif %}
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <div style="width:40px;height:40px;border-radius:12px;flex-shrink:0;display:grid;place-items:center;background:{{ p.badge_color or '#00e5ff' }}22;border:1px solid {{ p.badge_color or '#00e5ff' }}55;color:{{ p.badge_color or '#00e5ff' }}">
+            {% if 'test' in pname or (p.price or '')|lower == 'gratuit' %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            {% elif p.daily_gb and p.daily_gb > 0 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/><path d="M12 7v5l3 2"/></svg>
+            {% elif (p.duration_days or 0) >= 30 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z"/><path d="M5 20h14"/></svg>
+            {% elif (p.duration_days or 0) >= 20 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 13L2 9z"/><path d="M2 9h20"/></svg>
+            {% elif (p.duration_days or 0) >= 15 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            {% elif (p.duration_days or 0) >= 10 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            {% elif (p.duration_days or 0) >= 7 %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>
+            {% else %}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            {% endif %}
+          </div>
+          <div style="min-width:0">
+            <b style="font-size:16.5px;display:block;line-height:1.2">{{ p.name }}</b>
+            {% if p.price %}<div class="m" style="color:var(--ac);font-weight:700">{{ p.price }}</div>{% endif %}
+          </div>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center">
+          {% if pc == 'mtn' %}
+          <span title="MTN Cameroun" style="display:inline-flex;align-items:center;border-radius:99px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.35)">
+            <svg width="46" height="22" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="10.5" letter-spacing="0.4">MTN</text></svg>
+          </span>
+          {% elif pc == 'orange' %}
+          <span title="Orange Cameroun" style="display:inline-flex;align-items:center;border-radius:5px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.35)">
+            <svg width="52" height="22" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="10.5" letter-spacing="0.2">orange</text></svg>
+          </span>
+          {% else %}
+          <span class="badge" style="background:rgba(56,189,248,.16);color:#7dd3fc">🌐 Tous</span>
+          {% endif %}
+          <span class="badge {{ 'b-ok' if p.enabled else 'b-bad' }}">{{ 'Actif' if p.enabled else 'Inactif' }}</span>
+        </div>
+      </div>
+      {% if p.description %}<p class="m" style="margin:0 0 12px">{{ p.description }}</p>{% endif %}
+      <div style="display:grid;gap:6px;font-size:13px;background:var(--card2);padding:12px;border-radius:12px;border:1px solid var(--line);margin-bottom:14px">
+        <div>⏱️ Durée : <b>{{ p.duration_days }}j {{ p.duration_hours }}h {{ p.duration_minutes }}m {{ p.duration_seconds }}s</b></div>
+        <div>📦 Quota : <b>{% if p.daily_gb and p.daily_gb > 0 %}{{ '%g'|format(p.daily_gb) }} Go / jour (reset minuit){% elif p.gb %}{{ '%g'|format(p.gb) }} Go{% else %}Illimité{% endif %}</b></div>
+        <div>🚀 Débit : <b>{{ ('↓ ' ~ '%g'|format(p.down_mbps) ~ ' Mbps') if p.down_mbps else '↓ Max' }} / {{ ('↑ ' ~ '%g'|format(p.up_mbps) ~ ' Mbps') if p.up_mbps else '↑ Max' }}</b></div>
+        <div>📱 Appareils : <b>{{ p.max_users }}</b> · 🖥️ <b>{{ p.srv_name or 'Libre' }}</b></div>
+        <div>🔌 Protocoles : <span class="mono" style="font-size:12px">{{ p.protocols }}</span></div>
+        <div>🛡️ Anti-P2P : <b>{{ 'Oui' if p.block_p2p else 'Non' }}</b></div>
+      </div>
+    </div>
+    <div class="act" style="justify-content:space-between">
+      <a class="btn sec" style="padding:7px 12px;font-size:12.5px" href="{{ url_for('configs', plan=p.id) }}">Utiliser</a>
+      {% if is_superadmin() %}
+      <div style="display:flex;gap:6px">
+        <a class="ib" href="{{ url_for('plans', edit=p.id) }}">Éditer</a>
+        <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ p.id }}">{{ 'Off' if p.enabled else 'On' }}</button></form>
+        <form method="post" data-confirm='Supprimer ce forfait ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ p.id }}">Suppr.</button></form>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="card empty" style="grid-column:1/-1">Aucun forfait créé pour le moment.</div>
+  {% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function compressPlanImg(inp){
+  var f = inp.files && inp.files[0];
+  if(!f) return;
+  var r = new FileReader();
+  r.onload = function(){
+    var img = new Image();
+    img.onload = function(){
+      var maxW = 560, w = img.width, h = img.height;
+      if(w > maxW){ h = Math.round(h * maxW / w); w = maxW; }
+      var cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      var b64 = cv.toDataURL('image/jpeg', 0.72);
+      document.getElementById('plan-img-b64').value = b64;
+      var prev = document.getElementById('plan-img-prev');
+      prev.src = b64; prev.style.display = 'block';
+    };
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+}
+</script>
+{% endblock %}

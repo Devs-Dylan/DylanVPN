@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Modifier le compte</h1>
+    <p class="sub" style="margin:0">Modifiez à tout moment la durée (J/H/M/S), le quota, le débit ou le serveur de <b class="mono">{{ r.code9 }}</b>.</p>
+  </div>
+  <a class="btn sec" href="{{ url_for('configs') }}">← Retour</a>
+</div>
+
+<div class="card">
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g2">
+      <div class="f"><label>Nom du client</label><input name="client" value="{{ r.client }}"></div>
+      <div class="f"><label>HWID (vide = partagé)</label><input name="hwid" value="{{ r.hwid or '' }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div class="f">
+        <label>Groupe cible (optionnel)</label>
+        <select name="group_id">
+          <option value="">-- Aucun groupe --</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if r.group_id == g.id else '' }}>👥 {{ g.name }} ({{ g.member_count }} appareil(s))</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Serveur principal</label>
+        <select name="server">
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Serveur de secours (failover auto)</label>
+        <select name="backup_server">
+          <option value="auto" {{ 'selected' if not r.backup_server_id else '' }}>⚡ Automatique (2ème meilleur serveur)</option>
+          {% for s in srv %}<option value="{{ s.id }}" {{ 'selected' if r.backup_server_id == s.id else '' }}>{{ s.name }} ({{ s.country }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Quota (Go · 0 = illimité)</label><input name="gb" type="number" step="0.1" min="0" value="{{ r.gb or 0 }}"></div>
+      <div class="f">
+        <label>Mode de quota</label>
+        <select name="quota_mode">
+          <option value="common" {{ 'selected' if r.quota_mode == 'common' }}>Quota commun (pool partagé entre tous les appareils)</option>
+          <option value="individual" {{ 'selected' if r.quota_mode != 'common' }}>Quota individuel (par appareil)</option>
+        </select>
+      </div>
+      <div class="f"><label>Max appareils</label><input name="max_users" type="number" min="1" value="{{ r.max_users or 1 }}"></div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input name="down_mbps" type="number" step="0.5" min="0" value="{{ r.down_mbps or 0 }}"></div>
+      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input name="up_mbps" type="number" step="0.5" min="0" value="{{ r.up_mbps or 0 }}"></div>
+      <div class="f">
+        <label>Onglet / Opérateur dans l'app</label>
+        {% set cur_cc = (r.carrier or '') if r.carrier is defined else '' %}
+        {% set ctabs = carrier_tabs() %}
+        <select name="carrier">
+          <option value="" {{ 'selected' if not cur_cc else '' }}>⚡ Automatique (hérite du serveur principal)</option>
+          {% for ct in ctabs %}
+          <option value="{{ ct.key }}" {{ 'selected' if cur_cc == ct.key else '' }}>{{ ct.icon }} {{ ct.label }}</option>
+          {% endfor %}
+          {% if cur_cc and not (ctabs | selectattr('key', 'equalto', cur_cc) | list) %}
+          <option value="{{ cur_cc }}" selected>🏷️ {{ cur_cc|capitalize }}</option>
+          {% endif %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Ou onglet personnalisé</label>
+        <input name="carrier_custom" placeholder="Ex. VIP, Gaming, Nexttel…">
+      </div>
+    </div>
+    {% if is_superadmin() %}
+    <div class="f">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="is_broadcast" value="1" {{ 'checked' if r.is_broadcast else '' }} style="width:auto;margin:0">
+        🎁 Config globale / Cadeau pour tous les appareils
+      </label>
+    </div>
+    {% endif %}
+
+    <div class="card" style="background:rgba(14,165,233,.08);border-color:rgba(56,189,248,.38);margin:10px 0 16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h2 style="margin:0;display:flex;align-items:center;gap:8px">
+          <span class="npv-badge"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>
+          Mode NPV Tunnel (UUID dédié VPS)
+        </h2>
+        {% if r.client_uuid %}<span class="badge b-ok">Actif</span>{% else %}<span class="badge" style="background:rgba(148,163,184,.16);color:var(--mut)">Désactivé</span>{% endif %}
+      </div>
+      {% if npv_uri %}
+      <div class="res" style="margin-bottom:10px"><span class="mono" style="font-size:11.5px;word-break:break-all">{{ npv_uri }}</span><button type="button" class="ib" data-c="{{ npv_uri }}" onclick="cp(this)">Copier vless://</button></div>
+      {% endif %}
+      <div class="f">
+        <label>🆔 ID NPV du client (pour retrouver son forfait rapidement)</label>
+        <input name="npv_id" value="{{ r.npv_id or '' }}" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace">
+      </div>
+      <div class="f" style="margin:0">
+        <label>Action NPV Tunnel</label>
+        <select name="npv_action">
+          {% if r.client_uuid %}
+          <option value="keep" selected>Conserver l'UUID NPV actuel ({{ r.client_uuid[:13] }}…)</option>
+          <option value="regen">🔁 Régénérer un nouvel UUID (coupe l'ancien lien vless://)</option>
+          <option value="disable">❌ Désactiver le Mode NPV Tunnel sur cette config</option>
+          {% else %}
+          <option value="keep" selected>Garder en mode app Devs-Vpn standard</option>
+          <option value="enable">✅ Activer le Mode NPV Tunnel (génère un UUID + lien vless://)</option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+    {% if next_page %}<input type="hidden" name="next" value="{{ next_page }}">{% endif %}
+
+    <div class="card" style="background:var(--card2);margin:10px 0 16px">
+      <h2 style="margin-bottom:8px">Durée du compte (Expiration actuelle : <span class="mono">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</span> <span class="m" style="font-size:11px">CMR</span>)</h2>
+      <p class="m" style="margin:0 0 12px">Temps restant actuel : <b>{{ rem[0] }}j {{ rem[1] }}h {{ rem[2] }}m {{ rem[3] }}s</b></p>
+      <div class="f">
+        <label>Action sur la durée</label>
+        <select name="dur_mode" id="dur_mode" onchange="document.getElementById('dur_fields').style.display=(this.value==='keep'||this.value==='unlimited')?'none':'grid'">
+          <option value="keep">Conserver la date d'expiration actuelle</option>
+          <option value="set_from_now">Définir une nouvelle durée à partir de maintenant</option>
+          <option value="add_time">Ajouter du temps à l'expiration actuelle</option>
+          <option value="unlimited">Rendre illimité (sans expiration)</option>
+        </select>
+      </div>
+      <div id="dur_fields" class="grid g4" style="display:none">
+        <div class="f"><label>Jours</label><input name="days" type="number" min="0" value="0"></div>
+        <div class="f"><label>Heures</label><input name="hours" type="number" min="0" max="23" value="0"></div>
+        <div class="f"><label>Minutes</label><input name="minutes" type="number" min="0" max="59" value="0"></div>
+        <div class="f"><label>Secondes</label><input name="seconds" type="number" min="0" max="59" value="0"></div>
+      </div>
+    </div>
+
+    <button class="btn full">Enregistrer les modifications</button>
+  </form>
+</div>
+{% endblock %}

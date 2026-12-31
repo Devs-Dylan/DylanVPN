@@ -1,6 +1,6 @@
 {
   "name": "devs-vpn",
-  "version": "1.4.0",
+  "version": "1.5.3",
   "description": "Devs-Vpn Desktop Client for Windows",
   "main": "main.js",
   "author": "Devs-Dylan <yomec774@gmail.com>",
@@ -13,6 +13,12 @@
     "appId": "com.devsdylan.devsvpn",
     "productName": "Devs-Vpn",
     "files": ["**/*", "!*.exe"],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin"
+      }
+    ],
     "win": {
       "target": [
         "nsis",

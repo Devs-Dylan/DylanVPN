@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Administrateurs · {{ BRAND_NAME }}{% endblock %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px">
+  <div>
+    <h1>Administrateurs</h1>
+    <p class="sub" style="margin:0">Créez plusieurs comptes admin. Désactiver un admin suspend automatiquement toutes les configurations qu'il a créées (et les réactive si vous le réactivez).</p>
+  </div>
+  <span class="badge b-ok">Super Admin : {{ ADMIN_USER }}</span>
+</div>
+
+<div class="card">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px">
+    <h2 style="margin:0">Lien de connexion Admin</h2>
+    <div class="res" style="padding:7px 12px"><span class="mono" style="font-size:13px">{{ login_url }}</span><button type="button" class="ib" data-c="{{ login_url }}" onclick="cp(this)">Copier</button></div>
+  </div>
+  <p class="m" style="margin:0">Vos admins secondaires se connectent sur la même page <b>/login</b> que vous, avec leurs propres identifiants.</p>
+</div>
+
+<div class="card">
+  <h2>{{ 'Modifier l\'admin : ' ~ e.username if e else 'Créer un nouveau compte admin' }}</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="aid" value="{{ e.id }}">{% endif %}
+    <div class="grid g3">
+      <div class="f">
+        <label>Identifiant (login)</label>
+        <input name="username" value="{{ e.username if e else '' }}" placeholder="ex. admin_paul" {{ 'readonly style=opacity:.7' if e else 'required' }}>
+      </div>
+      <div class="f">
+        <label>Nom affiché</label>
+        <input name="display_name" value="{{ e.display_name if e else '' }}" placeholder="Ex. Paul Martin">
+      </div>
+      <div class="f">
+        <label>Mot de passe {{ '(laisser vide pour garder)' if e else '' }}</label>
+        <input name="password" type="password" placeholder="Min. 4 caractères" {{ '' if e else 'required' }}>
+      </div>
+    </div>
+    <div class="grid g3">
+      <div class="f">
+        <label>Catégorie d'admin</label>
+        <select name="admin_cat" id="adm-cat" onchange="document.getElementById('adm-qwrap').style.display=this.value==='B'?'block':'none'">
+          <option value="A" {{ 'selected' if not e or (e.admin_cat or 'A')=='A' else '' }}>Catégorie A — Illimité</option>
+          <option value="B" {{ 'selected' if e and (e.admin_cat or 'A')=='B' else '' }}>Catégorie B — Quota Go limité</option>
+        </select>
+      </div>
+      <div class="f" id="adm-qwrap" style="display:{{ 'block' if e and (e.admin_cat or 'A')=='B' else 'none' }}">
+        <label>Quota Go autorisé (Cat. B)</label>
+        <input name="quota_gb" type="number" step="0.5" min="0" value="{{ '%g'|format(e.quota_gb or 0) if e else '100' }}" placeholder="Ex. 100">
+        {% if e and (e.admin_cat or 'A')=='B' %}<div class="m" style="margin-top:4px">Déjà utilisé : <b>{{ '%.1f'|format(e.used_gb or 0) }} Go</b></div>{% endif %}
+      </div>
+      <div class="f">
+        <label>Note interne (optionnel)</label>
+        <input name="note" value="{{ e.note if e else '' }}" placeholder="Ex. Support technique, équipe Douala...">
+      </div>
+    </div>
+    {% if global_srvs %}
+    <div class="f">
+      <label>Serveurs globaux autorisés (les seuls qu'il pourra voir et utiliser, en plus des siens)</label>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+        {% for gs in global_srvs %}
+        <label style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-size:12.5px;margin:0">
+          <input type="checkbox" name="allowed_sids" value="{{ gs.id }}" {{ 'checked' if gs.id in edit_allowed else '' }} style="width:auto;margin:0;accent-color:var(--ac)">
+          <span><b>{{ gs.name }}</b> <span class="m">(VPS #{{ gs.vps_id or 1 }} · {{ gs.country }}{% if gs.protocol %} · {{ gs.protocol|upper }}{% endif %})</span></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn">{{ 'Enregistrer les modifications' if e else '+ Créer le compte admin' }}</button>
+      {% if e %}<a class="btn sec" href="{{ url_for('admins_mgmt') }}">Annuler</a>{% endif %}
+    </div>
+  </form>
+  {% if err %}<p class="err" style="margin-top:10px">{{ err }}</p>{% endif %}
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div style="overflow-x:auto">
+    <table>
+      <thead>
+        <tr>
+          <th>Administrateur</th>
+          <th>Note</th>
+          <th>Dernière connexion</th>
+          <th>État</th>
+          <th style="text-align:right">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            <b>{{ ADMIN_USER }}</b>
+            <div class="m mono">Propriétaire · accès complet</div>
+          </td>
+          <td class="m">Compte principal (.env)</td>
+          <td class="m mono">—</td>
+          <td><span class="badge b-ok">Super Admin</span></td>
+          <td style="text-align:right"><span class="m">Protégé</span></td>
+        </tr>
+        {% for r in rows %}
+        <tr>
+          <td>
+            <b>{{ r.display_name or r.username }}</b>
+            <div class="m mono">@{{ r.username }} · créé le {{ (r.created|cmr) if r.created else '—' }}</div>
+          </td>
+          <td class="m">
+            {% if (r.admin_cat or 'A') == 'B' %}
+              <span class="badge b-gold" style="margin-right:4px">Cat. B</span>
+              <span style="color:var(--fg)"><b>{{ '%.1f'|format(r.used_gb or 0) }}</b> / {{ '%g'|format(r.quota_gb or 0) }} Go</span>
+              <span class="m">({{ '%.1f'|format((r.quota_gb or 0) - (r.used_gb or 0)) }} Go restants)</span>
+            {% else %}
+              <span class="badge b-ok" style="margin-right:4px">Cat. A</span>
+              <span class="m">Illimité</span>
+            {% endif %}
+            {% if r.note %}<div class="m" style="margin-top:2px">{{ r.note }}</div>{% endif %}
+            <div class="m" style="color:var(--ac);margin-top:2px">🖥️ {{ srv_counts.get(r.id, 0) }} serveur(s) global(aux) · 🔑 {{ cfg_counts.get(r.id, 0) }} config(s)</div>
+          </td>
+          <td class="m mono">{{ r.last_login or 'Jamais' }}</td>
+          <td><span class="badge {{ 'b-ok' if r.enabled else 'b-bad' }}">{{ 'Actif' if r.enabled else 'Désactivé' }}</span></td>
+          <td style="text-align:right">
+            <div class="act" style="justify-content:flex-end">
+              <form method="post" action="{{ url_for('admins_view', aid=r.id) }}" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(0,229,255,.4);color:var(--ac)" title="Basculer sur l'espace de cet admin">👁 Voir son espace</button></form>
+              <a class="ib" href="{{ url_for('admins_mgmt', edit=r.id) }}">Modifier</a>
+              <form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" name="tog" value="{{ r.id }}">{{ 'Désactiver' if r.enabled else 'Activer' }}</button></form>
+              <form method="post" style="margin:0" data-confirm="Supprimer définitivement cet administrateur ?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib red" name="del" value="{{ r.id }}">Supprimer</button></form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty">Aucun administrateur secondaire créé pour le moment.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+  <div>
+    <h1>Codes serveur</h1>
+    <p class="sub" style="margin:0">Choisissez un forfait ou personnalisez durée (J/H/M/S), débit, quota et quantité.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" data-confirm='Supprimer tous les comptes expirés ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="clean_expired" value="1">Nettoyer expirés</button></form>
+    <form method="post" data-confirm='Réinitialiser le trafic de TOUS les comptes à 0 ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sec" name="reset_all" value="1">Reset tous</button></form>
+    <a class="btn sec" href="{{ url_for('export_configs_csv') }}">Export CSV</a>
+    <button class="btn" onclick="openNewCfgBox()">+ Générer un code</button>
+  </div>
+</div>
+
+<div class="card {{ '' if (new or err or request.args.get('plan') or request.args.get('hwid') or request.args.get('group') or request.args.get('new')) else 'hide' }}" id="addbox">
+  <h2>Nouveau(x) code(s) client</h2>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="grid g2">
+      <div class="f">
+        <label>Choisir un forfait (pré-remplissage auto)</label>
+        <select name="plan_id" id="plan_sel" onchange="applyPlan(this)">
+          <option value="">-- Configuration manuelle --</option>
+          {% for p in plans %}
+          <option value="{{ p.id }}"
+            data-d="{{ p.duration_days }}" data-h="{{ p.duration_hours }}" data-m="{{ p.duration_minutes }}" data-s="{{ p.duration_seconds }}"
+            data-gb="{{ p.gb }}" data-down="{{ p.down_mbps }}" data-up="{{ p.up_mbps }}" data-u="{{ p.max_users }}" data-srv="{{ p.server_id or '' }}"
+            {{ 'selected' if request.args.get('plan') == (p.id|string) else '' }}>
+            {{ p.name }} ({{ p.duration_days }}j {{ p.duration_hours }}h {{ p.duration_minutes }}m {{ p.duration_seconds }}s · {{ '%g'|format(p.gb) ~ ' Go' if p.gb else 'Illimité' }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Quantité à générer (1 à 20)</label><input name="qty" type="number" min="1" max="20" value="1"></div>
+      <div class="f"><label>Nom du client (optionnel)</label><input name="client" placeholder="Ex. Client VIP"></div>
+      <div class="f"><label>HWID (optionnel)</label><input name="hwid" value="{{ request.args.get('hwid', '') }}" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div class="f"><label>🆔 ID NPV du client (optionnel · mode NPV)</label><input name="npv_id" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace"></div>
+      <div class="f">
+        <label>Ou assigner à un Groupe (optionnel)</label>
+        <select name="group_id">
+          <option value="">-- Aucun groupe --</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if request.args.get('group') == (g.id|string) else '' }}>👥 {{ g.name }} ({{ g.member_count }} appareil(s))</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f"><label>Max appareils (si sans HWID/Groupe)</label><input id="in-users" name="users" type="number" min="1" value="1"></div>
+      <div class="f">
+        <label>Serveur principal</label>
+        <select id="in-srv" name="server" onchange="loadCfgRelays(true)">
+          <option value="auto">⚡ Automatique (Meilleur serveur #1)</option>
+          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% else %}<option value="">Aucun serveur actif</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Serveur de secours (failover auto côté client)</label>
+        <select id="in-bsrv" name="backup_server">
+          <option value="auto">⚡ Automatique (2ème meilleur serveur)</option>
+          {% for s in srv %}<option value="{{ s.id }}">{{ s.name }} ({{ s.country }}){% if s.last_ok and (s.last_ms or 9999) < 9000 %} · {{ '%.0f'|format(s.last_ms) }} ms{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Onglet / Opérateur dans l'app (MTN, Orange…)</label>
+        <select name="carrier">
+          <option value="">⚡ Automatique (hérite du serveur principal)</option>
+          {% for ct in carrier_tabs() %}
+          <option value="{{ ct.key }}">{{ ct.icon }} {{ ct.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="f">
+        <label>Ou onglet personnalisé (optionnel)</label>
+        <input name="carrier_custom" placeholder="Ex. VIP, Gaming, Nexttel…">
+      </div>
+    </div>
+
+    <div class="grid g4">
+      <div class="f"><label>Quota (Go · 0 = illimité)</label><input id="in-gb" name="gb" type="number" step="0.1" min="0" value="10"></div>
+      <div class="f">
+        <label>Mode de quota (multi-appareils)</label>
+        <select name="quota_mode">
+          <option value="common">Quota commun (pool partagé : ex. 50 Go déduits pour tout le groupe)</option>
+          <option value="individual" selected>Quota individuel (chacun reçoit ce quota)</option>
+          <option value="split">Diviser également entre les membres (individuel)</option>
+        </select>
+      </div>
+      <div class="f"><label>Débit Download (Mbps · 0 = max)</label><input id="in-down" name="down_mbps" type="number" step="0.5" min="0" value="0"></div>
+      <div class="f"><label>Débit Upload (Mbps · 0 = max)</label><input id="in-up" name="up_mbps" type="number" step="0.5" min="0" value="0"></div>
+    </div>
+
+    <div class="grid g4">
+      <div class="f"><label>Jours</label><input id="in-days" name="days" type="number" min="0" value="30"></div>
+      <div class="f"><label>Heures</label><input id="in-hours" name="hours" type="number" min="0" max="23" value="0"></div>
+      <div class="f"><label>Minutes</label><input id="in-mins" name="minutes" type="number" min="0" max="59" value="0"></div>
+      <div class="f"><label>Secondes</label><input id="in-secs" name="seconds" type="number" min="0" max="59" value="0"></div>
+    </div>
+
+    <div class="f" style="padding:10px 12px;border-radius:12px;background:rgba(139,92,246,.08);border:1px solid rgba(167,139,250,.32)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <label style="margin:0;color:var(--ac)">🏆 Relai optimal (testé automatiquement à la création)</label>
+        <button type="button" class="ib" id="cfg-rk-btn" style="padding:3px 9px;font-size:11.5px" onclick="loadCfgRelays(true)">🔄 Retester les relais</button>
+      </div>
+      <select name="relay_host" id="cfg-relay-sel">
+        <option value="">⚡ Automatique (Meilleur relai #1)</option>
+      </select>
+      <div class="m" id="cfg-rk-hint" style="margin-top:5px;font-size:12px">Le panel teste vos relais en direct dès que vous ouvrez ce formulaire et propose le meilleur.</div>
+    </div>
+
+    <div class="f" style="display:flex;flex-direction:column;gap:8px">
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+        <input type="checkbox" name="include_mtn" value="1" checked style="width:auto;margin:0;accent-color:#facc15">
+        🟡 Inclure automatiquement le fichier Bonus MTN 1 Go (DevsVpn-MTN1) avec ce forfait
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+        <input type="checkbox" name="npv_mode" value="1" style="width:auto;margin:0;accent-color:var(--ac)">
+        📱 Mode NPV Tunnel (génère un UUID unique + lien <span class="mono">vless://</span> contrôlé automatiquement par le VPS)
+      </label>
+      {% if is_superadmin() %}
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+        <input type="checkbox" name="is_broadcast" value="1" style="width:auto;margin:0">
+        🎁 Config globale / Cadeau pour tous (se synchronise automatiquement chez tous les utilisateurs)
+      </label>
+      {% endif %}
+    </div>
+    <div class="f"><label>Fichier .npvs (optionnel)</label><input name="npvs" type="file" accept=".npvs"></div>
+    <button class="btn full">Générer le(s) code(s)</button>
+  </form>
+  {% if err %}<p class="err">{{ err }}</p>{% endif %}
+  {% if new or new_vless %}
+  <div id="cfg-gen-res" style="margin-top:16px">
+  {% if new_vless_list and new_vless_list|length > 1 %}
+  <div style="margin-bottom:12px;padding:12px;border-radius:12px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.4)">
+    <p class="m" style="margin:0 0 8px;color:#7dd3fc"><b>📱 {{ new_vless_list|length }} liens NPV Tunnel (<span class="mono">vless://</span>) générés :</b></p>
+    {% for v_lbl, v_u in new_vless_list %}
+    <div class="res" style="margin-bottom:6px"><span class="mono" style="font-size:11.5px;word-break:break-all"><b>{{ v_lbl }}</b> : {{ v_u }}</span><button type="button" class="ib" data-c="{{ v_u }}" onclick="cp(this)">Copier vless://</button></div>
+    {% endfor %}
+  </div>
+  {% elif new_vless %}
+  <div style="margin-bottom:12px;padding:12px;border-radius:12px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.4)">
+    <p class="m" style="margin:0 0 6px;color:#7dd3fc"><b>📱 Lien NPV Tunnel (<span class="mono">vless://</span> — UUID dédié contrôlé par le VPS) :</b></p>
+    <div class="res"><span class="mono" style="font-size:12px;word-break:break-all">{{ new_vless }}</span><button type="button" class="ib" style="background:rgba(14,165,233,.25);border-color:#38bdf8;color:#fff" data-c="{{ new_vless }}" onclick="cp(this)">Copier vless://</button></div>
+  </div>
+  {% endif %}
+  {% if new %}
+  <p class="m" style="margin:12px 0 6px">Code généré :</p>
+  <div class="res"><span class="mono" style="font-size:18px">{{ new|fcode }}</span><button type="button" class="ib" data-c="{{ new }}" onclick="cp(this)">Copier</button></div>
+  <p class="m" style="margin:12px 0 6px">Portail client :</p>
+  <div class="res"><span class="mono">{{ newlink }}</span><button type="button" class="ib" data-c="{{ newlink }}" onclick="cp(this)">Copier</button></div>
+  {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un client, ID NPV, code, forfait ou HWID…"></div>
+<div class="chips">
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Actifs</button>
+  <button class="chip" data-f="online" onclick="chip(this,'online')">En ligne</button>
+  <button class="chip" data-f="pause" onclick="chip(this,'pause')">En pause</button>
+  <button class="chip" data-f="quota" onclick="chip(this,'quota')">Quota atteint</button>
+  <button class="chip" data-f="expire" onclick="chip(this,'expire')">Expirés</button>
+  <button class="chip" data-f="revoque" onclick="chip(this,'revoque')">Révoqués</button>
+</div>
+
+<form method="post" id="bulk-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div id="bulk-bar" class="bulk-bar">
+    <span class="m"><b id="bulk-cnt">0</b> code(s) sélectionné(s)</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ib" name="bulk_action" value="extend30">+30 jours</button>
+      <button class="ib" name="bulk_action" value="pause">Pause / Play</button>
+      <button class="ib red" name="bulk_action" value="revoke" data-confirm='Révoquer les codes sélectionnés ?'>Révoquer</button>
+      <button class="ib red" name="bulk_action" value="delete" data-confirm='Supprimer définitivement les codes sélectionnés ?'>Supprimer</button>
+    </div>
+  </div>
+</form>
+
+<div class="card" style="padding:0;overflow:visible">
+  <table>
+    <thead><tr><th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'row-chk')" style="width:auto;margin:0"></th><th>Client / Forfait</th><th>HWID</th><th>Conso / Débit</th><th>Expiration</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      {% set raw_st = cstatus(r) %}
+      {% set is_multi_indiv_row = (r.quota_mode == 'individual') and (r.group_id or (r.max_users or 1) > 1 or r.is_broadcast) %}
+      {% set st = 'quota' if (raw_st == 'actif' and not is_multi_indiv_row and (r.gb or 0) > 0 and (r.used or 0) >= (r.gb * 1073741824)) else raw_st %}
+      <tr data-st="{{ st }}" data-on="{{ 1 if (r.online_ts or 0) > nowts else 0 }}">
+        <td><input type="checkbox" class="row-chk" name="ids" value="{{ r.id }}" form="bulk-form" onchange="syncBulk('row-chk')" style="width:auto;margin:0"></td>
+        <td>
+          <b>{{ r.client or 'Client' }}</b>
+          {% if r.share_alert %}<a href="{{ url_for('npv_users') }}" class="badge b-bad" style="padding:1px 7px;font-size:10.5px;margin-left:5px;text-decoration:none" title="Partage multi-IP détecté — cliquez pour régénérer l'UUID">⚠️ Partage détecté</a>{% endif %}
+          {% if r.client_uuid %}<span class="npv-badge" style="margin-left:5px" title="UUID NPV dédié : {{ r.client_uuid }}"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>{% endif %}
+          {% if is_superadmin() and r.owner_admin_user %}<span class="badge {{ 'b-bad' if r.owner_admin_disabled else 'b-gold' }}" style="padding:1px 7px;font-size:10.5px;margin-left:4px" title="Créé par l'administrateur @{{ r.owner_admin_user }}">🛡️ @{{ r.owner_admin_user }}</span>{% endif %}
+          {% if r.is_broadcast %}<span class="badge b-gold" style="padding:1px 8px;font-size:11px">🎁 Pour tous</span>{% endif %}
+          {% if r.plan_name %}<span class="pill" style="margin-left:4px">{{ r.plan_name }}</span>{% endif %}
+          {% if r.effective_carrier == 'orange' %}<span class="badge b-orange" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟠 Orange</span>
+          {% elif r.effective_carrier == 'mtn' %}<span class="badge b-mtn" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🟡 MTN</span>
+          {% elif r.effective_carrier == 'camtel' %}<span class="badge b-camtel" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🔵 Camtel</span>
+          {% elif r.effective_carrier %}<span class="badge b-gold" style="padding:1px 7px;font-size:10.5px;margin-left:4px">🏷️ {{ r.effective_carrier|capitalize }}</span>{% endif %}
+          {% if (r.online_ts or 0) > nowts %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">En ligne</span>{% endif %}
+          <br><span class="m mono">{{ r.code9|fcode if r.code9 else '' }}</span> · <span class="m">{{ r.server_name }}{% if r.resolved_backup_name %} <span title="Serveur de secours embarqué">+ {{ r.resolved_backup_name }}</span>{% endif %}</span>
+          {% if r.npv_id %}<br><a href="{{ url_for('hwid_lookup', hw_param=r.npv_id) }}" class="m mono" style="color:#7dd3fc;text-decoration:none;font-size:11.5px" title="Voir les forfaits de cet ID NPV">🆔 {{ r.npv_id }}</a>{% endif %}
+          <br><a href="#" onclick="return so({{ r.id }})" class="m" style="color:var(--ac);text-decoration:none">● {{ r.non }} connecté(s)</a>
+        </td>
+        <td class="m mono">
+          {% if r.group_name %}<span class="pill" style="background:rgba(108,92,231,.25);color:#c4b5fd">👥 {{ r.group_name }}</span>{% elif r.hwid %}<a href="{{ url_for('hwid_lookup', hw_param=r.hwid) }}" style="color:#7dd3fc;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,.5)" title="Voir les forfaits actifs de cet appareil">📱 {{ r.hwid }}</a>{% else %}Partagé ({{ r.nusers }}/{{ r.max_users or 1 }}){% endif %}
+          {% if r.hwid and not r.client_uuid %}
+            {% if r.delivered_at %}<br><span class="pill" style="background:rgba(16,185,129,.18);color:#6ee7b7;font-size:10px" title="Reçue le {{ r.delivered_at|cmr }}">✅ Reçue</span>{% else %}<br><span class="pill" style="background:rgba(245,158,11,.18);color:#fcd34d;font-size:10px" title="En attente de confirmation par l'app">⏳ En attente</span>{% endif %}
+          {% endif %}
+          {% if (r.max_users or 1) > 1 or r.is_broadcast or r.group_id %}
+          <br><span class="pill" style="font-size:10px">{{ 'Individuel' if r.quota_mode == 'individual' else 'Commun' }}</span>
+          {% endif %}
+        </td>
+        <td>
+          {% set is_multi_indiv = (r.quota_mode == 'individual') and (r.group_id or (r.max_users or 1) > 1 or r.is_broadcast) %}
+          {% if is_multi_indiv %}
+          <span><b>{{ '%g'|format(r.gb) ~ ' Go / app.' if r.gb else 'Illimité' }}</b></span>
+          <div class="m">Cumul groupe : {{ (r.used or 0)|fmt }}</div>
+          {% else %}
+          <span>{{ (r.used or 0)|fmt }}{% if r.gb %} / {{ '%g'|format(r.gb) }} Go{% else %} · Illimité{% endif %}</span>
+          {% if r.gb %}{% set u_pct = [100*(r.used or 0)/(r.gb*1073741824),100]|min %}<div class="bar"><i style="width:{{ 2 if ((r.used or 0) > 0 and u_pct < 2) else u_pct }}%"></i></div>{% endif %}
+          {% endif %}
+          {% if r.down_mbps or r.up_mbps %}<div class="m">↓ {{ '%g'|format(r.down_mbps or 0) }} / ↑ {{ '%g'|format(r.up_mbps or 0) }} Mbps</div>{% endif %}
+        </td>
+        <td class="mono" style="font-size:12.5px">{{ (r.expires|cmr) if r.expires else 'Illimitée' }}</td>
+        <td><span class="badge {{ {'actif':'b-ok','quota':'b-bad','expire':'b-warn','pause':'b-gold','revoque':'b-bad','admin_off':'b-bad','srvdel':'b-bad'}.get(st,'b-bad') }}">{{ {'actif':'Actif','quota':'Quota atteint','expire':'Config expirée','pause':'En pause','revoque':'Révoqué','admin_off':'Admin désactivé','srvdel':'Supprimé'}.get(st, st) }}</span></td>
+        <td style="text-align:right">
+          <div class="act" style="justify-content:flex-end">
+            {% if r.npv_vless_uri %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ r.npv_vless_uri }}" onclick="cp(this)" title="Copier le lien vless:// NPV Tunnel">vless://</button>
+            {% elif r.is_vless_srv and st not in ('revoque','srvdel') %}<form method="post" style="margin:0"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ib" style="border-color:rgba(56,189,248,.48);color:#7dd3fc" name="enable_npv" value="{{ r.id }}" title="Activer NPV Tunnel (vless://) sur cette config">📱 +NPV</button></form>{% endif %}
+            {% if r.code9 %}<button type="button" class="ib" data-c="{{ r.code9 }}" onclick="cp(this)" title="Copier le code d'activation">Code</button>{% endif %}
+            {% if r.link_token %}<button type="button" class="ib" style="border-color:rgba(167,139,250,.48);color:var(--ac)" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)" title="Copier le lien portail client">🔗 Portail</button>{% endif %}
+            {% if r.code9 %}<button type="button" class="ib" onclick="showQR('{{ r.code9 }}', '{{ base }}sub/{{ r.link_token }}')" title="QR Code & Abonnement">QR</button>{% endif %}
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                {% if r.link_token %}<button type="button" data-c="{{ base }}c/{{ r.link_token }}" onclick="cp(this)">🔗 Copier lien portail</button>{% endif %}
+                {% if r.devsvpn_uri %}<button type="button" data-c="{{ r.devsvpn_uri }}" onclick="cp(this)">🔐 Copier URI devsvpn://</button>{% endif %}
+                {% if r.devsvpn_uri %}<a href="{{ url_for('export_devsvpn_file', cid=r.id) }}">⬇️ Télécharger .devsvpn</a>{% endif %}
+                <div class="dd-sep"></div>
+                <a href="{{ url_for('edit_config', cid=r.id) }}">✏️ Éditer (durée / quota)</a>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="clone" value="{{ r.id }}">📄 Dupliquer</button></form>
+                {% if st not in ('revoque','srvdel') %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="gbv"><button type="button" name="addgb" value="{{ r.id }}" onclick="openFormPrompt(this,'gbv','Ajouter des Go','Go à ajouter (ex: 5)','5','number')">➕ Ajouter des Go</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="ext" value="{{ r.id }}">📅 Prolonger +30 jours</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="reset" value="{{ r.id }}">🔄 Reset trafic à 0</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="pau" value="{{ r.id }}">{{ '▶️ Reprendre' if r.state=='pause' else '⏸️ Mettre en pause' }}</button></form>
+                <div class="dd-sep"></div>
+                <form method="post" data-confirm='Révoquer ce code ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="rev" value="{{ r.id }}">🚫 Révoquer</button></form>
+                {% endif %}
+                <form method="post" data-confirm='Supprimer définitivement ce client ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="red" name="del" value="{{ r.id }}">🗑️ Supprimer</button></form>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="empty">Aucun code pour le moment.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="qrm" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:65;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:380px;width:100%;text-align:center;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">QR Code & Abonnement</h2>
+      <button type="button" class="ib" onclick="document.getElementById('qrm').style.display='none'">✕</button>
+    </div>
+    <img id="qrimg" src="" alt="QR Code" style="width:210px;height:210px;border-radius:14px;background:#fff;padding:10px;margin:0 auto 12px;display:block">
+    <div class="res" style="margin-bottom:10px"><span class="mono" id="qrc" style="font-size:14px"></span><button type="button" class="ib" id="qrcb" onclick="cp(this)">Code</button></div>
+    <div class="res"><span class="mono" id="qrs" style="font-size:12px"></span><button type="button" class="ib" id="qrsb" onclick="cp(this)">Sub</button></div>
+  </div>
+</div>
+
+<div id="dm" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:60;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:460px;width:100%;max-height:80vh;overflow:auto;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0">Appareils connectés</h2>
+      <button type="button" class="ib" onclick="document.getElementById('dm').style.display='none'">✕</button>
+    </div>
+    <div id="db" style="margin-top:14px"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function applyPlan(sel){
+  var o = sel.options[sel.selectedIndex];
+  if(!o || !o.value) return;
+  document.getElementById('in-days').value = o.dataset.d || 0;
+  document.getElementById('in-hours').value = o.dataset.h || 0;
+  document.getElementById('in-mins').value = o.dataset.m || 0;
+  document.getElementById('in-secs').value = o.dataset.s || 0;
+  document.getElementById('in-gb').value = o.dataset.gb || 0;
+  document.getElementById('in-down').value = o.dataset.down || 0;
+  document.getElementById('in-up').value = o.dataset.up || 0;
+  document.getElementById('in-users').value = o.dataset.u || 1;
+  if(o.dataset.srv){ document.getElementById('in-srv').value = o.dataset.srv; }
+  toast('Forfait appliqué');
+}
+(function(){var sel=document.getElementById('plan_sel'); if(sel && sel.value) applyPlan(sel);})();
+function showQR(code, subUrl){
+  document.getElementById('qrc').textContent = code;
+  document.getElementById('qrcb').dataset.c = code;
+  document.getElementById('qrs').textContent = subUrl;
+  document.getElementById('qrsb').dataset.c = subUrl;
+  document.getElementById('qrimg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=' + encodeURIComponent(code);
+  document.getElementById('qrm').style.display = 'flex';
+}
+function devAct(action, hwid, cid){
+  fetch('/devices/action', {
+    method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:action, hwid:hwid, cid:cid})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){ toast('Action effectuée : ' + action); so(cid); }
+  });
+}
+function so(id){
+  var m=document.getElementById('dm'), b=document.getElementById('db');
+  b.textContent='Chargement…'; m.style.display='flex';
+  fetch('/configs/'+id+'/connectes',{credentials:'same-origin'})
+    .then(function(r){return r.json()})
+    .then(function(l){
+      b.innerHTML='';
+      if(!l.length){b.textContent='Aucun appareil enregistré.';return}
+      l.forEach(function(x){
+        var d=document.createElement('div');
+        d.style.cssText='padding:10px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px';
+        var locTxt = (x.city || x.country) ? (' · ' + (x.flag || '🌐') + ' ' + (x.city ? x.city + (x.country ? ', ' + x.country : '') : x.country)) : '';
+        var ipTxt = x.ip ? (' · ' + x.ip) : '';
+        d.innerHTML='<div><b>'+(x.model||'Appareil inconnu')+'</b> <span style="color:'+(x.online?'var(--ok)':'var(--mut)')+'">· '+(x.online?'En ligne':'Hors ligne')+'</span><div class="m mono"><a href="/hwid/'+encodeURIComponent(x.hwid)+'" style="color:#7dd3fc;text-decoration:none">'+x.hwid+'</a>'+locTxt+ipTxt+' · vu '+x.last+'</div></div>'
+          +'<div class="act"><button type="button" class="ib" onclick="devAct(\'kick\',\''+x.hwid+'\','+id+')">Kick</button>'
+          +'<button type="button" class="ib" onclick="devAct(\'unshare\',\''+x.hwid+'\','+id+')">Retirer</button>'
+          +'<button type="button" class="ib red" onclick="devAct(\'ban\',\''+x.hwid+'\','+id+')">Ban</button></div>';
+        b.appendChild(d);
+      });
+    }).catch(function(){b.textContent='Erreur de chargement.'});
+  return false;
+}
+function loadCfgRelays(fresh){
+  var sel = document.getElementById('cfg-relay-sel');
+  var hint = document.getElementById('cfg-rk-hint');
+  var btn = document.getElementById('cfg-rk-btn');
+  var srvEl = document.getElementById('in-srv');
+  if(!sel) return;
+  var sv = srvEl ? srvEl.value : '';
+  var sid = (sv && sv !== 'auto') ? sv : '';
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Test…'; }
+  if(hint){ hint.style.color = 'var(--mut)'; hint.textContent = '⚡ Test en direct de tous les relais en cours…'; }
+  var q = '?fresh=' + (fresh ? '1' : '0') + (sid ? '&server_id=' + encodeURIComponent(sid) : '');
+  fetch('/api/relays/rank' + q, {credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      var list = (d && d.relays) || [];
+      sel.innerHTML = '';
+      if(!list.length){
+        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '⚡ Automatique (Relai par défaut)';
+        sel.appendChild(o0);
+        if(hint) hint.textContent = 'Aucun relai VLESS à classer pour ce serveur.';
+        return;
+      }
+      list.forEach(function(x, i){
+        var o = document.createElement('option');
+        o.value = x.host;
+        var med = i === 0 && x.ok ? '🥇 ' : (i === 1 && x.ok ? '🥈 ' : (i === 2 && x.ok ? '🥉 ' : (x.ok ? '#' + (i+1) + ' ' : '🔴 ')));
+        var stat = x.ok ? (Math.round(x.ms) + ' ms' + (x.active !== null && x.active !== undefined ? ' · ' + x.active + ' actif(s)' : '') + (x.engine ? ' · ' + x.engine : '')) : 'HS / Timeout';
+        o.textContent = med + x.host + ' (' + stat + ')';
+        if(i === 0 && x.ok) o.selected = true;
+        sel.appendChild(o);
+      });
+      if(d.best_info && d.best_info.ok && hint){
+        hint.style.color = 'var(--ok)';
+        hint.textContent = '✅ Meilleur relai proposé : ' + d.best + ' (' + Math.round(d.best_info.ms) + ' ms'
+          + (d.best_info.active !== null && d.best_info.active !== undefined ? ' · ' + d.best_info.active + ' actif(s)' : '') + ')';
+      } else if(hint){
+        hint.style.color = 'var(--warn)';
+        hint.textContent = '⚠️ Aucun relai joignable — vérifiez vos relais dans Serveurs VPN.';
+      }
+    })
+    .catch(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '🔄 Retester les relais'; }
+      if(hint){ hint.style.color = 'var(--bad)'; hint.textContent = 'Erreur de test des relais.'; }
+    });
+}
+function openNewCfgBox(){
+  tg('addbox');
+  var box = document.getElementById('addbox');
+  if(box && !box.classList.contains('hide')) loadCfgRelays(true);
+}
+(function(){
+  var box = document.getElementById('addbox');
+  if(box && !box.classList.contains('hide')) loadCfgRelays(true);
+  var gr = document.getElementById('cfg-gen-res');
+  if(gr) gr.scrollIntoView({behavior:'smooth', block:'center'});
+})();
+</script>
+{% endblock %}

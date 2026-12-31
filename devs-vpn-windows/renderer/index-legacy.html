@@ -1,0 +1,1842 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Devs-Vpn · Windows</title>
+  <style>
+    :root {
+      --bg: #060911;
+      --side: #0b101d;
+      --card: rgba(16, 23, 40, 0.92);
+      --card2: #151f36;
+      --line: rgba(148, 163, 184, 0.14);
+      --ac: #00e5ff;
+      --ac2: #6c5ce7;
+      --txt: #f1f5f9;
+      --mut: #94a3b8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --bad: #f43f5e;
+    }
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      color: var(--txt);
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(800px 420px at 80% -10%, rgba(0,229,255,.10), transparent 60%), var(--bg);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+    }
+    .side {
+      width: 315px;
+      background: var(--side);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--ac), var(--ac2));
+      color: #041018; font-weight: 900; font-size: 15px;
+      display: grid; place-items: center;
+      box-shadow: 0 0 20px rgba(0,229,255,.25);
+      flex-shrink: 0;
+    }
+    .hwid-box {
+      background: var(--card2); border: 1px solid var(--line);
+      border-radius: 12px; padding: 10px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; user-select: text; }
+    .redeem { display: flex; gap: 6px; }
+    input {
+      flex: 1; min-width: 0; padding: 9px 11px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--card2); color: var(--txt);
+      outline: none; font-size: 12.5px;
+    }
+    input:focus { border-color: var(--ac); }
+    .btn {
+      padding: 9px 13px; border: 0; border-radius: 10px;
+      background: linear-gradient(90deg, var(--ac), var(--ac2));
+      color: #fff; font-weight: 700; cursor: pointer; font-size: 12.5px;
+      transition: opacity .15s;
+    }
+    .btn:hover { opacity: .92; }
+    .btn.sec { background: var(--card2); border: 1px solid var(--line); color: var(--txt); }
+    .cfg-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+    .cfg-item {
+      padding: 10px 12px; border-radius: 12px;
+      background: var(--card2); border: 1px solid var(--line);
+      cursor: pointer; transition: .15s;
+    }
+    .cfg-item.on { border-color: var(--ac); background: rgba(0,229,255,.10); }
+    .pbar {
+      height: 5px; border-radius: 99px; background: rgba(255,255,255,.08);
+      overflow: hidden; margin-top: 6px;
+    }
+    .pbar > i {
+      display: block; height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, var(--ac), var(--ac2));
+      transition: width .3s ease;
+    }
+    .pbar.warn > i { background: var(--warn); }
+    .pbar.bad > i { background: var(--bad); }
+
+    .main {
+      flex: 1; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+    }
+    .tabs {
+      display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 10px; flex-shrink: 0;
+    }
+    .tab-btn {
+      padding: 8px 14px; border-radius: 10px; border: 1px solid transparent;
+      background: transparent; color: var(--mut); font-weight: 600; font-size: 13px;
+      cursor: pointer; transition: .15s; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .tab-btn:hover { color: var(--txt); background: rgba(255,255,255,.04); }
+    .tab-btn.on {
+      color: var(--ac); background: rgba(0,229,255,.10); border-color: rgba(0,229,255,.32);
+    }
+    .tab-pane { display: none; flex-direction: column; gap: 14px; flex: 1; min-height: 0; }
+    .tab-pane.on { display: flex; }
+
+    .banner {
+      padding: 9px 14px; border-radius: 12px; font-size: 13px;
+      background: rgba(0,229,255,.10); border: 1px solid rgba(0,229,255,.35);
+      display: none; line-height: 1.45; user-select: text;
+    }
+    .banner a { color: var(--ac); text-decoration: underline; cursor: pointer; }
+    .banner.msg { background: rgba(108,92,231,.14); border-color: rgba(108,92,231,.4); }
+    .card-box {
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px;
+    }
+    .hero {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    }
+    .power-btn {
+      width: 112px; height: 112px; border-radius: 50%; border: 3px solid var(--line);
+      background: radial-gradient(circle at 30% 30%, #18233a, #0b101d);
+      color: var(--txt); font-weight: 800; font-size: 13px; cursor: pointer;
+      display: grid; place-items: center; transition: all .25s ease;
+      box-shadow: 0 0 30px rgba(0,0,0,.4); flex-shrink: 0;
+    }
+    .power-btn.on {
+      border-color: var(--ok);
+      box-shadow: 0 0 36px rgba(16,185,129,.35);
+      color: var(--ok);
+    }
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+    .stat small { color: var(--mut); text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px; display: block; }
+    .stat b { font-size: 18px; display: block; margin-top: 3px; }
+    .stat .sub { font-size: 11px; color: var(--mut); margin-top: 2px; display: block; }
+
+    .quota-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px;
+    }
+    .q-cell small { color: var(--mut); font-size: 11px; display: block; }
+    .q-cell b { font-size: 13.5px; color: var(--txt); }
+
+    .logs {
+      flex: 1; min-height: 130px; background: #070b14; border: 1px solid var(--line);
+      border-radius: 14px; padding: 12px 14px; overflow-y: auto;
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
+      user-select: text;
+    }
+    .log-ok { color: var(--ok); } .log-warn { color: var(--warn); } .log-err { color: var(--bad); } .log-info { color: var(--mut); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { text-align: left; color: var(--mut); font-size: 11px; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    td { padding: 9px 10px; border-bottom: 1px solid rgba(148,163,184,.08); }
+    .kv-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .kv { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; }
+    .kv small { display: block; color: var(--mut); font-size: 11px; text-transform: uppercase; margin-bottom: 3px; }
+    .kv b { font-size: 13px; word-break: break-all; }
+
+    .overlay {
+      position: fixed; inset: 0; background: rgba(6,9,17,.94); backdrop-filter: blur(10px);
+      z-index: 90; display: none; align-items: center; justify-content: center; padding: 24px;
+    }
+    .overlay .card {
+      max-width: 440px; width: 100%; background: var(--card); border: 1px solid var(--line);
+      border-radius: 22px; padding: 28px; text-align: center;
+    }
+    canvas#spd-chart { width: 100%; height: 150px; display: block; }
+    .social-fab {
+      position: fixed; right: 18px; bottom: 16px; display: flex; gap: 10px; z-index: 40;
+    }
+    .soc-btn {
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16);
+      display: none; place-items: center; cursor: pointer; color: #fff;
+      box-shadow: 0 6px 20px rgba(0,0,0,.45); transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .soc-btn:hover { transform: translateY(-2px) scale(1.06); }
+    .soc-wa { background: #25D366; }
+    .soc-tg { background: #26A5E4; }
+    .soc-fb { background: #1877F2; }
+    .sig-foot {
+      margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line);
+      display: flex; justify-content: center; align-items: center; min-height: 36px; overflow: hidden;
+    }
+    .sig-wrap {
+      display: inline-flex; gap: 1.5px; font-weight: 900; font-size: 12px; letter-spacing: 1.8px;
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .sig-ch {
+      display: inline-block; color: var(--ac); text-shadow: 0 0 10px rgba(0,229,255,.45);
+      animation: sigJumpAssemble 4.2s cubic-bezier(.34,1.56,.64,1) infinite;
+      animation-delay: calc(var(--i) * 55ms);
+    }
+    .sig-ch.sp { width: 6px; animation: none; }
+    .sig-ch.by { color: var(--mut); text-shadow: none; }
+    @keyframes sigJumpAssemble {
+      0%, 10% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.7); opacity: .25; }
+      26% { transform: translateY(-11px) scale(1.12); opacity: 1; }
+      38%, 74% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+      84% { transform: translateY(-8px) scale(1.06); opacity: .9; }
+      95%, 100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.7); opacity: .25; }
+    }
+    #splash {
+      position: fixed; inset: 0; z-index: 999;
+      background: radial-gradient(700px 420px at 50% 25%, rgba(0,229,255,.15), transparent 65%), #060911;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      transition: opacity .45s ease, visibility .45s ease;
+    }
+    #splash.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+    .sp-bar { width: 260px; height: 6px; border-radius: 99px; background: rgba(148,163,184,.18); overflow: hidden; }
+    .sp-bar > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--ac), var(--ac2)); animation: spLoad 0.45s ease-out forwards; }
+    @keyframes spLoad { 0%{width:0%} 40%{width:54%} 80%{width:88%} 100%{width:100%} }
+    .sp-ch {
+      display: inline-block; color: var(--ac); font-weight: 900; font-size: 16px; letter-spacing: 2.2px;
+      font-family: ui-monospace, Menlo, Consolas, monospace; text-shadow: 0 0 12px rgba(0,229,255,.55);
+      animation: spJump 1.15s cubic-bezier(.34,1.56,.64,1) 3 forwards; animation-delay: calc(var(--i) * 35ms);
+    }
+    .sp-ch.sp { width: 8px; animation: none; }
+    .sp-ch.by { color: var(--mut); text-shadow: none; }
+    @keyframes spJump {
+      0% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.6); opacity: .2; }
+      45% { transform: translateY(-12px) scale(1.12); opacity: 1; }
+      75%, 100% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="logo" style="width:76px;height:76px;border-radius:20px;overflow:hidden;padding:0"><img src="dragon-logo.png" alt="Devs-Vpn" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div id="splash-sig" style="display:inline-flex;gap:2px"></div>
+    <div class="sp-bar"><i></i></div>
+    <div style="font-size:12.5px;color:var(--mut)">Initialisation sécurisée...</div>
+  </div>
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">&lt;/&gt;</div>
+      <div><b style="font-size:17px;display:block">Devs-Vpn</b><span style="font-size:12px;color:var(--mut)" id="ver-lbl">Windows · v1.0.0</span></div>
+    </div>
+
+    <div class="hwid-box">
+      <div><div style="font-size:10.5px;color:var(--mut);text-transform:uppercase">HWID Appareil</div><b class="mono" id="hwid-txt" style="font-size:12.5px">...</b></div>
+      <button class="btn sec" style="padding:6px 10px;font-size:11.5px" onclick="copyHwid()">Copier</button>
+    </div>
+
+    <form class="redeem" onsubmit="event.preventDefault(); redeemCode();">
+      <input id="code-in" placeholder="Code BLK-USER-..., DATA-... ou devsvpn://..." />
+      <button type="submit" class="btn">OK</button>
+    </form>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+      <div style="font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.9px;font-weight:700">Configurations</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button type="button" class="btn sec" style="padding:4px 7px;font-size:11px" onclick="openLocalCfgModal()" title="Ajouter une configuration personnelle (SSH ou V2Ray)">⚙️ Config locale</button>
+        <button type="button" class="btn sec" style="padding:4px 7px;font-size:11px" onclick="importConfigFile()">📁 Importer</button>
+        <button type="button" class="btn sec" style="padding:4px 7px;font-size:11px" onclick="manualSync()">↻ Sync</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:rgba(15,23,42,.55);padding:3px;border-radius:10px;border:1px solid var(--line)">
+      <button type="button" id="cfg-src-panel" class="btn sec" style="padding:5px 6px;font-size:11.5px;border-radius:7px;border-color:var(--ac);color:var(--ac)" onclick="setCfgSource('panel')">☁️ Configs Panel</button>
+      <button type="button" id="cfg-src-local" class="btn sec" style="padding:5px 6px;font-size:11.5px;border-radius:7px;border-color:transparent" onclick="setCfgSource('local')">⚙️ Configs Locales</button>
+    </div>
+    <div class="cfg-list" id="cfg-list"></div>
+    <div class="sig-foot">
+      <div class="sig-wrap" id="sig-wrap" aria-label="BY DEVS-DYLAN"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="ban-ann" class="banner"></div>
+    <div id="ban-msg" class="banner msg"></div>
+    <div id="ban-upd" class="banner" style="background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.45);color:#fde68a"></div>
+
+    <nav class="tabs">
+      <button class="tab-btn on" data-tab="tunnel" onclick="switchTab('tunnel')">⚡ Tunnel</button>
+      <button class="tab-btn" data-tab="plans" onclick="switchTab('plans')">💎 Forfaits</button>
+      <button class="tab-btn" data-tab="usage" onclick="switchTab('usage')">📊 Consommation</button>
+      <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">📜 Journaux <span id="log-cnt" style="font-size:11px;opacity:.75"></span></button>
+      <button class="tab-btn" data-tab="updates" onclick="switchTab('updates')">⬆️ Mises à jour <span id="upd-dot" style="display:none;color:var(--warn)">●</span></button>
+      <button class="tab-btn" data-tab="info" onclick="switchTab('info')">⚙️ Infos & Réseau</button>
+    </nav>
+
+    <!-- TAB 1: TUNNEL -->
+    <section id="tab-tunnel" class="tab-pane on">
+      <div class="hero">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:1px">Statut Tunnel</span>
+            <span id="sess-timer" class="mono" style="font-size:12px;color:var(--ok);display:none">⏱ 00:00:00</span>
+          </div>
+          <h1 id="status-title" style="margin:4px 0 6px;font-size:23px">Déconnecté</h1>
+          <div id="status-sub" style="color:var(--mut);font-size:13px">Sélectionnez une configuration puis cliquez sur Connecter.</div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ac);cursor:pointer;font-weight:600">
+              <input type="checkbox" id="tun-chk" checked onchange="toggleTun(this.checked)" style="flex:none;width:auto">
+              Mode VPN Global (TUN) — faire passer TOUTES les applications (IDE, terminal, navigateur, DNS)
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);cursor:pointer">
+              <input type="checkbox" id="proxy-chk" checked onchange="toggleProxy(this.checked)" style="flex:none;width:auto">
+              Fallback proxy système GNOME si le mode TUN est désactivé
+            </label>
+          </div>
+          <div style="display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut);cursor:pointer">
+              <input type="checkbox" checked onchange="window.devsVpn.setAutoReconnect(this.checked)" style="flex:none;width:auto">
+              Auto-reconnexion
+            </label>
+            <button type="button" class="btn sec" style="padding:5px 10px;font-size:12px" onclick="pingSelected()">⚡ Ping serveur</button>
+            <div style="display:inline-flex;gap:4px;align-items:center">
+              <button type="button" id="src-panel" class="btn sec" style="padding:4px 9px;font-size:11.5px;border-color:var(--ac);color:var(--ac)" onclick="setCfgSource('panel')">☁️ Panel</button>
+              <button type="button" id="src-local" class="btn sec" style="padding:4px 9px;font-size:11.5px" onclick="setCfgSource('local')">⚙️ Locale</button>
+            </div>
+            <div style="display:inline-flex;gap:4px;align-items:center">
+              <button type="button" id="eng-auto" class="btn sec" style="padding:4px 9px;font-size:11.5px;border-color:var(--ac);color:var(--ac)" onclick="setEngine('auto')">Auto</button>
+              <button type="button" id="eng-ssh" class="btn sec" style="padding:4px 9px;font-size:11.5px" onclick="setEngine('ssh')">SSH</button>
+              <button type="button" id="eng-vless" class="btn sec" style="padding:4px 9px;font-size:11.5px" onclick="setEngine('vless')">Xray-core</button>
+            </div>
+            <span id="vpn-ip-lbl" class="mono" style="font-size:12px;color:var(--ac)"></span>
+          </div>
+        </div>
+        <button id="pwr-btn" class="power-btn" onclick="toggleConnect()">CONNECTER</button>
+      </div>
+
+      <div class="card-box" id="active-quota-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <b style="font-size:13.5px" id="aq-title">Forfait & Quota sélectionné</b>
+          <span class="mono" style="font-size:12px;color:var(--ac)" id="aq-pct">—</span>
+        </div>
+        <div class="pbar" id="aq-bar" style="height:8px;margin-top:8px"><i style="width:0%"></i></div>
+        <div class="quota-grid">
+          <div class="q-cell"><small>Consommé</small><b id="aq-used">—</b></div>
+          <div class="q-cell"><small>Restant</small><b id="aq-left">—</b></div>
+          <div class="q-cell"><small>Expiration</small><b id="aq-exp">—</b></div>
+          <div class="q-cell"><small>Débit max</small><b id="aq-mode">—</b></div>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><small>Download ↓</small><b id="spd-down">0 o/s</b><span class="sub" id="sub-rx">Session: 0 o</span></div>
+        <div class="stat"><small>Upload ↑</small><b id="spd-up">0 o/s</b><span class="sub" id="sub-tx">Session: 0 o</span></div>
+        <div class="stat"><small>Session totale</small><b id="spd-tot">0 o</b><span class="sub" id="sub-dur">Durée: 00:00:00</span></div>
+        <div class="stat"><small>Quota serveur</small><b id="stat-quota">—</b><span class="sub" id="sub-plan">Aucun forfait</span></div>
+      </div>
+
+      <div class="logs" id="logs-mini"></div>
+    </section>
+
+    <!-- TAB 1B: FORFAITS & PAIEMENT OM/MOMO -->
+    <section id="tab-plans" class="tab-pane">
+      <div id="plans-list-view" style="display:flex;flex-direction:column;gap:14px">
+        <div class="card-box" id="plans-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+            <h3 style="margin:0">💎 Choisir un forfait personnel</h3>
+            <button class="btn sec" onclick="loadPlans()">🔄 Actualiser</button>
+          </div>
+          <div id="plans-carrier-bar" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px">
+            <button type="button" class="btn" id="pc-all" style="padding:7px 6px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px" onclick="setPlanCarrier('all')">🌐 Tous</button>
+            <button type="button" class="btn sec" id="pc-orange" style="padding:7px 6px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px" onclick="setPlanCarrier('orange')"><svg width="42" height="17" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="10.5">orange</text></svg></button>
+            <button type="button" class="btn sec" id="pc-mtn" style="padding:7px 6px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px" onclick="setPlanCarrier('mtn')"><svg width="38" height="17" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="10.5">MTN</text></svg></button>
+          </div>
+          <div id="plans-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
+            <div style="color:var(--mut);font-size:13px">Chargement des forfaits...</div>
+          </div>
+        </div>
+        <div class="card-box" id="orders-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h3 style="margin:0">🧾 Mes commandes</h3>
+            <button class="btn sec" onclick="loadMyOrders()">Vérifier le statut</button>
+          </div>
+          <div id="orders-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--mut)">Aucune commande pour le moment.</div>
+        </div>
+      </div>
+
+      <div id="plan-pay-view" style="display:none">
+        <div class="card-box" style="max-width:560px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+            <h3 id="pay-plan-title" style="margin:0">Paiement forfait</h3>
+            <button class="btn sec" onclick="closePayView()">← Retour aux forfaits</button>
+          </div>
+          <div style="padding:12px 14px;border-radius:11px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.25);margin-bottom:14px">
+            <div style="font-size:12px;color:var(--mut)">Montant à transférer</div>
+            <div id="pay-amount" style="font-size:22px;font-weight:800;color:var(--ac)">—</div>
+            <div id="pay-meta" style="font-size:12px;color:var(--mut);margin-top:2px"></div>
+          </div>
+
+          <div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">1. Choisissez votre moyen de paiement :</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+            <button id="btn-om" class="btn" style="background:linear-gradient(135deg,#f97316,#ea580c)" onclick="pickMethod('OM')">🟠 Orange Money</button>
+            <button id="btn-momo" class="btn sec" onclick="pickMethod('MOMO')">🟡 MTN Mobile Money</button>
+          </div>
+
+          <div style="padding:12px 14px;border-radius:11px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:14px">
+            <div id="pay-method-lbl" style="font-size:12px;color:var(--mut)">Numéro Orange Money</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:4px">
+              <b id="pay-dest-num" class="mono" style="font-size:18px">—</b>
+              <button class="btn sec" onclick="copyPayNum()">📋 Copier</button>
+            </div>
+            <div id="pay-dest-name" style="font-size:12.5px;color:var(--ok);margin-top:4px"></div>
+            <div id="pay-instr" style="font-size:12px;color:var(--mut);margin-top:6px"></div>
+          </div>
+
+          <div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">2. Votre numéro payeur ou référence SMS (optionnel) :</div>
+          <input id="pay-sender" placeholder="Ex. 699 12 34 56 / MP26..." style="width:100%;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--txt);margin-bottom:14px;box-sizing:border-box">
+
+          <div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">3. Capture d'écran du paiement :</div>
+          <label style="display:block;padding:16px;border-radius:10px;border:1.5px dashed var(--ac);text-align:center;cursor:pointer;margin-bottom:12px;background:rgba(0,229,255,.04)">
+            <span id="proof-lbl" style="font-size:13px;color:var(--ac)">📷 Sélectionner la capture d'écran (PNG / JPG)</span>
+            <input id="proof-file" type="file" accept="image/*" style="display:none" onchange="onProofFile(this)">
+          </label>
+          <img id="proof-prev" src="" alt="" style="display:none;width:100%;max-height:220px;object-fit:contain;border-radius:9px;border:1px solid var(--line);margin-bottom:12px">
+
+          <div id="pay-err" style="display:none;color:var(--bad);font-size:12.5px;margin-bottom:10px"></div>
+          <button id="pay-submit-btn" class="btn" style="width:100%;padding:12px" onclick="submitOrder()">✅ Soumettre la preuve de paiement</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CONSOMMATION -->
+    <section id="tab-usage" class="tab-pane">
+      <div class="card-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <div>
+            <b style="font-size:14px">Trafic en temps réel (60 dernières secondes)</b>
+            <div style="font-size:11.5px;color:var(--mut)">Download (cyan) vs Upload (violet)</div>
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--mut)" id="chart-peak">Pic: 0 o/s</div>
+        </div>
+        <canvas id="spd-chart" width="640" height="150"></canvas>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><small>Reçu (Session)</small><b id="u-rx">0 o</b><span class="sub">Trafic entrant</span></div>
+        <div class="stat"><small>Envoyé (Session)</small><b id="u-tx">0 o</b><span class="sub">Trafic sortant</span></div>
+        <div class="stat"><small>Total Appareil (Quota)</small><b id="u-dev-used">0 o</b><span class="sub" id="u-dev-left">Restant: —</span></div>
+        <div class="stat"><small>Configs actives</small><b id="u-cfg-count">0</b><span class="sub">Synchronisées</span></div>
+      </div>
+
+      <div class="card-box" style="flex:1;overflow-y:auto">
+        <b style="font-size:14px;display:block;margin-bottom:10px">Détail par configuration</b>
+        <table>
+          <thead>
+            <tr>
+              <th>Configuration</th>
+              <th>Forfait</th>
+              <th>Consommé / Quota</th>
+              <th>Expiration</th>
+              <th>État</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="usage-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: JOURNAUX -->
+    <section id="tab-logs" class="tab-pane">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px">
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('all')">Tous</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('ok')">Succès</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="setLogFilter('warn')">Alertes / Erreurs</button>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="copyLogs()">📋 Copier</button>
+          <button class="btn sec" style="padding:6px 11px;font-size:12px" onclick="clearLogs()">🗑 Effacer</button>
+        </div>
+      </div>
+      <div class="logs" id="logs-full" style="min-height:300px"></div>
+    </section>
+
+    <!-- TAB 4: MISES À JOUR -->
+    <section id="tab-updates" class="tab-pane">
+      <div class="card-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
+          <div>
+            <b style="font-size:15px">Centre de mises à jour Devs-Vpn</b>
+            <div style="font-size:12px;color:var(--mut)">Vérifiez si une nouvelle version AppImage est disponible sur le serveur.</div>
+          </div>
+          <span id="upd-badge" class="mono" style="font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(16,185,129,.14);color:var(--ok)">À jour</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv"><small>Version installée</small><b class="mono" id="upd-cur-ver">—</b></div>
+          <div class="kv"><small>Dernière version serveur</small><b class="mono" id="upd-lat-ver">—</b></div>
+          <div class="kv"><small>Version minimale requise</small><b class="mono" id="upd-min-ver">—</b></div>
+          <div class="kv"><small>Délai / Statut</small><b id="upd-deadline">Aucune restriction</b></div>
+        </div>
+        <div class="kv" style="margin-top:10px">
+          <small>Notes de version (Changelog)</small>
+          <b id="upd-changelog" style="font-weight:500;color:var(--mut)">—</b>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn" onclick="checkAppUpdate()">🔄 Rechercher une mise à jour</button>
+          <button class="btn sec" id="upd-dl-btn" style="display:none" onclick="openUpdateUrl()">⬇️ Télécharger la nouvelle version</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: INFOS & RÉSEAU -->
+    <section id="tab-info" class="tab-pane">
+      <div class="card-box">
+        <b style="font-size:14.5px;display:block;margin-bottom:12px">Informations système & tunnel</b>
+        <div class="kv-list">
+          <div class="kv"><small>HWID Appareil</small><b class="mono" id="info-hwid">—</b></div>
+          <div class="kv"><small>Nom d'hôte (Machine)</small><b class="mono" id="info-host">—</b></div>
+          <div class="kv"><small>Version Application</small><b id="info-ver">—</b></div>
+          <div class="kv"><small>Proxy Local SOCKS5</small><b class="mono" id="info-socks">127.0.0.1:10808</b></div>
+          <div class="kv"><small>Serveur Cloud</small><b class="mono" id="info-panel">Devs-Vpn Cloud</b></div>
+          <div class="kv"><small>Protocole & Chiffrement</small><b>SSH-2 + Payload/TLS-SNI · AES-256-GCM v2</b></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn" onclick="manualSync()">↻ Synchroniser maintenant</button>
+          <button class="btn sec" onclick="copyHwid()">📋 Copier mon HWID</button>
+          <button class="btn sec" onclick="pingSelected()">⚡ Tester Ping serveur</button>
+          <button class="btn sec" onclick="genyOpenPlanDetail()">📊 Détail forfait</button>
+          <button class="btn sec" onclick="genyClearLive()">🔄 Effacer suivi direct</button>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <b style="font-size:14.5px;display:block;margin-bottom:8px">🩺 Diagnostic du réseau</b>
+        <div id="geny-diag-res" style="font-size:12.5px;color:var(--mut);margin-bottom:10px">Vérifiez votre accès Internet et la latence réelle à travers le tunnel.</div>
+        <button class="btn" id="geny-diag-btn" onclick="genyRunDiag()">Vérifier ma connexion</button>
+      </div>
+
+      <div class="card-box">
+        <b style="font-size:14.5px;display:block;margin-bottom:8px">❓ Questions fréquentes</b>
+        <div id="geny-faq" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+
+      <div class="card-box">
+        <b style="font-size:14.5px;display:block;margin-bottom:6px">ℹ️ Un problème persiste ?</b>
+        <div style="font-size:12.5px;color:var(--mut);margin-bottom:10px">Préparez un résumé de l'état de l'application à communiquer à l'assistance.</div>
+        <button class="btn sec" onclick="genyOpenSummary()">Prévisualiser le résumé</button>
+      </div>
+    </section>
+
+  </main>
+
+  <div class="social-fab" id="social-fab">
+    <button type="button" id="soc-wa" class="soc-btn soc-wa" title="WhatsApp" onclick="openSocial('whatsapp')">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.47 0 .12 5.35.12 11.94c0 2.1.55 4.16 1.6 5.97L0 24l6.26-1.64a11.9 11.9 0 0 0 5.8 1.48h.01c6.59 0 11.94-5.35 11.94-11.94 0-3.19-1.24-6.19-3.49-8.42zM12.07 21.8h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.71.97.99-3.62-.24-.37a9.84 9.84 0 0 1-1.51-5.25C2.2 6.46 6.62 2.04 12.07 2.04c2.63 0 5.1 1.03 6.96 2.89a9.8 9.8 0 0 1 2.88 6.97c0 5.45-4.43 9.9-9.84 9.9zm5.4-7.38c-.3-.15-1.75-.86-2.02-.96-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.38-1.47-.88-.78-1.47-1.75-1.64-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.57-.09 1.75-.71 2-1.4.25-.69.25-1.28.17-1.4-.07-.13-.27-.2-.57-.35z"/></svg>
+    </button>
+    <button type="button" id="soc-tg" class="soc-btn soc-tg" title="Telegram" onclick="openSocial('telegram')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>
+    </button>
+    <button type="button" id="soc-fb" class="soc-btn soc-fb" title="Facebook" onclick="openSocial('facebook')">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M22.675 0h-21.35C.597 0 0 .597 0 1.326v21.348C0 23.403.597 24 1.326 24h11.495v-9.294H9.691v-3.622h3.13V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116C23.403 24 24 23.403 24 22.674V1.326C24 .597 23.403 0 22.675 0z"/></svg>
+    </button>
+  </div>
+
+  <div id="ov-update" class="overlay">
+    <div class="card">
+      <div class="logo" style="width:60px;height:60px;margin:0 auto 14px;font-size:22px">⬆️</div>
+      <h2 style="margin:0 0 8px">Mise à jour obligatoire</h2>
+      <p id="upd-txt" style="color:var(--mut);margin:0 0 18px"></p>
+      <button class="btn" style="width:100%;padding:14px;font-size:15px" onclick="openUpdateUrl()">Mettre à jour</button>
+    </div>
+  </div>
+
+  <div id="ov-local-cfg" class="overlay" style="z-index:95">
+    <div class="card" style="max-width:580px;max-height:90vh;overflow-y:auto;text-align:left;padding:22px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h3 style="margin:0;font-size:16px">⚙️ Configuration locale personnelle</h3>
+        <button type="button" class="btn sec" style="padding:4px 10px" onclick="closeLocalCfgModal()">✕</button>
+      </div>
+      <div style="background:rgba(0,229,255,.06);border:1px dashed rgba(0,229,255,.32);border-radius:12px;padding:10px 12px;margin-bottom:12px">
+        <label style="font-size:11.5px;color:var(--ac);font-weight:700;display:block;margin-bottom:6px">📋 Auto-remplissage (SSH / vless:// / vmess:// / trojan:// / ss:// / hy2:// / socks:// / .ovpn / WireGuard)</label>
+        <textarea id="lc-raw" rows="3" placeholder="Collez ici vless://, vmess://, trojan://, ss://, hy2://, socks://, un profil .ovpn, WireGuard, ou un bloc SSH/VLESS..." style="width:100%;background:rgba(15,23,42,.8);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;font-family:ui-monospace,monospace;box-sizing:border-box"></textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px">
+          <span id="lc-parse-msg" style="font-size:11px;color:var(--mut)"></span>
+          <button type="button" class="btn sec" style="padding:5px 10px;font-size:12px" onclick="parseRawLocalConfig()">⚡ Remplir automatiquement</button>
+        </div>
+      </div>
+      <form onsubmit="event.preventDefault(); saveLocalConfigForm();" style="display:grid;gap:10px;font-size:12.5px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Protocole principal</label>
+            <select id="lc-proto" onchange="toggleLocalProtoFields()" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="ssh">SSH (Direct / SSL / Payload)</option>
+              <option value="v2ray">V2Ray / Xray-core</option>
+              <option value="openvpn">OpenVPN (.ovpn)</option>
+            </select>
+          </div>
+          <div id="lc-v2sub-wrap" style="display:none">
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Sous-protocole V2Ray</label>
+            <select id="lc-v2sub" onchange="toggleLocalProtoFields()" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="vless">VLESS</option>
+              <option value="vmess">VMess</option>
+              <option value="trojan">Trojan</option>
+              <option value="shadowsocks">Shadowsocks (SS)</option>
+              <option value="socks">SOCKS5</option>
+              <option value="http">HTTP Proxy</option>
+              <option value="wireguard">WireGuard</option>
+              <option value="hysteria2">Hysteria2</option>
+            </select>
+          </div>
+          <div id="lc-carrier-wrap">
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Opérateur cible</label>
+            <select id="lc-carrier" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="all">🌐 Tous opérateurs</option>
+              <option value="orange">🟠 Orange</option>
+              <option value="mtn">🟡 MTN</option>
+              <option value="camtel">🔵 Camtel</option>
+            </select>
+          </div>
+        </div>
+        <div class="lc-non-ovpn" style="display:grid;grid-template-columns:1.2fr 1.3fr .7fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Nom</label>
+            <input id="lc-name" placeholder="Ma Config" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Hôte / IP / Endpoint *</label>
+            <input id="lc-host" placeholder="exemple.com" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Port *</label>
+            <input id="lc-port" type="number" value="80" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-ovpn" style="display:none">
+          <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Contenu du profil OpenVPN (.ovpn)</label>
+          <textarea id="lc-ovpn" rows="6" placeholder="client&#10;dev tun&#10;proto udp&#10;remote vpn.exemple.com 1194&#10;..." style="width:100%;background:rgba(15,23,42,.8);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:11.5px;font-family:ui-monospace,monospace;box-sizing:border-box"></textarea>
+        </div>
+        <div class="lc-ssh" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Utilisateur</label>
+            <input id="lc-user" placeholder="user" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Mot de passe</label>
+            <input id="lc-pass" placeholder="pass" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Mode SSH</label>
+            <select id="lc-mode" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="">Automatique (SSH / SSL-TLS)</option>
+              <option value="tcp">TCP Payload direct</option>
+            </select>
+          </div>
+        </div>
+        <div class="lc-ssh">
+          <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Payload HTTP / WebSocket personnalisé (optionnel)</label>
+          <input id="lc-payload" placeholder="GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+        </div>
+        <div class="lc-v2 lc-v2-uuid" style="display:none;grid-template-columns:1.5fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">UUID (VLESS / VMess)</label>
+            <input id="lc-uuid" placeholder="91464e3a-7343-4f07-b2e7-5ee00bf8847c" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Flow VLESS (optionnel)</label>
+            <input id="lc-flow" placeholder="xtls-rprx-vision" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-auth" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Utilisateur (SOCKS5 / HTTP Proxy)</label>
+            <input id="lc-proxy-user" placeholder="(optionnel)" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Mot de passe (optionnel)</label>
+            <input id="lc-proxy-pass" placeholder="(optionnel)" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-pass" style="display:none">
+          <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Mot de passe / Auth (Trojan / Shadowsocks / Hysteria2)</label>
+          <input id="lc-v2pass" placeholder="mot-de-passe" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+        </div>
+        <div class="lc-v2 lc-v2-ss" style="display:none">
+          <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Méthode de chiffrement Shadowsocks</label>
+          <select id="lc-ss-method" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+            <option value="aes-256-gcm">aes-256-gcm</option>
+            <option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
+            <option value="aes-128-gcm">aes-128-gcm</option>
+            <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option>
+          </select>
+        </div>
+        <div class="lc-v2 lc-v2-wg" style="display:none;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Clé privée (PrivateKey)</label>
+            <input id="lc-wg-priv" placeholder="base64..." style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Clé publique Peer (PublicKey)</label>
+            <input id="lc-wg-pub" placeholder="base64..." style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Adresse locale (CIDR)</label>
+            <input id="lc-wg-addr" value="10.0.0.2/32" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-stream" style="display:none;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Sécurité</label>
+            <select id="lc-sec" onchange="toggleLocalProtoFields()" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="tls">TLS</option>
+              <option value="reality">REALITY</option>
+              <option value="none">Aucune (none)</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Transport</label>
+            <select id="lc-trans" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="raw">RAW (TCP)</option>
+              <option value="ws">WebSocket (ws)</option>
+              <option value="grpc">gRPC</option>
+              <option value="httpupgrade">HTTP Upgrade</option>
+              <option value="xhttp">XHTTP (SplitHTTP)</option>
+              <option value="kcp">mKCP</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Path / Service gRPC / Seed</label>
+            <input id="lc-path" placeholder="/" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-reality" style="display:none;grid-template-columns:1.2fr .8fr .8fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">REALITY Public Key (pbk)</label>
+            <input id="lc-pbk" placeholder="pbk..." style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Short ID (sid)</label>
+            <input id="lc-sid" placeholder="abcd1234" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Fingerprint (fp)</label>
+            <input id="lc-fp" value="chrome" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-non-ovpn" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">SNI (ex: mtnplay.com)</label>
+            <input id="lc-sni" placeholder="mtnplay.com" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">DNS personnalisé IPv4 / IPv6 / secours</label>
+            <input id="lc-dns" placeholder="1.1.1.1, 2606:4700:4700::1111, 9.9.9.9" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-stream" style="display:none;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Host header (ex: de-2.stunnel.cc)</label>
+            <input id="lc-host-hdr" placeholder="de-2.stunnel.cc" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Encryption / AlterId</label>
+            <div style="display:grid;grid-template-columns:1.3fr .7fr;gap:4px">
+              <select id="lc-enc" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+                <option value="none">none</option><option value="auto">auto</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option><option value="zero">zero</option>
+              </select>
+              <input id="lc-aid" type="number" value="0" min="0" title="AlterId VMess" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+            </div>
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">ALPN</label>
+            <select id="lc-alpn" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)">
+              <option value="">(défaut)</option><option value="h2,http/1.1">h2,http/1.1</option><option value="h2">h2</option><option value="http/1.1">http/1.1</option><option value="h3">h3</option>
+            </select>
+          </div>
+        </div>
+        <div class="lc-v2 lc-v2-stream" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Pinned Cert SHA-256 (optionnel)</label>
+            <input id="lc-pinned-sha" placeholder="" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+          <div>
+            <label style="display:block;color:var(--mut);font-size:11px;margin-bottom:4px">Verify Cert By Name (optionnel)</label>
+            <input id="lc-verify-cert" placeholder="" style="width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);box-sizing:border-box" />
+          </div>
+        </div>
+        <div class="lc-v2" style="display:none;gap:14px;flex-wrap:wrap">
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px">
+            <input type="checkbox" id="lc-allow-insecure" style="width:auto;margin:0" />
+            🔓 Allow Insecure (TLS)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px">
+            <input type="checkbox" id="lc-antidpi" style="width:auto;margin:0" />
+            🛡️ Anti-DPI : Fragmentation TLS / REALITY
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+          <button type="button" class="btn sec" onclick="closeLocalCfgModal()">Annuler</button>
+          <button type="submit" class="btn">💾 Enregistrer la config locale</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="ov-block" class="overlay">
+    <div class="card" style="border-color:var(--bad)">
+      <div style="font-size:40px;margin-bottom:10px">⛔</div>
+      <h2 id="blk-title" style="margin:0 0 8px;color:var(--bad)">Accès restreint</h2>
+      <p id="blk-txt" style="color:var(--mut);margin:0"></p>
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      hwid: "", hostname: "", panelUrl: "", configs: [], activeCid: null,
+      connected: false, connectedAt: null, updateUrl: "",
+      panelTotalBytes: 0, panelLeftBytes: 0, liveSessionBytes: 0, syncedSessionBytes: 0,
+      socials: {},
+      logs: [], logFilter: "all",
+      chartDown: new Array(60).fill(0),
+      chartUp: new Array(60).fill(0),
+    };
+
+    function fmtBytes(b){
+      b = Math.max(0, Number(b) || 0);
+      if(b>=1073741824) return (b/1073741824).toFixed(2)+' Go';
+      if(b>=1048576) return (b/1048576).toFixed(1)+' Mo';
+      if(b>=1024) return (b/1024).toFixed(1)+' Ko';
+      return Math.round(b)+' o';
+    }
+    function fmtLeft(left, used){
+      left = Math.max(0, Number(left) || 0);
+      if(left >= 1073741824){
+        const v = used > 0 ? Math.floor((left / 1073741824) * 100) / 100 : (left / 1073741824);
+        return v.toFixed(2) + ' Go';
+      }
+      return fmtBytes(left);
+    }
+    function fmtPct(pct, used){
+      if(used > 0 && pct < 0.01) return '<0.01%';
+      if(used > 0 && pct < 1) return pct.toFixed(2) + '%';
+      return pct.toFixed(1) + '%';
+    }
+    function fmtDuration(ms){
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const h = String(Math.floor(s / 3600)).padStart(2, "0");
+      const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+      const sec = String(s % 60).padStart(2, "0");
+      return `${h}:${m}:${sec}`;
+    }
+    function fmtExpiry(exp){
+      if(!exp || exp <= 0) return "Illimitée";
+      const diff = exp - Math.floor(Date.now() / 1000);
+      if(diff <= 0) return "Expirée";
+      const d = Math.floor(diff / 86400);
+      const h = Math.floor((diff % 86400) / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      if(d > 0) return `${d}j ${h}h ${m}m`;
+      if(h > 0) return `${h}h ${m}m`;
+      return `${m} min`;
+    }
+    function esc(s){
+      return String(s || "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+    }
+
+    function switchTab(name){
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("on", p.id === "tab-" + name));
+      if(name === "usage") drawChart();
+      if(name === "plans") loadPlans();
+    }
+
+    let cfgSource = (()=>{ try{ return localStorage.getItem("devs_cfg_source") || "panel"; }catch{ return "panel"; } })();
+    function isLocalCfg(c){
+      return Boolean(c && (c.plan === "Locale" || /^LOCAL-|^OVPN-/i.test(String(c.cid || ""))));
+    }
+    function setCfgSource(src){
+      cfgSource = (src === "local") ? "local" : "panel";
+      try{ localStorage.setItem("devs_cfg_source", cfgSource); }catch{}
+      [["src-panel","src-local"],["cfg-src-panel","cfg-src-local"]].forEach(([pid,lid]) => {
+        const pb = document.getElementById(pid), lb = document.getElementById(lid);
+        if(pb){ pb.style.borderColor = cfgSource==="panel"?"var(--ac)":"transparent"; pb.style.color = cfgSource==="panel"?"var(--ac)":""; }
+        if(lb){ lb.style.borderColor = cfgSource==="local"?"var(--ac)":"transparent"; lb.style.color = cfgSource==="local"?"var(--ac)":""; }
+      });
+      const list = state.configs.filter(c => cfgSource === "local" ? isLocalCfg(c) : !isLocalCfg(c));
+      if(list.length && !list.some(c => c.cid === state.activeCid)){
+        state.activeCid = list[0].cid;
+      }
+      renderConfigs();
+    }
+    function renderConfigs(){
+      const el = document.getElementById("cfg-list");
+      const list = state.configs.filter(c => cfgSource === "local" ? isLocalCfg(c) : !isLocalCfg(c));
+      if(!list.length){
+        el.innerHTML = cfgSource === "local"
+          ? '<div style="color:var(--mut);font-size:13px;padding:12px 0">Aucune configuration locale. Cliquez sur <b>⚙️ Config locale</b> pour en ajouter une.</div>'
+          : '<div style="color:var(--mut);font-size:13px;padding:12px 0">Aucune configuration du panel. Saisissez un code ou cliquez sur Sync.</div>';
+      } else {
+        el.innerHTML = list.map(c => {
+          const total = c.gb ? c.gb * 1073741824 : 0;
+          const used = c.used || 0;
+          const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+          const barCls = pct >= 95 ? "bad" : pct >= 80 ? "warn" : "";
+          const cidJs = JSON.stringify(c.cid).replace(/"/g, "&quot;");
+          return `
+            <div class="cfg-item ${c.cid === state.activeCid ? 'on' : ''}" onclick="selectCfg(${cidJs})">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <b>${esc(c.name)}</b>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span style="font-size:11px;color:${c.state==='actif'?'var(--ok)':'var(--warn)'}">${esc(c.state)}</span>
+                  <button type="button" class="btn sec" style="padding:2px 6px;font-size:10px" onclick="event.stopPropagation(); delCfg(${cidJs})" title="Supprimer">✕</button>
+                </div>
+              </div>
+              <div style="font-size:11.5px;color:var(--mut);margin-top:2px">${c.gb ? fmtBytes(used)+' / '+c.gb+' Go' : fmtBytes(used)+' / Illimité'}</div>
+              ${total > 0 ? `<div class="pbar ${barCls}"><i style="width:${pct}%"></i></div>` : ''}
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ac);margin-top:3px">
+                <span>${esc(c.plan || 'Standard')}</span>
+                <span style="color:var(--mut)">${fmtExpiry(c.exp)}</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+      renderActiveQuota();
+      renderUsageTable();
+    }
+
+    function renderActiveQuota(){
+      const c = state.configs.find(x => x.cid === state.activeCid) || state.configs[0];
+      if(!c){
+        document.getElementById("aq-title").textContent = "Aucune configuration sélectionnée";
+        document.getElementById("aq-pct").textContent = "—";
+        document.getElementById("aq-used").textContent = "—";
+        document.getElementById("aq-left").textContent = "—";
+        document.getElementById("aq-exp").textContent = "—";
+        document.getElementById("aq-mode").textContent = "—";
+        document.getElementById("stat-quota").textContent = "—";
+        document.getElementById("sub-plan").textContent = "Aucun forfait";
+        return;
+      }
+      const liveDelta = state.connected ? Math.max(0, (state.liveSessionBytes || 0) - (state.syncedSessionBytes || 0)) : 0;
+      const total = c.gb ? c.gb * 1073741824 : 0;
+      const used = (c.used || 0) + liveDelta;
+      const left = total > 0 ? Math.max(0, total - used) : 0;
+      const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+      const barPct = total > 0 ? (used > 0 ? Math.max(1.5, pct) : 0) : 100;
+      const bar = document.getElementById("aq-bar");
+      bar.className = "pbar " + (pct >= 95 ? "bad" : pct >= 80 ? "warn" : "");
+      bar.firstElementChild.style.width = barPct + "%";
+
+      document.getElementById("aq-title").textContent = `${c.name} · ${c.plan || 'Forfait Standard'}`;
+      document.getElementById("aq-pct").textContent = total > 0 ? `${fmtPct(pct, used)} utilisé` : "Illimité";
+      document.getElementById("aq-used").textContent = fmtBytes(used);
+      document.getElementById("aq-left").textContent = total > 0 ? fmtLeft(left, used) : "Illimité";
+      document.getElementById("aq-exp").textContent = fmtExpiry(c.exp);
+      const spdTxt = (c.down_mbps || c.up_mbps) ? `${c.down_mbps||'∞'}/${c.up_mbps||'∞'} Mbps` : "Débit libre";
+      document.getElementById("aq-mode").textContent = spdTxt;
+
+      document.getElementById("stat-quota").textContent = total > 0 ? `${fmtBytes(used)} / ${c.gb} Go` : fmtBytes(used);
+      document.getElementById("sub-plan").textContent = total > 0 ? `Restant: ${fmtLeft(left, used)}` : "Quota illimité";
+    }
+
+    function renderUsageTable(){
+      document.getElementById("u-cfg-count").textContent = String(state.configs.length);
+      let totUsed = 0, totCap = 0;
+      for(const c of state.configs){
+        totUsed += (c.used || 0);
+        if(c.gb) totCap += c.gb * 1073741824;
+      }
+      const dispUsed = state.panelTotalBytes > 0 ? Math.max(0, state.panelTotalBytes - state.panelLeftBytes) : totUsed;
+      document.getElementById("u-dev-used").textContent = fmtBytes(dispUsed);
+      document.getElementById("u-dev-left").textContent = state.panelTotalBytes > 0
+        ? `Restant: ${fmtBytes(state.panelLeftBytes)}`
+        : (totCap > 0 ? `Restant: ${fmtBytes(Math.max(0, totCap - totUsed))}` : "Quota illimité");
+
+      const tbody = document.getElementById("usage-tbody");
+      if(!state.configs.length){
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--mut);text-align:center;padding:18px">Aucune configuration</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.configs.map(c => {
+        const used = c.used || 0;
+        const quota = c.gb ? `${fmtBytes(used)} / ${c.gb} Go` : `${fmtBytes(used)} / Illimité`;
+        return `
+          <tr>
+            <td><b>${esc(c.name)}</b><div style="font-size:11px;color:var(--mut)">Tunnel chiffré</div></td>
+            <td>${esc(c.plan || 'Standard')}</td>
+            <td>${quota}</td>
+            <td>${fmtExpiry(c.exp)}</td>
+            <td style="color:${c.state==='actif'?'var(--ok)':'var(--warn)'}">${esc(c.state)}</td>
+            <td><button class="btn sec" style="padding:4px 9px;font-size:11px" onclick="selectCfg(${c.cid});switchTab('tunnel')">Choisir</button></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function drawChart(){
+      const cv = document.getElementById("spd-chart");
+      if(!cv) return;
+      const ctx = cv.getContext("2d");
+      const w = cv.width, h = cv.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const maxVal = Math.max(10240, ...state.chartDown, ...state.chartUp);
+      document.getElementById("chart-peak").textContent = "Pic: " + fmtBytes(maxVal) + "/s";
+
+      ctx.strokeStyle = "rgba(148,163,184,0.12)";
+      ctx.lineWidth = 1;
+      for(let i = 1; i <= 3; i++){
+        const y = (h / 4) * i;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      const plot = (arr, stroke, fill) => {
+        ctx.beginPath();
+        arr.forEach((v, i) => {
+          const x = (i / (arr.length - 1)) * w;
+          const y = h - Math.max(2, (v / maxVal) * (h - 10));
+          if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+      plot(state.chartDown, "#00e5ff", "rgba(0,229,255,0.12)");
+      plot(state.chartUp, "#6c5ce7", "rgba(108,92,231,0.12)");
+    }
+
+    function selectCfg(cid){ state.activeCid = cid; renderConfigs(); }
+    function copyHwid(){ window.devsVpn.copyText(state.hwid); addLog("HWID copié : " + state.hwid, "ok"); }
+
+    function renderLogs(){
+      const mini = document.getElementById("logs-mini");
+      const full = document.getElementById("logs-full");
+      document.getElementById("log-cnt").textContent = state.logs.length ? `(${state.logs.length})` : "";
+      const makeHtml = (items) => items.map(l => `<div class="log-${esc(l.lvl)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join("");
+      mini.innerHTML = makeHtml(state.logs.slice(-40));
+      mini.scrollTop = mini.scrollHeight;
+
+      const filtered = state.logs.filter(l => {
+        if(state.logFilter === "ok") return l.lvl === "ok";
+        if(state.logFilter === "warn") return l.lvl === "warn" || l.lvl === "err";
+        return true;
+      });
+      full.innerHTML = makeHtml(filtered);
+      full.scrollTop = full.scrollHeight;
+    }
+    function addLog(msg, lvl="info"){
+      state.logs.push({ ts: new Date().toLocaleTimeString("fr-FR"), msg, lvl });
+      if(state.logs.length > 300) state.logs.shift();
+      renderLogs();
+    }
+    function setLogFilter(f){ state.logFilter = f; renderLogs(); }
+    function copyLogs(){
+      const txt = state.logs.map(l => `[${l.ts}] ${l.msg}`).join("\n");
+      window.devsVpn.copyText(txt);
+      addLog("Journaux copiés dans le presse-papiers", "ok");
+    }
+    function clearLogs(){ state.logs = []; renderLogs(); }
+
+    async function importConfigFile(){
+      const res = await window.devsVpn.importFile();
+      if(res.canceled) return;
+      if(!res.ok){ addLog("Erreur import : " + res.error, "warn"); return; }
+      state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs();
+      addLog("Fichier importé : " + res.entry.name, "ok");
+    }
+    function openLocalCfgModal(){
+      const m = document.getElementById("ov-local-cfg");
+      if(m){ m.style.display = "flex"; toggleLocalProtoFields(); }
+    }
+    function closeLocalCfgModal(){
+      const m = document.getElementById("ov-local-cfg");
+      if(m) m.style.display = "none";
+    }
+    function toggleLocalProtoFields(){
+      const p = document.getElementById("lc-proto").value;
+      const isV2 = (p === "v2ray");
+      const isOvpn = (p === "openvpn");
+      const sub = document.getElementById("lc-v2sub").value;
+      const sec = document.getElementById("lc-sec").value;
+      document.getElementById("lc-v2sub-wrap").style.display = isV2 ? "" : "none";
+      document.querySelectorAll(".lc-non-ovpn").forEach(el => { el.style.display = isOvpn ? "none" : "grid"; });
+      document.querySelectorAll(".lc-ovpn").forEach(el => { el.style.display = isOvpn ? "" : "none"; });
+      document.querySelectorAll(".lc-ssh").forEach(el => { el.style.display = (!isV2 && !isOvpn) ? (el.style.gridTemplateColumns ? "grid" : "") : "none"; });
+      document.querySelectorAll(".lc-v2").forEach(el => { el.style.display = "none"; });
+      if(isV2){
+        document.querySelectorAll(".lc-v2:not(.lc-v2-uuid):not(.lc-v2-auth):not(.lc-v2-pass):not(.lc-v2-ss):not(.lc-v2-wg):not(.lc-v2-stream):not(.lc-v2-reality)").forEach(el => el.style.display = "");
+        if(sub === "vless" || sub === "vmess"){
+          document.querySelectorAll(".lc-v2-uuid").forEach(el => el.style.display = "grid");
+          document.querySelectorAll(".lc-v2-stream").forEach(el => el.style.display = "grid");
+          if(sec === "reality") document.querySelectorAll(".lc-v2-reality").forEach(el => el.style.display = "grid");
+        } else if(sub === "trojan"){
+          document.querySelectorAll(".lc-v2-pass").forEach(el => el.style.display = "");
+          document.querySelectorAll(".lc-v2-stream").forEach(el => el.style.display = "grid");
+          if(sec === "reality") document.querySelectorAll(".lc-v2-reality").forEach(el => el.style.display = "grid");
+        } else if(sub === "shadowsocks"){
+          document.querySelectorAll(".lc-v2-pass, .lc-v2-ss").forEach(el => el.style.display = "");
+        } else if(sub === "socks" || sub === "http"){
+          document.querySelectorAll(".lc-v2-auth").forEach(el => el.style.display = "grid");
+        } else if(sub === "wireguard"){
+          document.querySelectorAll(".lc-v2-wg").forEach(el => el.style.display = "grid");
+        } else if(sub === "hysteria2"){
+          document.querySelectorAll(".lc-v2-pass").forEach(el => el.style.display = "");
+        }
+      }
+    }
+    function parseRawLocalConfig(){
+      const raw = (document.getElementById("lc-raw").value || "").trim();
+      const msgEl = document.getElementById("lc-parse-msg");
+      if(!raw){ msgEl.textContent = "Collez une configuration d'abord."; return; }
+      const pick = (re) => { const m = raw.match(re); return m ? m[1].trim() : ""; };
+      const car = document.getElementById("lc-carrier");
+      if(/orange|maxit/i.test(raw)) car.value = "orange";
+      else if(/\bmtn\b|momo/i.test(raw)) car.value = "mtn";
+      else if(/camtel/i.test(raw)) car.value = "camtel";
+      else car.value = "all";
+
+      if(/^\s*remote\s+/m.test(raw) && (/^\s*client\b/m.test(raw) || /<ca>/i.test(raw) || /^\s*dev\s+tun/m.test(raw))){
+        document.getElementById("lc-proto").value = "openvpn";
+        toggleLocalProtoFields();
+        document.getElementById("lc-ovpn").value = raw;
+        msgEl.textContent = "✅ Profil OpenVPN (.ovpn) détecté !";
+        return;
+      }
+
+      if(/\[Interface\]/i.test(raw) && /PrivateKey\s*=/i.test(raw)){
+        document.getElementById("lc-proto").value = "v2ray";
+        document.getElementById("lc-v2sub").value = "wireguard";
+        toggleLocalProtoFields();
+        const priv = pick(/PrivateKey\s*=\s*([^\r\n]+)/i);
+        const pub = pick(/PublicKey\s*=\s*([^\r\n]+)/i);
+        const addr = pick(/Address\s*=\s*([^\r\n]+)/i);
+        const ep = pick(/Endpoint\s*=\s*([^\r\n]+)/i);
+        const dns = pick(/DNS\s*=\s*([^\r\n]+)/i);
+        if(priv) document.getElementById("lc-wg-priv").value = priv;
+        if(pub) document.getElementById("lc-wg-pub").value = pub;
+        if(addr) document.getElementById("lc-wg-addr").value = addr;
+        if(dns) document.getElementById("lc-dns").value = dns;
+        const epm = ep.match(/^([^:]+):(\d+)/);
+        if(epm){ document.getElementById("lc-host").value = epm[1]; document.getElementById("lc-port").value = epm[2]; }
+        msgEl.textContent = "✅ WireGuard détecté et rempli !";
+        return;
+      }
+
+      const hyUri = raw.match(/(?:hy2|hysteria2):\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+      if(hyUri){
+        document.getElementById("lc-proto").value = "v2ray";
+        document.getElementById("lc-v2sub").value = "hysteria2";
+        toggleLocalProtoFields();
+        document.getElementById("lc-v2pass").value = decodeURIComponent(hyUri[1]);
+        document.getElementById("lc-host").value = hyUri[2];
+        document.getElementById("lc-port").value = hyUri[3];
+        const qh = hyUri[4] || "";
+        const hi = qh.indexOf("#");
+        if(hi >= 0) document.getElementById("lc-name").value = decodeURIComponent(qh.slice(hi + 1)).replace(/_/g, " ").trim();
+        const qs = hi >= 0 ? qh.slice(0, hi) : qh;
+        if(qs.startsWith("?")){
+          const sp = new URLSearchParams(qs.slice(1));
+          if(sp.get("sni")) document.getElementById("lc-sni").value = sp.get("sni");
+        }
+        msgEl.textContent = "✅ Hysteria2 détecté et rempli !";
+        return;
+      }
+
+      const socksUri = raw.match(/socks5?:\/\/(?:([^:@\s]+):([^@\s]+)@)?([^:\s\/?#]+):(\d+)/i);
+      if(socksUri){
+        document.getElementById("lc-proto").value = "v2ray";
+        document.getElementById("lc-v2sub").value = "socks";
+        toggleLocalProtoFields();
+        if(socksUri[1]) document.getElementById("lc-proxy-user").value = decodeURIComponent(socksUri[1]);
+        if(socksUri[2]) document.getElementById("lc-proxy-pass").value = decodeURIComponent(socksUri[2]);
+        document.getElementById("lc-host").value = socksUri[3];
+        document.getElementById("lc-port").value = socksUri[4];
+        msgEl.textContent = "✅ SOCKS5 détecté et rempli !";
+        return;
+      }
+
+      const vmessUri = raw.match(/vmess:\/\/([A-Za-z0-9+/=_-]+)/i);
+      if(vmessUri){
+        try {
+          const j = JSON.parse(atob(vmessUri[1].replace(/-/g, "+").replace(/_/g, "/")));
+          document.getElementById("lc-proto").value = "v2ray";
+          document.getElementById("lc-v2sub").value = "vmess";
+          toggleLocalProtoFields();
+          if(j.ps) document.getElementById("lc-name").value = j.ps;
+          if(j.add) document.getElementById("lc-host").value = j.add;
+          document.getElementById("lc-port").value = j.port || "443";
+          if(j.id) document.getElementById("lc-uuid").value = j.id;
+          if(j.aid !== undefined) document.getElementById("lc-aid").value = j.aid;
+          if(j.scy) document.getElementById("lc-enc").value = j.scy;
+          if(j.host) document.getElementById("lc-host-hdr").value = j.host;
+          if(j.sni || j.host) document.getElementById("lc-sni").value = j.sni || j.host;
+          if(j.net && ["tcp","ws","grpc"].includes(j.net)) document.getElementById("lc-trans").value = j.net;
+          document.getElementById("lc-sec").value = (j.tls === "tls") ? "tls" : "none";
+          if(j.path) document.getElementById("lc-path").value = j.path;
+          if(j.fp) document.getElementById("lc-fp").value = j.fp;
+          if(j.alpn) document.getElementById("lc-alpn").value = j.alpn;
+          if(j.allowInsecure === true || j.allowInsecure === 1 || j.allowInsecure === "1") document.getElementById("lc-allow-insecure").checked = true;
+          msgEl.textContent = "✅ VMess détecté et rempli !";
+          return;
+        } catch {}
+      }
+
+      const trojanUri = raw.match(/trojan:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+      if(trojanUri){
+        document.getElementById("lc-proto").value = "v2ray";
+        document.getElementById("lc-v2sub").value = "trojan";
+        toggleLocalProtoFields();
+        document.getElementById("lc-v2pass").value = decodeURIComponent(trojanUri[1]);
+        document.getElementById("lc-host").value = trojanUri[2];
+        document.getElementById("lc-port").value = trojanUri[3];
+        const qh = trojanUri[4] || "";
+        const hi = qh.indexOf("#");
+        if(hi >= 0) document.getElementById("lc-name").value = decodeURIComponent(qh.slice(hi + 1)).replace(/_/g, " ").trim();
+        const qs = hi >= 0 ? qh.slice(0, hi) : qh;
+        if(qs.startsWith("?")){
+          const sp = new URLSearchParams(qs.slice(1));
+          if(sp.get("sni")) document.getElementById("lc-sni").value = sp.get("sni");
+          if(sp.get("type") && ["tcp","ws","grpc"].includes(sp.get("type"))) document.getElementById("lc-trans").value = sp.get("type");
+          if(sp.get("security")) document.getElementById("lc-sec").value = sp.get("security") === "none" ? "none" : "tls";
+          if(sp.get("path")) document.getElementById("lc-path").value = sp.get("path");
+        }
+        msgEl.textContent = "✅ Trojan détecté et rempli !";
+        return;
+      }
+
+      const ssUri = raw.match(/ss:\/\/([^\s#]+)(?:#([^\s]*))?/i);
+      if(ssUri){
+        try {
+          document.getElementById("lc-proto").value = "v2ray";
+          document.getElementById("lc-v2sub").value = "shadowsocks";
+          toggleLocalProtoFields();
+          let body = ssUri[1];
+          if(ssUri[2]) document.getElementById("lc-name").value = decodeURIComponent(ssUri[2]).replace(/_/g, " ").trim();
+          let userInfo = "", hostPort = "";
+          if(body.includes("@")){
+            const parts = body.split("@");
+            userInfo = atob(decodeURIComponent(parts[0]));
+            hostPort = parts[1].split("?")[0];
+          } else {
+            const dec = atob(body);
+            const atIdx = dec.lastIndexOf("@");
+            userInfo = dec.slice(0, atIdx);
+            hostPort = dec.slice(atIdx + 1);
+          }
+          const cIdx = userInfo.indexOf(":");
+          if(cIdx >= 0){
+            document.getElementById("lc-ss-method").value = userInfo.slice(0, cIdx);
+            document.getElementById("lc-v2pass").value = userInfo.slice(cIdx + 1);
+          }
+          const hp = hostPort.match(/^([^:]+):(\d+)/);
+          if(hp){
+            document.getElementById("lc-host").value = hp[1];
+            document.getElementById("lc-port").value = hp[2];
+          }
+          msgEl.textContent = "✅ Shadowsocks détecté et rempli !";
+          return;
+        } catch {}
+      }
+
+      const vlessUri = raw.match(/vless:\/\/([^@\s]+)@([^:\s\/?#]+):(\d+)([^\s]*)/i);
+      const isVless = Boolean(vlessUri || /VLESS\s+EXTRACTED|UUID\s*:/i.test(raw));
+      if(isVless){
+        document.getElementById("lc-proto").value = "v2ray";
+        document.getElementById("lc-v2sub").value = "vless";
+        toggleLocalProtoFields();
+        let name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
+        let host = pick(/(?:ADDRESS|IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
+        let port = pick(/PORT\s*:\s*(\d+)/i);
+        let uuid = pick(/UUID\s*:\s*([^\r\n]+)/i);
+        let sni = pick(/SNI\s*:\s*([^\r\n]+)/i);
+        let trans = pick(/TRANSPORT\s*:\s*([^\r\n]+)/i).toLowerCase();
+        let sec = pick(/SECURITY\s*:\s*([^\r\n]+)/i).toLowerCase();
+        if(vlessUri){
+          if(!uuid) uuid = decodeURIComponent(vlessUri[1]);
+          if(!host) host = vlessUri[2];
+          if(!port) port = vlessUri[3];
+          const qh = vlessUri[4] || "";
+          const hi = qh.indexOf("#");
+          if(hi >= 0 && !name) name = decodeURIComponent(qh.slice(hi + 1)).replace(/_/g, " ").trim();
+          const qs = hi >= 0 ? qh.slice(0, hi) : qh;
+          if(qs.startsWith("?")){
+            const sp = new URLSearchParams(qs.slice(1));
+            if(!sni && sp.get("sni")) sni = sp.get("sni");
+            if(!trans && sp.get("type")) trans = sp.get("type").toLowerCase();
+            if(!sec && sp.get("security")) sec = sp.get("security").toLowerCase();
+            if(sp.get("path")) document.getElementById("lc-path").value = sp.get("path");
+            if(sp.get("flow")) document.getElementById("lc-flow").value = sp.get("flow");
+            if(sp.get("pbk")) document.getElementById("lc-pbk").value = sp.get("pbk");
+            if(sp.get("sid")) document.getElementById("lc-sid").value = sp.get("sid");
+            if(sp.get("fp")) document.getElementById("lc-fp").value = sp.get("fp");
+          }
+        }
+        if(name) document.getElementById("lc-name").value = name;
+        if(host) document.getElementById("lc-host").value = host;
+        document.getElementById("lc-port").value = port || "443";
+        if(uuid) document.getElementById("lc-uuid").value = uuid;
+        if(sni && !/^\(vide/i.test(sni)) document.getElementById("lc-sni").value = sni;
+        if(trans === "tcp") trans = "raw";
+        if(trans && ["raw","ws","grpc","httpupgrade","xhttp","kcp"].includes(trans)) document.getElementById("lc-trans").value = trans;
+        if(sec && ["tls","reality","none"].includes(sec)) document.getElementById("lc-sec").value = sec;
+        toggleLocalProtoFields();
+        msgEl.textContent = "✅ VLESS détecté et rempli !";
+        return;
+      }
+
+      document.getElementById("lc-proto").value = "ssh";
+      toggleLocalProtoFields();
+      let name = pick(/(?:NAME|NOM)\s*:\s*([^\r\n]+)/i);
+      let host = pick(/(?:IP\/HOST|HOST|IP)\s*:\s*([^\r\n]+)/i);
+      let port = pick(/PORT\s*:\s*(\d+)/i);
+      let user = pick(/USER(?:NAME)?\s*:\s*([^\r\n]+)/i);
+      let pass = pick(/PASS(?:WORD)?\s*:\s*([^\r\n]+)/i);
+      let sni = pick(/SNI\s*:\s*([^\r\n]+)/i);
+      const payMatch = raw.match(/PAYLOAD\s*:\s*[\r\n]+([^\r\n]+)/i) || raw.match(/PAYLOAD\s*:\s*([^\r\n]+)/i);
+      const payload = payMatch ? payMatch[1].trim() : "";
+      const readyMatch = raw.match(/([a-zA-Z0-9.-]+):(\d+)@([^:\s]+):([^\s,]+)/);
+      if(readyMatch){
+        if(!host) host = readyMatch[1];
+        if(!port) port = readyMatch[2];
+        if(!user) user = readyMatch[3];
+        if(!pass) pass = readyMatch[4];
+      }
+      if(name) document.getElementById("lc-name").value = name;
+      if(host) document.getElementById("lc-host").value = host;
+      if(port) document.getElementById("lc-port").value = port;
+      if(user) document.getElementById("lc-user").value = user;
+      if(pass) document.getElementById("lc-pass").value = pass;
+      if(sni && !/^\(vide/i.test(sni)) document.getElementById("lc-sni").value = sni;
+      if(payload) document.getElementById("lc-payload").value = payload;
+      msgEl.textContent = "✅ SSH détecté et rempli !";
+    }
+    async function saveLocalConfigForm(){
+      const p = document.getElementById("lc-proto").value;
+      const isV2 = (p === "v2ray");
+      const isOvpn = (p === "openvpn");
+      const proto = isOvpn ? "openvpn" : (isV2 ? document.getElementById("lc-v2sub").value : "ssh");
+      const isProxySub = (proto === "socks" || proto === "http");
+      const data = {
+        protocol: proto,
+        carrier: document.getElementById("lc-carrier").value,
+        name: document.getElementById("lc-name").value.trim(),
+        host: document.getElementById("lc-host").value.trim(),
+        port: Number(document.getElementById("lc-port").value || 80),
+        user: isProxySub ? document.getElementById("lc-proxy-user").value.trim() : document.getElementById("lc-user").value.trim(),
+        pass: isProxySub ? document.getElementById("lc-proxy-pass").value.trim() : (isV2 ? document.getElementById("lc-v2pass").value.trim() : document.getElementById("lc-pass").value.trim()),
+        mode: document.getElementById("lc-mode").value,
+        payload: document.getElementById("lc-payload").value.trim(),
+        uuid: document.getElementById("lc-uuid").value.trim(),
+        alterId: Number(document.getElementById("lc-aid").value || 0),
+        encryption: document.getElementById("lc-enc").value,
+        flow: document.getElementById("lc-flow").value.trim(),
+        security: document.getElementById("lc-sec").value,
+        transport: document.getElementById("lc-trans").value,
+        path: document.getElementById("lc-path").value.trim(),
+        host_hdr: document.getElementById("lc-host-hdr").value.trim() || document.getElementById("lc-sni").value.trim(),
+        sni: document.getElementById("lc-sni").value.trim(),
+        method: document.getElementById("lc-ss-method").value,
+        pbk: document.getElementById("lc-pbk").value.trim(),
+        sid: document.getElementById("lc-sid").value.trim(),
+        fp: document.getElementById("lc-fp").value.trim(),
+        alpn: document.getElementById("lc-alpn").value,
+        allowInsecure: Boolean(document.getElementById("lc-allow-insecure").checked),
+        pinnedSha256: document.getElementById("lc-pinned-sha").value.trim(),
+        verifyCertName: document.getElementById("lc-verify-cert").value.trim(),
+        wgPriv: document.getElementById("lc-wg-priv").value.trim(),
+        wgPub: document.getElementById("lc-wg-pub").value.trim(),
+        wgAddr: document.getElementById("lc-wg-addr").value.trim(),
+        dns: document.getElementById("lc-dns").value.trim(),
+        antiDpi: Boolean(document.getElementById("lc-antidpi").checked),
+        ovpn: document.getElementById("lc-ovpn").value,
+      };
+      const res = await window.devsVpn.saveLocalConfig(data);
+      if(!res.ok){ addLog("Erreur config locale : " + res.error, "warn"); return; }
+      state.configs = res.configs;
+      state.activeCid = res.entry.cid;
+      setCfgSource("local");
+      closeLocalCfgModal();
+      addLog("✅ Config locale ajoutée : " + res.entry.name + " (" + proto.toUpperCase() + ")", "ok");
+    }
+    document.addEventListener("dragover", (e) => { e.preventDefault(); });
+    document.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if(!f) return;
+      try {
+        const txt = await f.text();
+        const res = await window.devsVpn.importText(txt);
+        if(!res.ok){ addLog("Erreur import : " + res.error, "warn"); return; }
+        state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs();
+        addLog("Fichier importé : " + res.entry.name, "ok");
+      } catch(err){
+        addLog("Erreur import : " + err.message, "warn");
+      }
+    });
+    async function manualSync(){
+      addLog("Synchronisation en cours...", "info");
+      const h = await window.devsVpn.syncNow();
+      if(h && h.ok) addLog("✅ Synchronisé (" + (h.assigned_configs ? h.assigned_configs.length : 0) + " config(s))", "ok");
+      else addLog("Échec sync : " + (h && h.error ? h.error : "erreur réseau"), "warn");
+    }
+    async function redeemCode(){
+      const inp = document.getElementById("code-in");
+      const code = inp.value.trim();
+      if(!code) return false;
+      const res = await window.devsVpn.redeem(code);
+      if(!res.ok){ addLog("Erreur code : " + res.error, "warn"); return false; }
+      inp.value = "";
+      if(res.configs){ state.configs = res.configs; state.activeCid = res.entry.cid; renderConfigs(); addLog("Config activée : " + res.entry.name, "ok"); }
+      else { addLog("Recharge Data appliquée !", "ok"); }
+      return false;
+    }
+    let connectingUi = false;
+    async function setEngine(m){
+  ['auto','ssh','vless'].forEach((k) => {
+    const b = document.getElementById('eng-' + k);
+    if(b){
+      b.style.borderColor = (k === m) ? 'var(--ac)' : '';
+      b.style.color = (k === m) ? 'var(--ac)' : '';
+    }
+  });
+  try{ localStorage.setItem('devs_engine', m); }catch{}
+  if(window.devsVpn && window.devsVpn.setEngineMode) window.devsVpn.setEngineMode(m);
+}
+try{ const _se = localStorage.getItem('devs_engine'); if(_se) setEngine(_se); }catch{}
+async function toggleConnect(){
+      if(connectingUi) return;
+      if(state.connected){
+        await window.devsVpn.disconnect();
+      } else {
+        if(!state.activeCid && state.configs.length) state.activeCid = state.configs[0].cid;
+        if(!state.activeCid){ addLog("Sélectionnez une configuration d'abord", "warn"); return; }
+        connectingUi = true;
+        const btn = document.getElementById("pwr-btn");
+        btn.textContent = "CONNEXION...";
+        btn.style.opacity = "0.75";
+        try {
+          const res = await window.devsVpn.connect(state.activeCid);
+          if(!res.ok) addLog("Échec connexion : " + res.error, "warn");
+        } finally {
+          connectingUi = false;
+          btn.style.opacity = "";
+          if(!state.connected) btn.textContent = "CONNECTER";
+        }
+      }
+    }
+    function toggleProxy(v){ window.devsVpn.setProxyMode(v); }
+    function toggleTun(v){ window.devsVpn.setTunMode(v); }
+    async function delCfg(cid){
+      const r = await window.devsVpn.deleteConfig(cid);
+      if(r && r.ok){ state.configs = r.configs; state.activeCid = r.activeCid; renderConfigs(); }
+    }
+    async function pingSelected(){
+      const cid = state.activeCid || (state.configs[0] && state.configs[0].cid);
+      if(!cid){ addLog("Sélectionnez une config pour tester le ping", "warn"); return; }
+      addLog("Test ping TCP en cours...", "info");
+      const r = await window.devsVpn.pingServer(cid);
+      if(r.ok) addLog(`⚡ Ping serveur : ${r.ms} ms`, "ok");
+      else addLog(`Ping échoué : ${r.error}`, "warn");
+    }
+    function openUpdateUrl(){ window.devsVpn.installUpdate(state.updateUrl); }
+    async function checkAppUpdate(){
+      addLog("Recherche de mise à jour...", "info");
+      const h = await window.devsVpn.hello();
+      if(!h || !h.ok){ addLog("Impossible de contacter le serveur de mise à jour", "warn"); return; }
+      const u = h.update;
+      if(u && (u.update_available || u.must_update || u.warning_update)){
+        addLog(`Nouvelle version disponible : v${u.latest_version}`, "warn");
+      } else {
+        addLog("Votre application est à jour !", "ok");
+      }
+    }
+
+    function applyPanelStatus(d){
+      document.getElementById("ov-block").style.display = d.blocked ? "flex" : "none";
+      if(d.blocked){
+        document.getElementById("blk-title").textContent = d.banned ? "Appareil banni" : "Appareil suspendu";
+        document.getElementById("blk-txt").textContent = (d.error || "") + (d.device_message ? " — " + d.device_message : "");
+        return;
+      }
+      const u = d.update || null;
+      const banUpd = document.getElementById("ban-upd");
+      const dlBtn = document.getElementById("upd-dl-btn");
+      const dot = document.getElementById("upd-dot");
+      if(u){
+        state.updateUrl = (u.download_url && !/github\.com/i.test(u.download_url)) ? u.download_url : "https://devs-vpn-panel.vercel.app/telecharger?platform=ubuntu";
+        if(state.updateUrl.endsWith("/telecharger") || state.updateUrl.endsWith("/download")){
+          state.updateUrl += "?platform=ubuntu";
+        }
+        document.getElementById("upd-lat-ver").textContent = "v" + (u.latest_version || "1.0.0");
+        document.getElementById("upd-min-ver").textContent = "v" + (u.min_version || "1.0.0");
+        document.getElementById("upd-changelog").textContent = u.changelog || "Aucune note de version.";
+        const hasNew = Boolean(u.update_available || u.must_update || u.warning_update);
+        dot.style.display = hasNew ? "inline" : "none";
+        dlBtn.style.display = hasNew ? "inline-flex" : "none";
+        const badge = document.getElementById("upd-badge");
+        if(u.must_update){
+          badge.textContent = "Obligatoire (bloquée)";
+          badge.style.color = "var(--bad)"; badge.style.background = "rgba(244,63,94,.16)";
+          document.getElementById("upd-deadline").textContent = "Délai expiré — mise à jour requise";
+        } else if(u.warning_update){
+          const hrs = Math.floor((u.seconds_left || 0) / 3600);
+          const mins = Math.floor(((u.seconds_left || 0) % 3600) / 60);
+          const remTxt = hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`;
+          badge.textContent = `Obligatoire dans ${remTxt}`;
+          badge.style.color = "var(--warn)"; badge.style.background = "rgba(245,158,11,.16)";
+          document.getElementById("upd-deadline").textContent = `Blocage dans ${remTxt}`;
+          banUpd.innerHTML = `⚠️ <b>Mise à jour v${esc(u.latest_version)} obligatoire</b> dans <b>${remTxt}</b> (après ce délai, l'ancienne version ne sera plus acceptée). <a href="#" onclick="event.preventDefault();openUpdateUrl()" style="color:#fff;font-weight:700;margin-left:6px">Mettre à jour maintenant →</a>`;
+          banUpd.style.display = "block";
+        } else if(u.update_available){
+          badge.textContent = `v${u.latest_version} disponible`;
+          badge.style.color = "var(--ac)"; badge.style.background = "rgba(0,229,255,.14)";
+          document.getElementById("upd-deadline").textContent = "Mise à jour optionnelle";
+          banUpd.style.display = "none";
+        } else {
+          badge.textContent = "À jour";
+          badge.style.color = "var(--ok)"; badge.style.background = "rgba(16,185,129,.14)";
+          document.getElementById("upd-deadline").textContent = "Aucune restriction";
+          banUpd.style.display = "none";
+        }
+      } else {
+        banUpd.style.display = "none";
+      }
+      if(u && u.must_update){
+        document.getElementById("upd-txt").textContent = `Cette version n'est plus prise en charge. La version ${u.latest_version} est obligatoire. ${u.changelog || ''}`;
+        document.getElementById("ov-update").style.display = "flex";
+      } else {
+        document.getElementById("ov-update").style.display = "none";
+      }
+      const ann = document.getElementById("ban-ann");
+      if(d.announcement){
+        let safe = String(d.announcement)
+          .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+          .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, "")
+          .replace(/javascript:/gi, "");
+        if(!/<a\s/i.test(safe)){
+          safe = safe.replace(/(https?:\/\/[^\s<]+)/gi, '<a href="$1">$1</a>');
+        }
+        ann.innerHTML = safe;
+        ann.querySelectorAll("a[href]").forEach(a => {
+          a.onclick = (ev) => { ev.preventDefault(); window.devsVpn.openUrl(a.getAttribute("href")); };
+        });
+        ann.style.display = "block";
+      } else {
+        ann.style.display = "none";
+      }
+      const dmsg = document.getElementById("ban-msg");
+      if(d.device_message){ dmsg.textContent = "💬 " + d.device_message; dmsg.style.display = "block"; } else { dmsg.style.display = "none"; }
+      if(typeof d.total_bytes === "number") state.panelTotalBytes = d.total_bytes;
+      if(typeof d.left_bytes === "number") state.panelLeftBytes = d.left_bytes;
+      if(d.configs){
+        state.configs = d.configs;
+        state.syncedSessionBytes = state.liveSessionBytes;
+        if(!state.activeCid && state.configs.length) state.activeCid = state.configs[0].cid;
+        renderConfigs();
+      }
+      if(d.socials) applySocials(d.socials);
+    }
+    function applySocials(s){
+      state.socials = s || {};
+      document.getElementById("soc-wa").style.display = state.socials.whatsapp ? "grid" : "none";
+      document.getElementById("soc-tg").style.display = state.socials.telegram ? "grid" : "none";
+      document.getElementById("soc-fb").style.display = state.socials.facebook ? "grid" : "none";
+    }
+    function openSocial(k){
+      if(state.socials && state.socials[k]) window.devsVpn.openUrl(state.socials[k]);
+    }
+    function initSig(){
+      const el = document.getElementById("sig-wrap");
+      if(!el) return;
+      const txt = "BY DEVS-DYLAN";
+      const offsets = [
+        [-28,-16,-35],[18,-22,28],[0,0,0],
+        [-22,14,-25],[14,-18,22],[-16,-24,-18],[24,12,30],
+        [10,-14,-12],[-18,-20,25],[22,16,-28],[-14,18,20],[16,-22,-24],[-26,14,32]
+      ];
+      if(el) el.innerHTML = [...txt].map((ch, idx) => {
+        if(ch === " ") return '<span class="sig-ch sp"></span>';
+        const [dx, dy, rot] = offsets[idx % offsets.length];
+        const cls = idx < 2 ? "sig-ch by" : "sig-ch";
+        return `<span class="${cls}" style="--i:${idx};--dx:${dx}px;--dy:${dy}px;--rot:${rot}deg">${ch}</span>`;
+      }).join("");
+      const sp = document.getElementById("splash-sig");
+      if(sp) sp.innerHTML = [...txt].map((ch, idx) => {
+        if(ch === " ") return '<span class="sp-ch sp"></span>';
+        const [dx, dy, rot] = offsets[idx % offsets.length];
+        const cls = idx < 2 ? "sp-ch by" : "sp-ch";
+        return `<span class="${cls}" style="--i:${idx};--dx:${dx*1.6}px;--dy:${dy*1.6}px;--rot:${rot}deg">${ch}</span>`;
+      }).join("");
+      setTimeout(() => { const s = document.getElementById("splash"); if(s) s.classList.add("hide"); }, 500);
+    }
+
+    window.devsVpn.onState(async (s) => {
+      state.connected = s.connected;
+      state.connectedAt = s.connected ? (state.connectedAt || Date.now()) : null;
+      if(!s.connected){ state.liveSessionBytes = 0; state.syncedSessionBytes = 0; renderActiveQuota(); }
+      const btn = document.getElementById("pwr-btn");
+      btn.classList.toggle("on", s.connected);
+      btn.textContent = s.connected ? "DÉCONNECTER" : "CONNECTER";
+      document.getElementById("status-title").textContent = s.connected ? `Connecté · ${s.name || 'VPN'}` : "Déconnecté";
+      document.getElementById("status-sub").textContent = s.connected ? (s.tun ? "VPN Global (TUN) actif · Toutes les applications protégées" : "Tunnel chiffré actif · Proxy système") : "Sélectionnez une configuration puis cliquez sur Connecter.";
+      document.getElementById("sess-timer").style.display = s.connected ? "inline" : "none";
+      const ipEl = document.getElementById("vpn-ip-lbl");
+      if(s.connected){
+        ipEl.textContent = "IP: ...";
+        const r = await window.devsVpn.getVpnIp();
+        ipEl.textContent = r && r.ok ? `IP VPN: ${r.ip}` : "";
+      } else {
+        ipEl.textContent = "";
+      }
+    });
+    window.devsVpn.onLog((l) => addLog(l.msg, l.level));
+    window.devsVpn.onPanelStatus(applyPanelStatus);
+    window.devsVpn.onSpeed((sp) => {
+      state.liveSessionBytes = (sp.rxBytes || 0) + (sp.txBytes || 0);
+      document.getElementById("spd-down").textContent = fmtBytes(sp.downBps) + "/s";
+      document.getElementById("spd-up").textContent = fmtBytes(sp.upBps) + "/s";
+      document.getElementById("spd-tot").textContent = fmtBytes(sp.totalBytes);
+      document.getElementById("sub-rx").textContent = "Session: " + fmtBytes(sp.rxBytes || 0);
+      document.getElementById("sub-tx").textContent = "Session: " + fmtBytes(sp.txBytes || 0);
+      document.getElementById("u-rx").textContent = fmtBytes(sp.rxBytes || 0);
+      document.getElementById("u-tx").textContent = fmtBytes(sp.txBytes || 0);
+
+      const dur = sp.connectedAt ? fmtDuration(Date.now() - sp.connectedAt) : "00:00:00";
+      document.getElementById("sub-dur").textContent = "Durée: " + dur;
+      document.getElementById("sess-timer").textContent = "⏱ " + dur;
+
+      state.chartDown.push(sp.downBps || 0); if(state.chartDown.length > 60) state.chartDown.shift();
+      state.chartUp.push(sp.upBps || 0); if(state.chartUp.length > 60) state.chartUp.shift();
+      if(document.getElementById("tab-usage").classList.contains("on")) drawChart();
+      renderActiveQuota();
+    });
+
+    (async () => {
+      const init = await window.devsVpn.getInit();
+      state.hwid = init.hwid;
+      state.hostname = init.hostname || "Linux";
+      state.panelUrl = init.panelUrl;
+      state.configs = init.configs || [];
+      state.activeCid = init.activeCid;
+      state.connectedAt = init.connectedAt || null;
+      document.getElementById("hwid-txt").textContent = init.hwid;
+      document.getElementById("ver-lbl").textContent = "Windows · v" + init.version;
+      document.getElementById("info-hwid").textContent = init.hwid;
+      document.getElementById("info-host").textContent = state.hostname;
+      document.getElementById("info-ver").textContent = "Devs-Vpn Linux v" + init.version;
+      document.getElementById("upd-cur-ver").textContent = "v" + init.version;
+      document.getElementById("info-socks").textContent = `127.0.0.1:${init.socksPort || 10808}`;
+      document.getElementById("info-panel").textContent = "Devs-Vpn Cloud";
+      applySocials(init.socials || {});
+      renderConfigs();
+      initSig();
+      addLog("Synchronisation en cours...");
+      const h = await window.devsVpn.hello();
+      if(h && h.ok) addLog("✅ Synchronisé", "ok");
+    })();
+
+    let selPlan = null, payMethod = "OM", proofB64 = "";
+    function fmtPlanDur(p){
+      const parts = [];
+      if(p.duration_days) parts.push(p.duration_days + "j");
+      if(p.duration_hours) parts.push(p.duration_hours + "h");
+      if(p.duration_minutes) parts.push(p.duration_minutes + "m");
+      return parts.length ? parts.join(" ") : "Illimitée";
+    }
+    async function loadPlans(){
+      const d = await window.devsVpn.getPlans();
+      if(d && d.ok){
+        state.plans = d.plans || [];
+        state.payment = d.payment || {};
+        renderPlans();
+      } else {
+        document.getElementById("plans-grid").innerHTML = '<div style="color:var(--bad);font-size:13px">Impossible de charger les forfaits : ' + esc((d && d.error) || "Hors ligne") + '</div>';
+      }
+      loadMyOrders();
+    }
+    async function loadMyOrders(){
+      const d = await window.devsVpn.getMyOrders();
+      if(d && d.ok){
+        const prevApp = (state.orders || []).filter(o => o.status === "approved").length;
+        state.orders = d.orders || [];
+        const nowApp = state.orders.filter(o => o.status === "approved").length;
+        renderOrders();
+        if(nowApp > prevApp) await window.devsVpn.hello();
+      }
+    }
+    let planCarrierFilter="all";
+    function setPlanCarrier(c){ planCarrierFilter=c||"all"; ["all","orange","mtn"].forEach(k=>{ const b=document.getElementById("pc-"+k); if(b) b.className=(k===planCarrierFilter)?"btn":"btn sec"; }); renderPlans(); }
+    function carrierLogoSvg(pc){
+      if(pc==="mtn") return '<span style="display:inline-flex;align-items:center;border-radius:99px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.35)"><svg width="42" height="19" viewBox="0 0 46 22"><rect width="46" height="22" rx="11" fill="#FFCC00"/><rect x="1.5" y="1.5" width="43" height="19" rx="9.5" fill="none" stroke="#111827" stroke-width="1.4"/><text x="23" y="15" text-anchor="middle" fill="#111827" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="10.5">MTN</text></svg></span>';
+      if(pc==="orange") return '<span style="display:inline-flex;align-items:center;border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.35)"><svg width="48" height="19" viewBox="0 0 52 22"><rect width="52" height="22" rx="4" fill="#FF7900"/><text x="26" y="14.8" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="10.5">orange</text></svg></span>';
+      return '<span style="font-size:10.5px;padding:2px 7px;border-radius:99px;background:rgba(56,189,248,.16);color:#7dd3fc;font-weight:700">🌐 Tous</span>';
+    }
+    function planTierIconSvg(p){
+      const col=p.badge_color||"#00e5ff";
+      const nm=(p.name||"").toLowerCase();
+      const pr=(p.price||"").toLowerCase();
+      const days=Number(p.duration_days||0);
+      let path='';
+      if(nm.includes("test")||pr==="gratuit") path='<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>';
+      else if(p.daily_gb&&p.daily_gb>0) path='<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/><path d="M12 7v5l3 2"/>';
+      else if(days>=30) path='<path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z"/><path d="M5 20h14"/>';
+      else if(days>=20) path='<path d="M6 3h12l4 6-10 13L2 9z"/><path d="M2 9h20"/>';
+      else if(days>=15) path='<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>';
+      else if(days>=10) path='<path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>';
+      else if(days>=7) path='<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>';
+      else path='<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>';
+      return `<div style="width:36px;height:36px;border-radius:10px;flex-shrink:0;display:grid;place-items:center;background:${esc(col)}22;border:1px solid ${esc(col)}55;color:${esc(col)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${path}</svg></div>`;
+    }
+    function fmtPlanQuota(p){
+      if(p.daily_gb&&p.daily_gb>0) return (p.daily_gb<1?Math.round(p.daily_gb*1000)+' Mo/jour':p.daily_gb+' Go/jour');
+      return p.gb>0?(p.gb<1?Math.round(p.gb*1000)+' Mo':p.gb+' Go'):'Illimité';
+    }
+    function renderPlans(){
+      const g = document.getElementById("plans-grid");
+      const all = state.plans || [];
+      const list = planCarrierFilter === "all" ? all : all.filter(p => (p.carrier || "all").toLowerCase() === planCarrierFilter || (p.carrier || "all").toLowerCase() === "all");
+      if(!list.length){ g.innerHTML = '<div style="color:var(--mut);font-size:13px">Aucun forfait disponible pour cet opérateur.</div>'; return; }
+      g.innerHTML = list.map(p => {
+        const pc = (p.carrier || "all").toLowerCase();
+        const bCol = pc === "mtn" ? "rgba(255,204,0,.45)" : (pc === "orange" ? "rgba(255,121,0,.45)" : "var(--line)");
+        const barCol = pc === "mtn" ? "#FFCC00" : (pc === "orange" ? "#FF7900" : esc(p.badge_color || "var(--ac)"));
+        return `<div style="padding:14px;border-radius:12px;border:1px solid ${bCol};border-top:3px solid ${barCol};background:rgba(255,255,255,.03);display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+        <div>
+          ${p.image_b64 ? `<img src="${p.image_b64}" alt="${esc(p.name)}" style="width:100%;height:110px;object-fit:cover;border-radius:9px;margin-bottom:8px;border:1px solid var(--line)">` : ''}
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+            <div style="display:flex;align-items:center;gap:9px;min-width:0">
+              ${planTierIconSvg(p)}
+              <div style="min-width:0">
+                <b style="font-size:14.5px;color:${esc(p.badge_color || 'var(--txt)')};display:block;line-height:1.2">${esc(p.name)}</b>
+                <b style="font-size:13.5px;color:var(--ok)">${esc(p.price || 'Sur demande')}</b>
+              </div>
+            </div>
+            ${carrierLogoSvg(pc)}
+          </div>
+          <div style="font-size:12.5px;color:var(--mut);margin-top:8px">
+            ${fmtPlanQuota(p)} · ${fmtPlanDur(p)}${p.down_mbps > 0 ? (' · ' + p.down_mbps + ' Mbps') : ''}
+            ${p.description ? ('<br>' + esc(p.description)) : ''}
+          </div>
+        </div>
+        <button class="btn" style="width:100%" onclick="selectPlan(${p.id})">Choisir ce forfait</button>
+      </div>`;
+      }).join("");
+    }
+    function selectPlan(id){
+      selPlan = (state.plans || []).find(p => p.id === id);
+      if(!selPlan) return;
+      proofB64 = "";
+      document.getElementById("proof-file").value = "";
+      document.getElementById("proof-prev").style.display = "none";
+      document.getElementById("proof-lbl").textContent = "📷 Sélectionner la capture d'écran (PNG / JPG)";
+      document.getElementById("pay-err").style.display = "none";
+      document.getElementById("pay-plan-title").textContent = "Forfait : " + selPlan.name;
+      document.getElementById("pay-amount").textContent = selPlan.price || "Voir admin";
+      document.getElementById("pay-meta").textContent = fmtPlanQuota(selPlan) + " · " + fmtPlanDur(selPlan);
+      document.getElementById("plans-list-view").style.display = "none";
+      document.getElementById("plan-pay-view").style.display = "block";
+      pickMethod((selPlan&&selPlan.carrier==="mtn")?"MOMO":"OM");
+    }
+    function closePayView(){
+      document.getElementById("plan-pay-view").style.display = "none";
+      document.getElementById("plans-list-view").style.display = "block";
+    }
+    function pickMethod(m){
+      payMethod = m;
+      const p = state.payment || {};
+      const bOm = document.getElementById("btn-om"), bMo = document.getElementById("btn-momo");
+      if(m === "OM"){
+        bOm.className = "btn"; bOm.style.background = "linear-gradient(135deg,#f97316,#ea580c)";
+        bMo.className = "btn sec"; bMo.style.background = "";
+        document.getElementById("pay-method-lbl").textContent = "🟠 Numéro Orange Money";
+        document.getElementById("pay-dest-num").textContent = p.om_number || "Non configuré";
+        document.getElementById("pay-dest-name").textContent = p.om_name ? ("Nom : " + p.om_name) : "";
+      } else {
+        bMo.className = "btn"; bMo.style.background = "linear-gradient(135deg,#eab308,#ca8a04)";
+        bOm.className = "btn sec"; bOm.style.background = "";
+        document.getElementById("pay-method-lbl").textContent = "🟡 Numéro MTN Mobile Money";
+        document.getElementById("pay-dest-num").textContent = p.momo_number || "Non configuré";
+        document.getElementById("pay-dest-name").textContent = p.momo_name ? ("Nom : " + p.momo_name) : "";
+      }
+      document.getElementById("pay-instr").textContent = p.instructions || "";
+    }
+    function copyPayNum(){
+      const n = document.getElementById("pay-dest-num").textContent || "";
+      if(!n || n === "—") return;
+      window.devsVpn.copyText(n);
+      addLog("📋 Numéro copié : " + n, "ok");
+    }
+    function onProofFile(inp){
+      const f = inp.files && inp.files[0];
+      if(!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 900;
+          let w = img.width, h = img.height;
+          if(w > maxW){ h = Math.round(h * maxW / w); w = maxW; }
+          const cv = document.createElement("canvas");
+          cv.width = w; cv.height = h;
+          cv.getContext("2d").drawImage(img, 0, 0, w, h);
+          proofB64 = cv.toDataURL("image/jpeg", 0.72);
+          document.getElementById("proof-prev").src = proofB64;
+          document.getElementById("proof-prev").style.display = "block";
+          document.getElementById("proof-lbl").textContent = "✅ Capture prête (" + Math.round(proofB64.length / 1024) + " Ko) — Cliquer pour changer";
+          document.getElementById("pay-err").style.display = "none";
+        };
+        img.src = r.result;
+      };
+      r.readAsDataURL(f);
+    }
+    async function submitOrder(){
+      const er = document.getElementById("pay-err");
+      if(!selPlan){ er.textContent = "Aucun forfait sélectionné."; er.style.display = "block"; return; }
+      if(!proofB64){ er.textContent = "Veuillez joindre la capture d'écran du paiement."; er.style.display = "block"; return; }
+      er.style.display = "none";
+      const btn = document.getElementById("pay-submit-btn");
+      btn.disabled = true; btn.textContent = "Envoi en cours...";
+      const sender = (document.getElementById("pay-sender").value || "").trim();
+      const d = await window.devsVpn.submitOrder({ plan_id: selPlan.id, payment_method: payMethod, sender_phone: sender, proof_b64: proofB64 });
+      btn.disabled = false; btn.textContent = "✅ Soumettre la preuve de paiement";
+      if(d && d.ok){
+        closePayView();
+        addLog("💳 Commande #" + d.order_id + " envoyée ! En attente de validation admin.", "ok");
+        loadMyOrders();
+      } else {
+        er.textContent = (d && d.error) || "Échec de l'envoi";
+        er.style.display = "block";
+      }
+    }
+    function renderOrders(){
+      const box = document.getElementById("orders-list");
+      const list = state.orders || [];
+      if(!list.length){ box.innerHTML = "Aucune commande pour le moment."; return; }
+      box.innerHTML = list.map(o => {
+        const st = o.status === "approved" ? '<span style="color:var(--ok);font-weight:700">✅ Validée — Fichier reçu</span>' : (o.status === "rejected" ? '<span style="color:var(--bad);font-weight:700">❌ Refusée</span>' : '<span style="color:var(--warn);font-weight:700">⏳ En attente de validation</span>');
+        return `<div style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.02)">
+          <div style="display:flex;justify-content:space-between;gap:8px"><b>#${o.id} · ${esc(o.plan_name)}</b>${st}</div>
+          <div style="font-size:12px;color:var(--mut);margin-top:3px">${esc(o.amount || '—')} · ${o.payment_method === 'MOMO' ? 'MTN MoMo' : 'Orange Money'} · ${esc(o.created)}</div>
+          ${o.admin_note ? ('<div style="font-size:12px;color:var(--ac);margin-top:3px">💬 ' + esc(o.admin_note) + '</div>') : ''}
+        </div>`;
+      }).join("");
+    }
+
+  </script>
+
+  <link rel="stylesheet" href="geny.css">
+  <script src="geny.js"></script>
+</body>
+</html>

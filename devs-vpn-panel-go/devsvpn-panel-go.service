@@ -1,0 +1,16 @@
+[Unit]
+Description=Devs-Vpn Panel Backend (Go 1.26)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/devsvpn-panel-go
+EnvironmentFile=/opt/devsvpn-panel-go/.env
+ExecStart=/opt/devsvpn-panel-go/devsvpn-panel-go
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{% block title %}{{ BRAND_NAME }} · Control Center{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='dragon-logo.png') }}">
+  <style>
+    :root {
+      --bg: #0a0a0f;
+      --side: rgba(15, 14, 22, 0.96);
+      --card: rgba(23, 21, 31, 0.88);
+      --card2: #221f2e;
+      --line: rgba(167, 139, 250, 0.16);
+      --ac: #a78bfa;
+      --ac2: #c084fc;
+      --acs: rgba(139, 92, 246, 0.16);
+      --txt: #f4f4f6;
+      --mut: #a3a1ad;
+      --ok: #22c55e;
+      --warn: #f5b041;
+      --bad: #ef4444;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      color: var(--txt);
+      font: 14.5px/1.55 "Figtree", "Urbanist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 520px at 85% -10%, rgba(139, 92, 246, 0.16), transparent 62%),
+        radial-gradient(700px 440px at 10% 100%, rgba(192, 132, 252, 0.12), transparent 60%),
+        linear-gradient(180deg, rgba(10, 10, 15, 0.88), rgba(10, 10, 15, 0.94)),
+        url("{{ url_for('static', filename='dragon-bg.jpg') }}") center bottom/cover fixed no-repeat,
+        var(--bg);
+      background-attachment: fixed;
+    }
+    .shell { display: flex; min-height: 100vh; }
+    aside {
+      width: 264px;
+      background: var(--side);
+      backdrop-filter: blur(14px);
+      border-right: 1px solid var(--line);
+      position: fixed;
+      inset: 0 auto 0 0;
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+      transition: transform .25s ease;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 20px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: #140e24;
+      border: 1px solid rgba(192, 132, 252, 0.35);
+      color: #fff;
+      font-weight: 900;
+      font-size: 16px;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      box-shadow: 0 0 22px rgba(139, 92, 246, 0.35);
+      flex: none;
+    }
+    .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .brand b { font-size: 17px; display: block; line-height: 1.15; }
+    .brand span { font-size: 12px; color: var(--mut); }
+    .brand .ib { margin-left: auto; display: none; }
+    nav { padding: 14px 12px; flex: 1; overflow-y: auto; }
+    .grp {
+      color: var(--mut);
+      font-size: 10.5px;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      padding: 14px 12px 6px;
+      font-weight: 700;
+    }
+    nav a {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--mut);
+      text-decoration: none;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-weight: 500;
+      margin-bottom: 4px;
+      border: 1px solid transparent;
+      transition: all .15s ease;
+    }
+    nav a:hover { background: var(--card2); color: var(--txt); }
+    nav a.on {
+      background: linear-gradient(90deg, rgba(139, 92, 246, 0.22), rgba(192, 132, 252, 0.10));
+      color: #e9d5ff;
+      border-color: rgba(167, 139, 250, 0.42);
+    }
+    .user {
+      border-top: 1px solid var(--line);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .av {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      border: 1px solid var(--line);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      color: var(--ac);
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: rgba(108, 92, 231, 0.18);
+      color: #c4b5fd;
+      border: 1px solid rgba(108, 92, 231, 0.35);
+    }
+    .npv-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px 2px 5px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #e0f2fe;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(139, 92, 246, 0.36));
+      border: 1px solid rgba(56, 189, 248, 0.52);
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .npv-badge svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .user a { margin-left: auto; color: var(--mut); text-decoration: none; font-size: 13px; }
+    .user a:hover { color: var(--bad); }
+    .mw { flex: 1; margin-left: 264px; min-width: 0; }
+    .top {
+      display: none;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 16, 29, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      padding: 12px 16px;
+      align-items: center;
+    }
+    .top .tb { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; margin: 0 auto; }
+    .top .logo { width: 30px; height: 30px; font-size: 12px; border-radius: 8px; }
+    .ov { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 25; }
+    main { padding: 28px 32px; max-width: 1240px; }
+    h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.4px; }
+    h2 { font-size: 16px; margin: 0 0 14px; font-weight: 650; }
+    .sub { color: var(--mut); margin: 0 0 20px; font-size: 14px; }
+    .card {
+      position: relative;
+      background: var(--card);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 20px;
+      margin: 0 0 18px;
+    }
+    .card:has(.dd.open) { z-index: 60; }
+    .grid { display: grid; gap: 16px; }
+    .g2 { grid-template-columns: 1fr 1fr; }
+    .g3 { grid-template-columns: repeat(3, 1fr); }
+    .g4 { grid-template-columns: repeat(4, 1fr); }
+    label { display: block; font-size: 12.5px; color: var(--mut); margin: 0 0 6px; font-weight: 500; }
+    input, select, textarea {
+      width: 100%;
+      padding: 11px 14px;
+      background: var(--card2);
+      color: var(--txt);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      font-size: 14px;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--ac); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.16); }
+    .f { margin-bottom: 14px; }
+    .hint { font-size: 12px; color: var(--mut); margin-top: 5px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: linear-gradient(90deg, #8b5cf6, #c084fc);
+      color: #fff;
+      border: 0;
+      border-radius: 12px;
+      padding: 11px 18px;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+      font-family: inherit;
+      box-shadow: 0 4px 18px rgba(139, 92, 246, 0.25);
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.full { width: 100%; }
+    .btn.sec { background: var(--card2); color: var(--txt); border: 1px solid var(--line); }
+    .btn.sec:hover { border-color: var(--ac); color: var(--ac); }
+    .ib {
+      display: inline-grid;
+      place-items: center;
+      min-width: 34px;
+      height: 34px;
+      padding: 0 8px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--card2);
+      color: var(--mut);
+      cursor: pointer;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .ib:hover { color: var(--ac); border-color: var(--ac); }
+    .ib.red:hover { color: var(--bad); border-color: var(--bad); }
+    .ib.done { border-color: var(--ok); color: var(--ok); }
+    .sr { position: relative; margin-bottom: 14px; }
+    .sr input { padding-left: 16px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .chip {
+      background: var(--card2);
+      color: var(--mut);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .chip.on { background: var(--acs); color: #e9d5ff; border-color: rgba(167, 139, 250, 0.50); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th {
+      color: var(--mut);
+      font-weight: 600;
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+    }
+    td { padding: 13px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .m { color: var(--mut); font-size: 12.5px; }
+    .act { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 11px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .b-ok { background: rgba(16, 185, 129, 0.12); color: var(--ok); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .b-bad { background: rgba(244, 63, 94, 0.12); color: var(--bad); border: 1px solid rgba(244, 63, 94, 0.35); }
+    .b-gold { background: rgba(167, 139, 250, 0.16); color: #d8b4fe; border: 1px solid rgba(167, 139, 250, 0.38); }
+    .b-warn { background: rgba(245, 176, 65, 0.14); color: var(--warn); border: 1px solid rgba(245, 176, 65, 0.38); }
+    .b-mtn { background: rgba(255, 204, 0, 0.16); color: #ffd84d; border: 1px solid rgba(255, 204, 0, 0.42); }
+    .b-orange { background: rgba(255, 102, 0, 0.18); color: #ff944d; border: 1px solid rgba(255, 102, 0, 0.45); }
+    .b-camtel { background: rgba(14, 165, 233, 0.18); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.42); }
+    code, .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .res {
+      background: var(--card2);
+      border: 1px solid var(--ac);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .res .mono { word-break: break-all; font-size: 13px; color: #e9d5ff; }
+    .err { color: var(--bad); margin: 10px 0 0; font-weight: 600; }
+    .bar { height: 7px; border-radius: 7px; background: var(--card2); overflow: hidden; margin-top: 6px; }
+    .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ac), var(--ac2)); border-radius: 7px; }
+    .warn-box {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      background: rgba(244, 63, 94, 0.09);
+      border: 1px solid rgba(244, 63, 94, 0.38);
+      color: #fda4af;
+      border-radius: 14px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      font-size: 13.5px;
+    }
+    .empty { color: var(--mut); text-align: center; padding: 28px 0; }
+    .hide { display: none; }
+    .dtop {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 26px; background: rgba(10, 10, 15, 0.88); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .dtop-left { display: flex; align-items: center; gap: 10px; }
+    .dtop-right { display: flex; align-items: center; gap: 10px; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 99px;
+      background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--ok); font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dd { position: relative; display: inline-block; }
+    .dd-menu {
+      display: none; position: absolute; right: 0; top: calc(100% + 6px); min-width: 185px;
+      background: #17151f; border: 1px solid rgba(167, 139, 250, 0.28); border-radius: 12px;
+      padding: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65); z-index: 100;
+    }
+    .dd.up .dd-menu { top: auto; bottom: calc(100% + 6px); }
+    .dd.open .dd-menu { display: flex; flex-direction: column; gap: 3px; }
+    .dd-menu button, .dd-menu a {
+      width: 100%; text-align: left; background: transparent; border: 0; color: var(--txt);
+      padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; text-decoration: none;
+      display: flex; align-items: center; gap: 8px; font-family: inherit;
+    }
+    .dd-menu button:hover, .dd-menu a:hover { background: var(--card2); }
+    .dd-menu .red { color: var(--bad); }
+    .dd-menu form { margin: 0; width: 100%; }
+    .bulk-bar {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+      padding: 12px 16px; margin-bottom: 14px; border-radius: 14px;
+      background: linear-gradient(90deg, rgba(139, 92, 246, 0.16), rgba(192, 132, 252, 0.12));
+      border: 1px solid rgba(167, 139, 250, 0.38);
+    }
+    .bulk-bar.show { display: flex; }
+    .alert-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 600; text-decoration: none;
+    }
+    .alert-warn { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .alert-bad { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.35); color: #fda4af; }
+    .card { transition: border-color .18s ease, transform .18s ease; }
+    .card:hover { border-color: rgba(148, 163, 184, 0.24); }
+    .card:has(table) { overflow: visible; }
+    @media (max-width: 900px) { .dtop { display: none; } }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(30px);
+      background: #0f172a;
+      border: 1px solid var(--ok);
+      color: var(--ok);
+      padding: 10px 20px;
+      border-radius: 99px;
+      opacity: 0;
+      transition: .25s;
+      pointer-events: none;
+      z-index: 99;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%); }
+    @media (max-width: 1050px) { .g4 { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 900px) {
+      aside { transform: translateX(-100%); }
+      body.mo aside { transform: none; }
+      body.mo .ov { display: block; }
+      .brand .ib { display: inline-grid; }
+      .mw { margin-left: 0; }
+      .top { display: flex; }
+      main { padding: 18px 14px; }
+      .g3, .g2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) { .g4 { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) {
+      table, thead, tbody, tr, td { display: block; width: 100%; }
+      thead { display: none; }
+      tr {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 8px 14px;
+        margin-bottom: 12px;
+      }
+      td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+        text-align: right;
+      }
+      td:last-child { border-bottom: 0; }
+      td:before {
+        content: attr(data-label);
+        color: var(--mut);
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        text-align: left;
+        flex: none;
+      }
+      td[data-label=""]:before { display: none; }
+      td.empty { display: block; text-align: center; }
+      .card:has(table) { background: transparent; border: 0; padding: 0; }
+      .act { justify-content: flex-end; }
+    }
+  </style>
+  {% block head %}{% endblock %}
+</head>
+<body>
+{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login','select_vps') %}
+<div class="shell">
+  <div class="ov" onclick="menu(0)"></div>
+  <aside>
+    <div class="brand">
+      <div class="logo"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>
+      <div><b>{{ BRAND_NAME }}</b><span>Cyber Control Center</span></div>
+      <button class="ib" onclick="menu(0)">✕</button>
+    </div>
+    {% set _cur_v = current_vps() %}
+    {% if session.get('a') %}
+    <div style="margin:6px 12px 10px;padding:8px;border-radius:12px;background:rgba(14,165,233,.08);border:1px solid rgba(56,189,248,.28)">
+      <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:5px;display:flex;justify-content:space-between;align-items:center">
+        <span>Serveur actif</span>
+        <a href="{{ url_for('select_vps', next=request.path) }}" style="color:#7dd3fc;text-decoration:none;font-size:10.5px">Changer</a>
+      </div>
+      <div style="display:flex;gap:5px">
+        {% for vn in vps_nodes() %}
+        <form method="post" action="{{ url_for('select_vps') }}" style="flex:1;margin:0">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="vps_id" value="{{ vn.id }}">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <button type="submit" style="width:100%;padding:5px 4px;border-radius:8px;border:1px solid {{ 'rgba(56,189,248,.8)' if _cur_v.id == vn.id else 'rgba(148,163,184,.25)' }};background:{{ 'linear-gradient(135deg,rgba(14,165,233,.35),rgba(124,58,237,.3))' if _cur_v.id == vn.id else 'rgba(15,23,42,.5)' }};color:{{ '#fff' if _cur_v.id == vn.id else 'var(--mut)' }};font-size:11.5px;font-weight:700;cursor:pointer">
+            VPS #{{ vn.id }}
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+      <div style="font-size:10.5px;color:#7dd3fc;margin-top:4px;text-align:center;font-family:ui-monospace,monospace">{{ _cur_v.ip }}</div>
+      {% set _vm = get_vps_metrics(_cur_v.id) %}
+      {% if _vm %}
+      {% set _cc = '#ef4444' if _vm.cpu_pct >= 80 else ('#f59e0b' if _vm.cpu_pct >= 55 else '#10b981') %}
+      {% set _rc = '#ef4444' if _vm.ram_pct >= 85 else ('#f59e0b' if _vm.ram_pct >= 65 else '#38bdf8') %}
+      <div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,.16);font-size:10px;font-family:ui-monospace,monospace">
+        <div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="color:var(--mut)">CPU</span><b style="color:{{ _cc }}">{{ '%.0f'|format(_vm.cpu_pct) }}%</b></div>
+        <div style="height:4px;border-radius:99px;background:rgba(148,163,184,.18);overflow:hidden;margin-bottom:4px"><div style="height:100%;width:{{ _vm.cpu_pct }}%;background:{{ _cc }}"></div></div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="color:var(--mut)">RAM</span><b style="color:{{ _rc }}">{{ '%.0f'|format(_vm.ram_pct) }}% ({{ _vm.ram_used_mb }}M)</b></div>
+        <div style="height:4px;border-radius:99px;background:rgba(148,163,184,.18);overflow:hidden;margin-bottom:3px"><div style="height:100%;width:{{ _vm.ram_pct }}%;background:{{ _rc }}"></div></div>
+        <div style="display:flex;justify-content:space-between;color:var(--mut);font-size:9.5px"><span>{{ _vm.estab }} sock</span><span>Load {{ '%.2f'|format(_vm.load1) }}</span></div>
+      </div>
+      {% endif %}
+    </div>
+    {% else %}
+    <div style="margin:6px 12px 10px;padding:6px 10px;border-radius:10px;background:rgba(14,165,233,.08);border:1px solid rgba(56,189,248,.22);font-size:11.5px;color:#7dd3fc;text-align:center;font-weight:700">
+      🖥️ {{ _cur_v.name }}
+    </div>
+    {% endif %}
+    <nav>
+      <div class="grp">Supervision</div>
+      <a href="{{ url_for('home') }}" class="{{ 'on' if request.endpoint == 'home' }}"><span>📊</span><span>Tableau de bord</span></a>
+      <a href="{{ url_for('localisation') }}" class="{{ 'on' if request.endpoint == 'localisation' }}"><span>🌍</span><span>Localisation</span></a>
+      <a href="{{ url_for('hwid_lookup') }}" class="{{ 'on' if request.endpoint == 'hwid_lookup' }}"><span>🔍</span><span>Recherche HWID</span></a>
+      <div class="grp">Gestion VPN</div>
+      {% if is_superadmin() %}
+      <a href="{{ url_for('plans') }}" class="{{ 'on' if request.endpoint == 'plans' }}"><span>💎</span><span>Forfaits</span></a>
+      {% set _po = pending_orders_count() %}
+      <a href="{{ url_for('orders') }}" class="{{ 'on' if request.endpoint == 'orders' }}"><span>💳</span><span>Commandes{% if _po %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _po }}</span>{% endif %}</span></a>
+      {% set _pr = pending_requests_count() %}
+      <a href="{{ url_for('user_requests') }}" class="{{ 'on' if request.endpoint == 'user_requests' }}"><span>📨</span><span>Requêtes{% if _pr %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _pr }}</span>{% endif %}</span></a>
+      {% endif %}
+      <a href="{{ url_for('configs') }}" class="{{ 'on' if request.endpoint in ('configs','edit_config') }}"><span>🔑</span><span>Codes serveur</span></a>
+      {% set _ns = npv_sidebar_stats() %}
+      <a href="{{ url_for('npv_users') }}" class="{{ 'on' if request.endpoint == 'npv_users' }}">
+        <span style="display:inline-flex;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="url(#npvG)" stroke="#38bdf8" stroke-width="1.6"/><text x="12" y="15" text-anchor="middle" fill="#fff" font-size="7.5" font-weight="900" font-family="system-ui">N</text><defs><linearGradient id="npvG" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#0ea5e9"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs></svg></span>
+        <span>Utilisateurs NPV{% if _ns.blocked %} <span class="badge b-bad" style="padding:1px 6px;font-size:9.5px;margin-left:4px">BLOQUÉ</span>{% elif _ns.total %} <span class="badge {{ 'b-ok' if _ns.online else 'b-gold' }}" style="padding:1px 6px;font-size:9.5px;margin-left:4px">{{ _ns.online }}/{{ _ns.total }}</span>{% endif %}</span>
+      </a>
+      <a href="{{ url_for('codes') }}" class="{{ 'on' if request.endpoint == 'codes' }}"><span>⚡</span><span>Recharges Data</span></a>
+      <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}"><span>📱</span><span>Appareils</span></a>
+      <a href="{{ url_for('groups') }}" class="{{ 'on' if request.endpoint == 'groups' }}"><span>👥</span><span>Groupes</span></a>
+      <a href="{{ url_for('resellers') }}" class="{{ 'on' if request.endpoint == 'resellers' }}"><span>🤝</span><span>Revendeurs</span></a>
+      {% if is_superadmin() %}
+      <a href="{{ url_for('admins_mgmt') }}" class="{{ 'on' if request.endpoint == 'admins_mgmt' }}"><span>🛡️</span><span>Admins</span></a>
+      {% endif %}
+      <a href="{{ url_for('servers') }}" class="{{ 'on' if request.endpoint == 'servers' }}"><span>🖥️</span><span>Serveurs VPN</span></a>
+      {% if is_superadmin() %}
+      {% set _pa = pending_ads_count() %}
+      <a href="{{ url_for('ads_mgmt') }}" class="{{ 'on' if request.endpoint == 'ads_mgmt' }}"><span>📣</span><span>Publicités{% if _pa %} <span class="badge b-warn" style="padding:1px 6px;font-size:10px;margin-left:4px">{{ _pa }}</span>{% endif %}</span></a>
+      <a href="{{ url_for('updates') }}" class="{{ 'on' if request.endpoint == 'updates' }}"><span>🔄</span><span>Mises à jour Apps</span></a>
+      <a href="{{ url_for('backup') }}" class="{{ 'on' if request.endpoint == 'backup' }}"><span>💾</span><span>Backup & Annonces</span></a>
+      {% endif %}
+      <div class="grp">Public</div>
+      <a href="{{ url_for('telecharger') }}" target="_blank"><span>📦</span><span>Page APK</span></a>
+      <a href="{{ url_for('reseller_login') }}" target="_blank"><span>🏪</span><span>Portail Revendeur</span></a>
+    </nav>
+    {% set _aq = admin_quota() if not is_superadmin() else none %}
+    {% if _aq %}
+    <div style="margin:0 12px 10px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.3)">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#fbbf24;margin-bottom:5px">
+        <span>QUOTA CAT. B</span>
+        <span>{{ '%.1f'|format(_aq.rem_gb) }} Go libres</span>
+      </div>
+      {% set _aqp = [100, ((_aq.used_gb / _aq.quota_gb * 100) if _aq.quota_gb > 0 else 100)]|min %}
+      <div style="height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:4px">
+        <div style="height:100%;width:{{ '%.0f'|format(_aqp) }}%;background:linear-gradient(90deg,#f59e0b,{{ '#ef4444' if _aqp >= 90 else '#fbbf24' }})"></div>
+      </div>
+      <div class="m" style="font-size:11px">{{ '%.1f'|format(_aq.used_gb) }} / {{ '%g'|format(_aq.quota_gb) }} Go utilisés</div>
+    </div>
+    {% endif %}
+    <div class="user">
+      <div class="av">{{ (session.get('a_name') or ADMIN_USER)[:1]|upper }}</div>
+      <div>
+        <b style="font-size:13.5px;display:block">{{ session.get('a_name') or ADMIN_USER }}</b>
+        <span class="pill">{{ 'Super Admin' if is_superadmin() else ('Admin Cat. B' if _aq else 'Admin Cat. A') }} · v{{ SITE_VERSION }}</span>
+      </div>
+      <a href="{{ url_for('logout') }}" title="Déconnexion">Quitter</a>
+    </div>
+  </aside>
+  <div class="mw">
+    {% if session.get('impersonated_by') %}
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 18px;background:linear-gradient(90deg,rgba(245,158,11,.18),rgba(239,68,68,.16));border-bottom:1px solid rgba(245,158,11,.45);font-size:13px">
+      <span>👁 Vous consultez l'espace de <b>{{ session.get('a_name') }}</b> (<span class="mono">@{{ session.get('a_user') }}</span>) en mode Super Admin.</span>
+      <form method="post" action="{{ url_for('admins_exit_view') }}" style="margin:0">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="ib" style="background:rgba(245,158,11,.22);border-color:rgba(245,158,11,.5);color:#fef3c7">← Revenir Super Admin</button>
+      </form>
+    </div>
+    {% endif %}
+    <header class="top">
+      <button class="ib" onclick="menu(1)">☰</button>
+      <div class="tb"><div class="logo"><img src="{{ url_for('static', filename='dragon-logo.png') }}" alt="{{ BRAND_NAME }}"></div>{{ BRAND_NAME }}</div>
+      <span style="width:34px"></span>
+    </header>
+    <div class="dtop">
+      <div class="dtop-left">
+        <a href="{{ url_for('devices') }}?f=online" class="live-pill"><span class="live-dot"></span><span id="top-online">En ligne</span></a>
+      </div>
+      <div class="dtop-right" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <form method="get" action="{{ url_for('hwid_lookup') }}" style="margin:0;display:flex;align-items:center;gap:6px">
+          <input name="q" placeholder="🔍 HWID / Client..." style="width:190px;padding:6px 11px;font-size:12.5px;border-radius:10px" aria-label="Rechercher un HWID">
+        </form>
+        <a href="{{ url_for('resellers') }}" class="btn sec" style="padding:7px 12px;font-size:12.5px">🤝 Revendeurs</a>
+        <a href="{{ url_for('configs') }}" class="btn" style="padding:7px 14px;font-size:12.5px">+ Nouveau code</a>
+      </div>
+    </div>
+    <main>{% block content %}{% endblock %}</main>
+  </div>
+</div>
+{% else %}
+  {% block public_content %}{% endblock %}
+{% endif %}
+<div id="dv-prompt-modal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);z-index:200;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2 id="dv-pm-title" style="margin-bottom:10px">Saisie</h2>
+    <div class="f">
+      <label id="dv-pm-label">Valeur</label>
+      <input id="dv-pm-input" type="text" onkeydown="if(event.key==='Enter'){event.preventDefault();submitFormPrompt();}">
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+      <button type="button" class="btn sec" onclick="closeFormPrompt()">Annuler</button>
+      <button type="button" class="btn" onclick="submitFormPrompt()">Valider</button>
+    </div>
+  </div>
+</div>
+<div id="dv-confirm-modal" style="display:none;position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);z-index:205;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2 style="margin-bottom:8px">Confirmation</h2>
+    <p id="dv-cm-msg" style="margin:0 0 16px;color:var(--mut);font-size:14px;line-height:1.5"></p>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <button type="button" class="btn sec" onclick="closeConfirmModal()">Annuler</button>
+      <button type="button" class="btn" id="dv-cm-ok" onclick="submitConfirmModal()">Confirmer</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+function menu(o){document.body.classList.toggle('mo',!!o)}
+function tg(id){document.getElementById(id).classList.toggle('hide')}
+function toast(t){var e=document.getElementById('toast');e.textContent=t;e.classList.add('show');setTimeout(function(){e.classList.remove('show')},1800)}
+async function cp(b){
+  var t=b.dataset.c;
+  try{await navigator.clipboard.writeText(t)}catch(x){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}
+  b.classList.add('done');toast('Copié dans le presse-papier');setTimeout(function(){b.classList.remove('done')},1500);
+}
+var CS='all';
+function chip(b,s){CS=s;document.querySelectorAll('.chip').forEach(function(c){c.classList.toggle('on',c===b)});af()}
+function af(){
+  var q=(document.getElementById('q')||{value:''}).value.toLowerCase();
+  document.querySelectorAll('tr[data-st]').forEach(function(r){
+    var ok=(CS=='all'||(CS=='online'?r.dataset.on=='1':(CS=='npv'?r.dataset.npv=='1':r.dataset.st==CS)))&&r.textContent.toLowerCase().indexOf(q)>-1;
+    r.style.display=ok?'':'none';
+  });
+}
+(function(){var f=new URLSearchParams(location.search).get('f');if(f){var b=document.querySelector('.chip[data-f="'+f+'"]');if(b)chip(b,f)}})();
+function toggleDD(btn,ev){
+  ev = ev || window.event;
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  var dd=btn.closest('.dd');
+  var was=dd.classList.contains('open');
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  if(!was){
+    var r=btn.getBoundingClientRect();
+    if(window.innerHeight - r.bottom < 210) dd.classList.add('up');
+    dd.classList.add('open');
+  }
+}
+document.addEventListener('click',function(ev){
+  if(ev&&ev.target&&ev.target.closest&&ev.target.closest('.dd-menu')) return;
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+});
+var _pmState=null;
+function openFormPrompt(btn, fieldName, title, label, defaultVal, inputType){
+  var form=btn.closest('form');
+  if(!form) return;
+  _pmState={form:form, btn:btn, fieldName:fieldName};
+  document.getElementById('dv-pm-title').textContent=title||'Saisie';
+  document.getElementById('dv-pm-label').textContent=label||'Valeur';
+  var inp=document.getElementById('dv-pm-input');
+  inp.type=inputType||'text';
+  inp.value=(defaultVal!==undefined&&defaultVal!==null)?String(defaultVal):'';
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  var m=document.getElementById('dv-prompt-modal');
+  m.style.display='flex';
+  setTimeout(function(){inp.focus();inp.select();},30);
+}
+function closeFormPrompt(){
+  document.getElementById('dv-prompt-modal').style.display='none';
+  _pmState=null;
+}
+function submitFormPrompt(){
+  if(!_pmState) return;
+  var val=document.getElementById('dv-pm-input').value;
+  var st=_pmState;
+  closeFormPrompt();
+  if(st.form.elements[st.fieldName]) st.form.elements[st.fieldName].value=val;
+  if(st.btn&&st.btn.name){
+    var h=st.form.querySelector('input[data-pm-act="1"]');
+    if(!h){h=document.createElement('input');h.type='hidden';h.setAttribute('data-pm-act','1');st.form.appendChild(h);}
+    h.name=st.btn.name;
+    h.value=st.btn.value||'1';
+  }
+  st.form.submit();
+}
+var _cmState=null;
+function openConfirmModal(msg, form, btn){
+  _cmState={form:form, btn:btn};
+  document.getElementById('dv-cm-msg').textContent=msg||'Confirmer cette action ?';
+  document.querySelectorAll('.dd.open').forEach(function(x){x.classList.remove('open','up')});
+  document.getElementById('dv-confirm-modal').style.display='flex';
+}
+function closeConfirmModal(){
+  document.getElementById('dv-confirm-modal').style.display='none';
+  _cmState=null;
+}
+function submitConfirmModal(){
+  if(!_cmState) return;
+  var st=_cmState;
+  closeConfirmModal();
+  if(st.btn&&st.btn.name){
+    var h=st.form.querySelector('input[data-pm-act="1"]');
+    if(!h){h=document.createElement('input');h.type='hidden';h.setAttribute('data-pm-act','1');st.form.appendChild(h);}
+    h.name=st.btn.name;
+    h.value=st.btn.value||'1';
+  }
+  st.form.removeAttribute('data-confirm');
+  st.form.submit();
+}
+document.addEventListener('click',function(ev){
+  var b=ev&&ev.target&&ev.target.closest?ev.target.closest('button[data-confirm]'):null;
+  if(b){
+    var f=b.closest('form');
+    if(f){ev.preventDefault();openConfirmModal(b.getAttribute('data-confirm'),f,b);}
+  }
+});
+document.addEventListener('submit',function(ev){
+  var f=ev.target;
+  if(f&&f.getAttribute&&f.getAttribute('data-confirm')){
+    ev.preventDefault();
+    var sub=ev.submitter||null;
+    openConfirmModal(f.getAttribute('data-confirm'),f,sub);
+  }
+});
+document.addEventListener('submit',function(ev){
+  var f=ev.target;
+  if(!f||!f.tagName||f.tagName!=='FORM') return;
+  if(ev.defaultPrevented||f.dataset.noLock==='1') return;
+  if((f.method||'get').toLowerCase()!=='post') return;
+  if(typeof f.checkValidity==='function'&&!f.checkValidity()) return;
+  if(f.dataset.submitting==='1'){ ev.preventDefault(); return; }
+  f.dataset.submitting='1';
+  var btns=f.querySelectorAll('button[type="submit"],button:not([type]),input[type="submit"]');
+  var sub=ev.submitter||null;
+  if(sub&&sub.classList){
+    sub.dataset.origHtml=sub.innerHTML||'';
+    if(sub.tagName==='BUTTON'&&sub.classList.contains('btn')){
+      sub.innerHTML='⏳ Attendez…';
+    }
+  }
+  btns.forEach(function(b){
+    b.style.pointerEvents='none';
+    b.style.opacity='0.68';
+    b.style.cursor='not-allowed';
+    b.style.background='#475569';
+    b.style.borderColor='#64748b';
+    b.style.color='#e2e8f0';
+  });
+  setTimeout(function(){
+    btns.forEach(function(b){ b.disabled=true; });
+  },0);
+});
+window.addEventListener('pageshow',function(ev){
+  if(!ev.persisted) return;
+  document.querySelectorAll('form[data-submitting="1"]').forEach(function(f){
+    delete f.dataset.submitting;
+    f.querySelectorAll('button,input[type="submit"]').forEach(function(b){
+      b.disabled=false;
+      b.style.pointerEvents='';
+      b.style.opacity='';
+      b.style.cursor='';
+      b.style.background='';
+      b.style.borderColor='';
+      b.style.color='';
+      if(b.dataset.origHtml!==undefined){ b.innerHTML=b.dataset.origHtml; delete b.dataset.origHtml; }
+    });
+  });
+});
+function toggleAllChk(master, cls){
+  document.querySelectorAll('.'+cls).forEach(function(c){if(c.closest('tr').style.display!=='none') c.checked=master.checked});
+  syncBulk(cls);
+}
+function syncBulk(cls){
+  var n=document.querySelectorAll('.'+cls+':checked').length;
+  var bar=document.getElementById('bulk-bar');
+  var cnt=document.getElementById('bulk-cnt');
+  if(bar) bar.classList.toggle('show', n>0);
+  if(cnt) cnt.textContent=n+' sélectionné(s)';
+}
+(function(){
+  var el=document.getElementById('top-online');
+  if(!el) return;
+  fetch('/api/stats',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){
+    if(d&&d.ok&&d.counts) el.textContent=d.counts.online+' en ligne · '+d.counts.servers_active+'/'+d.counts.servers_total+' srv';
+  }).catch(function(){});
+})();
+{% if session.get('a') and request.endpoint not in ('reseller_login','reseller_portal','client_page','telecharger','login','select_vps') %}
+function autoHealthCheck(){
+  fetch('/api/cron/health?auto=1',{credentials:'same-origin'}).catch(function(){});
+}
+setTimeout(autoHealthCheck, 4000);
+setInterval(autoHealthCheck, 180000);
+{% endif %}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

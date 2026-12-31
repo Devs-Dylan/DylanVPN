@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px">
+  <div>
+    <h1>Appareils connectés</h1>
+    <p class="sub" style="margin:0">Vue unifiée par appareil : configs actives, quota réel restant, consommation et actions rapides.</p>
+  </div>
+  <a href="{{ url_for('export_devices_csv') }}" class="btn sec" style="padding:8px 14px;font-size:13px">⬇️ Exporter CSV</a>
+</div>
+
+<div class="grid g4" style="margin-bottom:16px">
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Appareils enregistrés</div>
+    <div class="k-v" style="font-size:24px">{{ summary.total }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Actuellement en ligne</div>
+    <div class="k-v" style="font-size:24px;color:var(--ok)">{{ summary.online }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Avec config active</div>
+    <div class="k-v" style="font-size:24px;color:var(--ac)">{{ summary.with_cfg }}</div>
+  </div>
+  <div class="card" style="margin:0;padding:14px 16px">
+    <div class="k-l">Consommation cumulée</div>
+    <div class="k-v" style="font-size:24px">{{ summary.used|fmt }}</div>
+  </div>
+</div>
+
+<div class="sr"><input id="q" oninput="af()" placeholder="Rechercher un HWID, modèle, note, config ou code promo…"></div>
+<div class="chips">
+  <button class="chip on" data-f="all" onclick="chip(this,'all')">Tous</button>
+  <button class="chip" data-f="online" onclick="chip(this,'online')">🟢 En ligne</button>
+  <button class="chip" data-f="npv" onclick="chip(this,'npv')">🛡️ NPV Tunnel</button>
+  <button class="chip" data-f="actif" onclick="chip(this,'actif')">Avec config active</button>
+  <button class="chip" data-f="sans" onclick="chip(this,'sans')">Sans config</button>
+  <button class="chip" data-f="suspended" onclick="chip(this,'suspended')">Suspendus</button>
+  <button class="chip" data-f="banned" onclick="chip(this,'banned')">Bannis</button>
+</div>
+
+<form method="post" id="bulk-dev-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div id="bulk-bar" class="bulk-bar">
+    <b id="bulk-cnt" style="color:var(--ac)">0 sélectionné(s)</b>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <input name="bulk_gb" type="number" step="0.5" min="0" placeholder="+Go" style="width:78px;padding:6px 8px">
+      <input name="bulk_msg" placeholder="Message groupé..." style="width:180px;padding:6px 8px">
+      <button class="ib" name="bulk_action" value="gift_gb">🎁 Offrir Go</button>
+      <button class="ib" name="bulk_action" value="msg">💬 Envoyer msg</button>
+      <button class="ib red" name="bulk_action" value="kick">⚡ Kick</button>
+    </div>
+  </div>
+</form>
+
+<div class="card" style="padding:0;overflow:visible">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:32px"><input type="checkbox" onclick="toggleAllChk(this,'dev-chk')" style="width:auto;margin:0"></th>
+        <th>Appareil / HWID</th>
+        <th>Configs actives</th>
+        <th>Consommation &amp; Restant</th>
+        <th>Promo</th>
+        <th style="text-align:right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in rows %}
+      {% set is_susp = d.suspend_until and d.suspend_until > now_s %}
+      <tr data-st="{{ 'npv' if d.is_npv_only else ('banned' if d.banned else ('suspended' if is_susp else ('actif' if d.nb > 0 else 'sans'))) }}" data-on="{{ 1 if d.is_online else 0 }}" data-npv="{{ 1 if d.has_npv else 0 }}">
+        <td>{% if not d.is_npv_only %}<input type="checkbox" class="dev-chk" name="hwids" value="{{ d.hwid }}" form="bulk-dev-form" onchange="syncBulk('dev-chk')" style="width:auto;margin:0">{% endif %}</td>
+        <td>
+          <div>
+            {% if d.has_npv %}<span class="npv-badge" style="margin-right:5px" title="Utilisateur NPV Tunnel"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.5v6c0 5.2 3.4 9.9 8 11.5 4.6-1.6 8-6.3 8-11.5v-6L12 2z" fill="#0ea5e9" fill-opacity=".35" stroke="#38bdf8" stroke-width="1.8"/><text x="12" y="15.2" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="900" font-family="system-ui">N</text></svg>NPV</span>{% endif %}
+            {% if d.is_npv_only %}
+              <a href="{{ url_for('edit_config', cid=d.npv_cid, next='npv') }}" class="mono" style="font-weight:700;color:#7dd3fc;text-decoration:none">{{ d.hwid }}</a>
+            {% else %}
+              <a href="{{ url_for('hwid_lookup', hw_param=d.hwid) }}" class="mono" style="font-weight:700;color:var(--txt);text-decoration:none" title="Voir la fiche 360° complète de cet appareil">{{ d.hwid }}</a>
+            {% endif %}
+            {% if d.is_online %}<span class="badge b-ok" style="padding:1px 8px;font-size:11px">🟢 En ligne</span>{% endif %}
+            {% if d.banned %}<span class="badge b-bad" style="padding:1px 8px;font-size:11px">Banni</span>{% endif %}
+            {% if is_susp %}<span class="badge b-warn" style="padding:1px 8px;font-size:11px">Suspendu → {{ d.suspend_until|cmr }}</span>{% endif %}
+            {% if d.note %}<div style="color:var(--ac);font-size:12.5px;font-weight:600">{{ d.note }}</div>{% endif %}
+            {% if d.device_message %}<div class="m" style="color:#c4b5fd">💬 {{ d.device_message }}</div>{% endif %}
+            <div class="m">
+              {{ d.model or 'Appareil non identifié' }} ·
+              {% if d.last_seen %}{{ d.last_seen|cmr }}{% else %}Créé {{ d.created|cmr }}{% endif %}
+            </div>
+          </div>
+        </td>
+        <td>
+          {% if d.active_cfgs %}
+            <div><b>{{ d.nb }}</b> active(s)</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
+              {% for c in d.active_cfgs[:3] %}
+              <span class="pill" style="font-size:10.5px">
+                {% if c.is_npv %}🛡️ NPV · {% endif %}{% if c.is_broadcast %}🎁 {% elif c.is_group %}👥 {% endif %}{{ c.label }} · {{ ('%g'|format(c.gb) ~ ' Go') if c.gb > 0 else '∞' }}
+              </span>
+              {% endfor %}
+              {% if d.active_cfgs|length > 3 %}<span class="m">+{{ d.active_cfgs|length - 3 }}</span>{% endif %}
+            </div>
+          {% else %}
+            <span class="m">Aucune config active</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if d.unlimited %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">/ Illimité</span></div>
+            <div class="m" style="color:var(--ok)">Quota illimité actif</div>
+          {% elif d.quota_total > 0 %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">/ {{ d.quota_total|fmt }}</span></div>
+            <div class="bar"><i style="width:{{ 2 if (d.used > 0 and d.pct < 2) else d.pct }}%"></i></div>
+            <div class="m">Restant : <b style="color:{{ 'var(--bad)' if d.quota_left == 0 else 'var(--ok)' }}">{{ d.quota_left|fmt_left(d.used) }}</b></div>
+          {% else %}
+            <div><b>{{ d.used|fmt }}</b> <span class="m">utilisés</span></div>
+            <div class="m">Aucun quota assigné</div>
+          {% endif %}
+          {% if d.bonus_total > 0 %}
+            <div class="m" style="color:#fbbf24;margin-top:2px">🎁 Bonus : {{ d.bonus_left|fmt }} / {{ d.bonus_total|fmt }}</div>
+          {% endif %}
+          {% if d.lifetime_used > d.used and d.quota_total > 0 %}
+            <div class="m" style="margin-top:2px">Historique total : {{ d.lifetime_used|fmt }}</div>
+          {% endif %}
+        </td>
+        <td class="mono">
+          {% if d.promo %}<button type="button" class="ib" data-c="{{ d.promo }}" onclick="cp(this)" title="Copier code promo">{{ d.promo }}</button>{% else %}<span class="m">—</span>{% endif %}
+        </td>
+        <td style="text-align:right">
+          {% if d.is_npv_only %}
+          <div class="act" style="justify-content:flex-end">
+            {% if d.npv_uri %}<button type="button" class="ib" style="border-color:rgba(56,189,248,.5);color:#7dd3fc" data-c="{{ d.npv_uri }}" onclick="cp(this)">vless://</button>{% endif %}
+            <a class="ib" href="{{ url_for('edit_config', cid=d.npv_cid, next='npv') }}">Éditer</a>
+            <a class="ib" href="{{ url_for('npv_users') }}">Gérer NPV →</a>
+          </div>
+          {% else %}
+          <div class="act" style="justify-content:flex-end">
+            <button type="button" class="ib" onclick="openGift('{{ d.hwid }}')" title="Ajouter des Go à sa config active (ou bonus)">🎁 +Go</button>
+            <a class="ib" href="{{ url_for('configs', hwid=d.hwid) }}" title="Créer une nouvelle config pour cet appareil">+Config</a>
+            <div class="dd">
+              <button type="button" class="ib" onclick="toggleDD(this,event)">Actions ▾</button>
+              <div class="dd-menu">
+                <button type="button" onclick="openPenalty('{{ d.hwid }}')">⚠️ Retirer des Mo</button>
+                {% if is_susp %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="unsuspend" value="1">✅ Lever suspension</button></form>
+                {% else %}
+                <button type="button" onclick="openSuspend('{{ d.hwid }}')">⏳ Suspendre</button>
+                {% endif %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="kick" value="1">⚡ Kick immédiat</button></form>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><input type="hidden" name="note_val"><button type="button" name="save_note" value="1" onclick="openFormPrompt(this,'note_val','Note appareil','Note / nom pour cet appareil :',this.dataset.cur||'','text')" data-cur="{{ d.note|e }}">📝 Modifier note</button></form>
+                {% if d.device_message %}
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="clear_msg" value="1">🧹 Effacer le message</button></form>
+                {% endif %}
+                <form method="post" data-confirm='Remettre à 0 le solde bonus et la conso enregistrée de cet appareil ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button name="reset_bal" value="1">🔄 Reset solde &amp; conso</button></form>
+                <div class="dd-sep"></div>
+                <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="{{ '' if d.banned else 'red' }}" name="ban" value="1">{{ '🔓 Débannir' if d.banned else '🚫 Bannir' }}</button></form>
+                <form method="post" data-confirm='Révoquer toutes les configs de cet appareil et le déconnecter ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="rev_all" value="1">🛑 Révoquer configs</button></form>
+                <form method="post" data-confirm='Supprimer définitivement cet appareil ?'><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="hwid" value="{{ d.hwid }}"><button class="red" name="del" value="1">🗑️ Supprimer</button></form>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">Aucun appareil enregistré.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div id="m-gift" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2>🎁 Offrir des Go &amp; Message</h2>
+    <p class="m" style="margin:-6px 0 12px">Ajoute directement les Go sur la config active de l'appareil (ou en solde bonus s'il n'a pas encore de config).</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="gift-hwid">
+      <div class="f"><label>Go à offrir</label><input name="gbv" type="number" step="0.1" min="0.1" value="2" required></div>
+      <div class="f"><label>Message envoyé à l'appareil (optionnel)</label><input name="msg" placeholder="Ex. Merci pour votre fidélité ! +2 Go offerts."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-gift').style.display='none'">Annuler</button><button class="btn full" name="gift_gb" value="1">Envoyer</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="m-pen" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:420px;width:100%;margin:0">
+    <h2>⚠️ Retirer des Mo &amp; Avertir</h2>
+    <p class="m" style="margin:-6px 0 12px">Déduit les Mo directement sur la config active de l'appareil (ou sur son solde bonus).</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="pen-hwid">
+      <div class="f"><label>Mo à retirer</label><input name="mbv" type="number" min="1" value="500" required></div>
+      <div class="f"><label>Message d'avertissement</label><input name="msg" placeholder="Ex. Abus détecté : -500 Mo retirés."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-pen').style.display='none'">Annuler</button><button class="btn full" name="penalty_mb" value="1">Appliquer</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="m-susp" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:70;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.style.display='none'">
+  <div class="card" style="max-width:440px;width:100%;margin:0">
+    <h2>⏳ Suspendre l'appareil</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="hwid" id="susp-hwid">
+      <div class="grid g4">
+        <div class="f"><label>Jours</label><input name="days" type="number" min="0" value="0"></div>
+        <div class="f"><label>Heures</label><input name="hours" type="number" min="0" max="23" value="1"></div>
+        <div class="f"><label>Min</label><input name="minutes" type="number" min="0" max="59" value="0"></div>
+        <div class="f"><label>Sec</label><input name="seconds" type="number" min="0" max="59" value="0"></div>
+      </div>
+      <div class="f"><label>Motif / Message affiché sur l'appareil</label><input name="msg" placeholder="Ex. Comportement suspect, suspendu 1h."></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn sec full" onclick="document.getElementById('m-susp').style.display='none'">Annuler</button><button class="btn full" name="suspend" value="1">Suspendre</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openGift(h){ document.getElementById('gift-hwid').value=h; document.getElementById('m-gift').style.display='flex'; }
+function openPenalty(h){ document.getElementById('pen-hwid').value=h; document.getElementById('m-pen').style.display='flex'; }
+function openSuspend(h){ document.getElementById('susp-hwid').value=h; document.getElementById('m-susp').style.display='flex'; }
+</script>
+{% endblock %}
