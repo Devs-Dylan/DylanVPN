@@ -709,7 +709,29 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		}
 		sid := strings.TrimPrefix(data, "wiz:srv:")
 		var sname string
-		_ = b.db.QueryRow(ctx, `SELECT name FROM devs_vpn.servers WHERE id=$1`, sid).Scan(&sname)
+		if sid == "auto" {
+			var autoID int64
+			err := b.db.QueryRow(ctx, `
+				SELECT s.id, s.name
+				FROM devs_vpn.servers s
+				LEFT JOIN (
+					SELECT server_id, count(*) AS cnt
+					FROM devs_vpn.configs
+					WHERE state='actif' AND NOT COALESCE(revoked,false) AND COALESCE(client_uuid,'')<>''
+					GROUP BY server_id
+				) c ON c.server_id = s.id
+				WHERE s.enabled=true AND lower(s.protocol)='vless' AND lower(COALESCE(s.carrier,''))<>'mtn'
+				ORDER BY COALESCE(c.cnt,0) ASC, s.last_ok DESC, s.last_ms ASC, s.id ASC
+				LIMIT 1
+			`).Scan(&autoID, &sname)
+			if err != nil {
+				b.answerCB(cq.ID, "Aucun serveur VLESS actif", true)
+				return
+			}
+			sid = strconv.FormatInt(autoID, 10)
+		} else {
+			_ = b.db.QueryRow(ctx, `SELECT name FROM devs_vpn.servers WHERE id=$1`, sid).Scan(&sname)
+		}
 		if w.Data["picking_backup"] == "1" {
 			w.Data["picking_backup"] = ""
 			w.Data["backup_id"] = sid

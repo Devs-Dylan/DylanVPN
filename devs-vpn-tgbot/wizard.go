@@ -57,6 +57,11 @@ func (b *Bot) wizPickServerView(ctx context.Context, chatID, msgID int64, mode s
 	}
 	defer rows.Close()
 	var btns [][]tgButton
+	if mode == "npv" {
+		btns = append(btns, []tgButton{
+			{Text: "⚖️ Auto (VPS #2 / #3 moins chargé)", CallbackData: "wiz:srv:auto"},
+		})
+	}
 	for rows.Next() {
 		var id, vid int64
 		var name, car, proto string
