@@ -1252,7 +1252,7 @@
     $("g-sum-b").onclick = openSummary;
     $("g-i-logs").onclick = () => toggleLogs();
     $("g-about").onclick = () => modal({ icon: "info", title: "À propos de Devs-Vpn Linux", html:
-      `Devs-Vpn Linux · Version ${esc(L.ver || "—")}<br>Tunnel Global TUN (IPv4 + IPv6) · Xray-core &amp; SSH · Anti-QUIC.<br><br>Conçu par Devs-Dylan.<br>Identifiant : ${esc(S().hwid || L.hwid || "—")}`,
+      `Devs-Vpn Linux · Version ${esc(L.ver || "—")}<br>Tunnel Global TUN (IPv4 + IPv6) · Xray-core &amp; SSH · Anti-QUIC.<br><br>Identifiant : ${esc(S().hwid || L.hwid || "—")}`,
       actions: [{ label: "Communauté", cls: "vio", fn: openCommunity }, { label: "Fermer", cls: "main" }] });
     $("g-faq").innerHTML = FAQ.map((f, i) => `<div class="g-item" data-i="${i}"><div class="tx"><b>${esc(f[0])}</b></div>${IC.chev}</div>`).join("");
     $("g-faq").querySelectorAll(".g-item").forEach(el => el.onclick = () => { const f = FAQ[Number(el.dataset.i)]; modal({ icon: "info", title: f[0], html: esc(f[1]) }); });

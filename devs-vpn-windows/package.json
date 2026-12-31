@@ -3,7 +3,7 @@
   "version": "1.5.3",
   "description": "Devs-Vpn Desktop Client for Windows",
   "main": "main.js",
-  "author": "Devs-Dylan <yomec774@gmail.com>",
+  "author": "Devs-Vpn",
   "license": "MIT",
   "scripts": {
     "start": "electron .",

@@ -3,7 +3,7 @@
   "version": "1.5.3",
   "description": "Devs-Vpn Desktop Client for Linux (AppImage)",
   "main": "main.js",
-  "author": "Devs-Dylan <yomec774@gmail.com>",
+  "author": "Devs-Vpn",
   "homepage": "https://panel.devs-dylan.site",
   "license": "MIT",
   "scripts": {
