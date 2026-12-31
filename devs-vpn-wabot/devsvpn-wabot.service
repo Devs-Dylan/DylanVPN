@@ -1,0 +1,17 @@
+[Unit]
+Description=Devs-Vpn WhatsApp Control Bot (Go + whatsmeow)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/devsvpn-wabot
+EnvironmentFile=/opt/devsvpn-wabot/.env
+ExecStart=/opt/devsvpn-wabot/devsvpn-wabot
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
