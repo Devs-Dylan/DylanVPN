@@ -779,6 +779,35 @@ def _pick_vps3_npv_server(batch_counts=None):
     return srv
 
 
+def _find_duplicate_active_client(cname, hwid="", npv_only=False):
+    """Bloque les doublons : vérifie si une config active/en pause existe déjà avec le même nom client (ou HWID)."""
+    cn = (cname or "").strip()
+    hw = (hwid or "").strip().upper()
+    generic = {"", "client", "client npv", "broadcast", "tg-bot", "devs-vpn"}
+    npv_sql = " AND COALESCE(client_uuid, '') <> ''" if npv_only else ""
+    if cn and cn.lower() not in generic:
+        row = query_one(
+            f"SELECT id, client, server_name, state FROM configs "
+            f"WHERE revoked=FALSE AND state IN ('actif','pause') "
+            f"AND LOWER(TRIM(COALESCE(client,''))) = LOWER(%s){npv_sql} "
+            f"ORDER BY id DESC LIMIT 1",
+            (cn,),
+        )
+        if row:
+            return row
+    if hw:
+        row = query_one(
+            f"SELECT id, client, server_name, state FROM configs "
+            f"WHERE revoked=FALSE AND state IN ('actif','pause') "
+            f"AND UPPER(TRIM(COALESCE(hwid,''))) = %s{npv_sql} "
+            f"ORDER BY id DESC LIMIT 1",
+            (hw,),
+        )
+        if row:
+            return row
+    return None
+
+
 def current_admin_id():
     if is_superadmin():
         return 0
@@ -6101,8 +6130,11 @@ def npv_users():
             srv = query_one("SELECT * FROM servers WHERE id=%s AND enabled=TRUE AND LOWER(COALESCE(protocol,''))='vless'", (srv_id_in,)) if srv_id_in else None
             if not srv:
                 srv, _ = _pick_balanced_server_across_vps(npv_mode=True)
+            _dup_npv = _find_duplicate_active_client(cname, hwid_n, npv_only=True) if (cname or hwid_n) else None
             if hwid_n and not HWID_RE.match(hwid_n):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
+            elif _dup_npv:
+                err = f"Doublon bloqué : un utilisateur NPV nommé « {_dup_npv['client']} » existe déjà (#{_dup_npv['id']} · {_dup_npv['state']} · {_dup_npv['server_name']})."
             elif not srv:
                 err = "Aucun serveur VLESS actif disponible."
             elif days == 0 and hours == 0 and minutes == 0:
@@ -7373,6 +7405,9 @@ def reseller_portal():
             srv, bsrv = _pick_balanced_server_across_vps(npv_mode=npv_mode, carrier=eff_car_pick)
             if hwid_r and not HWID_RE.match(hwid_r):
                 err = "HWID invalide (format attendu : XXXX-XXXX-XXXX-XXXX)."
+            elif qty == 1 and cname and _find_duplicate_active_client(cname, hwid_r, npv_only=npv_mode):
+                _dup_r = _find_duplicate_active_client(cname, hwid_r, npv_only=npv_mode)
+                err = f"Doublon bloqué : une config « {_dup_r['client']} » existe déjà (#{_dup_r['id']} · {_dup_r['state']}). Choisis un autre nom."
             elif not srv:
                 err = "Aucun serveur VLESS actif disponible pour NPV Tunnel. Contactez l'administrateur." if npv_mode else "Aucun serveur actif disponible pour cet opérateur. Contactez l'administrateur."
             elif cur_cnt + qty > int(res["max_codes"] or 100):
