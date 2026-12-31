@@ -1,0 +1,17 @@
+[Unit]
+Description=Devs-Vpn Telegram Control Bot (Go 1.26)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/devsvpn-tgbot
+EnvironmentFile=/opt/devsvpn-tgbot/.env
+ExecStart=/opt/devsvpn-tgbot/devsvpn-tgbot
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
