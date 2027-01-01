@@ -143,6 +143,24 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 	case "/tgauto":
 		v, kb := b.tgAutoView(ctx)
 		b.send(m.Chat.ID, v, kb)
+	case "/tggoal":
+		if len(parts) < 2 {
+			en, cur, _, target, rem, _, ok := b.tgGoalStatus(ctx)
+			if !en {
+				b.send(m.Chat.ID, "🎯 <b>OBJECTIF MEMBRES : OFF</b>\n\nUsage :\n• <code>/tggoal +10</code> → ajoute 10 membres à atteindre\n• <code>/tggoal 50</code> → fixe le palier à 50 membres\n• <code>/tggoal off</code> → désactive la règle", backHomeKB("menu:tgauto"))
+			} else if ok {
+				b.send(m.Chat.ID, fmt.Sprintf("🎯 <b>OBJECTIF MEMBRES : ON</b>\n\n• Actuels : <b>%d / %d</b>\n• Restants : <b>+%d membre(s)</b>\n\nChanger : <code>/tggoal +20</code> · <code>/tggoal 100</code> · <code>/tggoal off</code>", cur, target, rem), backHomeKB("menu:tgauto"))
+			} else {
+				b.send(m.Chat.ID, fmt.Sprintf("🎯 <b>OBJECTIF MEMBRES : ON</b> (cible : <b>%d</b>)\n<i>Impossible de lire le compteur actuellement.</i>", target), backHomeKB("menu:tgauto"))
+			}
+			return
+		}
+		res, err := b.applyTGGoalRule(ctx, parts[1])
+		if err != nil {
+			b.send(m.Chat.ID, "⚠️ "+err.Error(), backHomeKB("menu:tgauto"))
+			return
+		}
+		b.send(m.Chat.ID, res, backHomeKB("menu:tgauto"))
 	case "/npv":
 		b.handleNPVCmd(ctx, m, parts)
 	case "/dev":
@@ -702,6 +720,15 @@ func (b *Bot) handleWizardText(ctx context.Context, m *tgMessage, w *WizardState
 		b.clearWizard(uid)
 		v, kb := b.tgAutoView(ctx)
 		b.send(chatID, fmt.Sprintf("✅ Message perso ajouté (#%d en rotation) !\n\n%s", n, v), kb)
+	case "tga_cfg:goal":
+		res, err := b.applyTGGoalRule(ctx, txt)
+		if err != nil {
+			b.send(chatID, "⚠️ "+err.Error(), cancelKB())
+			return
+		}
+		b.clearWizard(uid)
+		v, kb := b.tgAutoView(ctx)
+		b.send(chatID, res+"\n\n"+v, kb)
 	}
 }
 
@@ -882,6 +909,13 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		case "poll":
 			n := b.broadcastTGPoll(ctx)
 			b.answerCB(cq.ID, fmt.Sprintf("📊 Sondage envoyé dans %d groupe(s) !", n), true)
+		case "goal":
+			if msg, ok := b.tgGoalAnnouncementText(ctx); ok {
+				n := b.broadcastTGGroups(ctx, msg)
+				b.answerCB(cq.ID, fmt.Sprintf("📣 Défi membres annoncé dans %d groupe(s) !", n), true)
+			} else {
+				b.answerCB(cq.ID, "Active d'abord un objectif (ex: /tggoal +10) !", true)
+			}
 		case "sticker":
 			n := b.broadcastTGSticker(ctx)
 			if n == 0 {
@@ -907,6 +941,10 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "promo"})
 		b.answerCB(cq.ID, "", false)
 		b.edit(chatID, msgID, "✏️ Envoie un <b>message perso à ajouter</b> à la rotation (tu peux en ajouter plusieurs, un par un) :", cancelKB())
+	case data == "tga:edit:goal":
+		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "goal"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "🎯 <b>OBJECTIF MEMBRES</b>\n\nEnvoie :\n• <code>+10</code> → +10 membres à ajouter à partir d'aujourd'hui\n• <code>50</code> → palier total à atteindre\n• <code>off</code> → désactiver la règle", cancelKB())
 	case data == "wa:groups":
 		b.answerCB(cq.ID, "", false)
 		v, kb := b.waGroupsPickerView(ctx)

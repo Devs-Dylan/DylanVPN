@@ -384,6 +384,133 @@ func (b *Bot) broadcastTGSticker(ctx context.Context) int {
 	return sent
 }
 
+func (b *Bot) getTGMemberCount(chatID int64) (int, error) {
+	var resp struct {
+		Ok     bool `json:"ok"`
+		Result int  `json:"result"`
+	}
+	err := b.call("getChatMemberCount", map[string]any{"chat_id": chatID}, &resp)
+	if err != nil {
+		return 0, err
+	}
+	if !resp.Ok {
+		return 0, fmt.Errorf("réponse Telegram invalide")
+	}
+	return resp.Result, nil
+}
+
+func (b *Bot) tgGoalChatID(ctx context.Context) int64 {
+	if s := strings.TrimSpace(b.getSetting(ctx, "tg_goal_chat_id")); s != "" {
+		if id, err := strconv.ParseInt(s, 10, 64); err == nil && id < 0 {
+			return id
+		}
+	}
+	ids := b.tgTargetGroupIDs(ctx)
+	if len(ids) > 0 {
+		return ids[0]
+	}
+	return 0
+}
+
+func (b *Bot) tgGoalStatus(ctx context.Context) (enabled bool, cur, base, target, rem int, chatID int64, ok bool) {
+	enabled = b.getSetting(ctx, "tg_goal_enabled") == "1"
+	base = atoiSafe(b.getSetting(ctx, "tg_goal_base"), 0)
+	target = atoiSafe(b.getSetting(ctx, "tg_goal_target"), 0)
+	chatID = b.tgGoalChatID(ctx)
+	if chatID == 0 {
+		return enabled, 0, base, target, 0, 0, false
+	}
+	cnt, err := b.getTGMemberCount(chatID)
+	if err != nil {
+		return enabled, 0, base, target, 0, chatID, false
+	}
+	cur = cnt
+	rem = target - cur
+	if rem < 0 {
+		rem = 0
+	}
+	return enabled, cur, base, target, rem, chatID, true
+}
+
+func (b *Bot) applyTGGoalRule(ctx context.Context, arg string) (string, error) {
+	arg = strings.TrimSpace(strings.ToLower(arg))
+	if arg == "off" || arg == "stop" || arg == "0" || arg == "non" {
+		_ = b.setSetting(ctx, "tg_goal_enabled", "0")
+		_ = b.setSetting(ctx, "tg_goal_triggered", "0")
+		b.logAudit(ctx, "tg_goal_off", "", "règle membres désactivée")
+		return "🔴 <b>Règle objectif membres désactivée.</b>\nLe bot reprend l'envoi normal des codes.", nil
+	}
+	chatID := b.tgGoalChatID(ctx)
+	if chatID == 0 {
+		return "", fmt.Errorf("aucun groupe/canal TG sélectionné (va dans /tgauto → Choisir les groupes TG)")
+	}
+	cur, err := b.getTGMemberCount(chatID)
+	if err != nil {
+		return "", fmt.Errorf("impossible de lire le nombre de membres : %w", err)
+	}
+	var target int
+	if strings.HasPrefix(arg, "+") {
+		delta, err := strconv.Atoi(strings.TrimPrefix(arg, "+"))
+		if err != nil || delta <= 0 {
+			return "", fmt.Errorf("format invalide : utilise <code>+10</code>, <code>50</code> ou <code>off</code>")
+		}
+		target = cur + delta
+	} else {
+		n, err := strconv.Atoi(arg)
+		if err != nil || n <= 0 {
+			return "", fmt.Errorf("format invalide : utilise <code>+10</code>, <code>50</code> ou <code>off</code>")
+		}
+		target = n
+	}
+	_ = b.setSetting(ctx, "tg_goal_chat_id", strconv.FormatInt(chatID, 10))
+	_ = b.setSetting(ctx, "tg_goal_base", strconv.Itoa(cur))
+	_ = b.setSetting(ctx, "tg_goal_target", strconv.Itoa(target))
+	_ = b.setSetting(ctx, "tg_goal_enabled", "1")
+	_ = b.setSetting(ctx, "tg_goal_triggered", "0")
+	rem := target - cur
+	if rem < 0 {
+		rem = 0
+	}
+	b.logAudit(ctx, "tg_goal_set", strconv.FormatInt(chatID, 10), fmt.Sprintf("cur=%d target=%d", cur, target))
+	return fmt.Sprintf(
+		"🎯 <b>OBJECTIF MEMBRES ACTIVÉ !</b>\n<code>%s</code>\n\n"+
+			"• Membres actuels : <b>%d</b>\n"+
+			"• Objectif à atteindre : <b>%d</b>\n"+
+			"• Restants : <b>+%d membre(s)</b>\n\n"+
+			"<i>Tant que l'objectif n'est pas atteint, l'envoi auto des codes reste bloqué. Dès que le palier est atteint, le bot débloque et envoie le code automatiquement !</i>",
+		divider, cur, target, rem,
+	), nil
+}
+
+func (b *Bot) tgGoalAnnouncementText(ctx context.Context) (string, bool) {
+	enabled, cur, _, target, rem, _, ok := b.tgGoalStatus(ctx)
+	if !enabled || !ok || target <= 0 {
+		return "", false
+	}
+	pct := 0
+	if target > 0 {
+		pct = cur * 100 / target
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	filled := pct / 10
+	if filled > 10 {
+		filled = 10
+	}
+	bar := strings.Repeat("█", filled) + strings.Repeat("░", 10-filled)
+	msg := fmt.Sprintf(
+		"<b>🎯 DÉFI DE LA COMMUNAUTÉ · DEVS-VPN</b>\n<code>%s</code>\n\n"+
+			"Pour débloquer le prochain <b>code gratuit Devs-Vpn</b> :\n\n"+
+			"👥 Membres actuels : <b>%d / %d</b>\n"+
+			"📊 Progression : <code>%s</code> <b>%d%%</b>\n"+
+			"🔥 Il manque seulement : <b>+%d membre(s)</b> !\n\n"+
+			"<i>Partage le lien du canal / groupe à tes amis — dès qu'on atteint <b>%d</b>, le bot balance le code automatiquement !</i>",
+		divider, cur, target, bar, pct, rem, target,
+	)
+	return msg, true
+}
+
 func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 	dailyOn := b.getSetting(ctx, "tg_daily_enabled") == "1"
 	promoOn := b.getSetting(ctx, "tg_promo_enabled") == "1"
@@ -394,6 +521,16 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 	ivM := orDefault(b.getSetting(ctx, "tg_promo_interval_m"), "45")
 	customs := b.getCustomPromos(ctx)
 	stickers := b.getStickerIDs(ctx)
+
+	goalEnabled, goalCur, _, goalTarget, goalRem, _, goalOK := b.tgGoalStatus(ctx)
+	goalLine := "🔴 OFF"
+	if goalEnabled {
+		if goalOK {
+			goalLine = fmt.Sprintf("🟢 <b>%d / %d</b> (+%d restants)", goalCur, goalTarget, goalRem)
+		} else {
+			goalLine = fmt.Sprintf("🟢 Cible : <b>%d</b>", goalTarget)
+		}
+	}
 
 	sel := map[string]bool{}
 	for _, s := range strings.Split(b.getSetting(ctx, "tg_target_groups"), ",") {
@@ -419,13 +556,14 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 		"<b>📣 AUTO-GROUPES TELEGRAM</b>\n"+
 			"<code>%s</code>\n\n"+
 			"• Groupes/canaux sélectionnés : <b>%d / %d</b>\n"+
+			"• Objectif membres : %s\n"+
 			"• Stickers enregistrés : <b>%d</b> <i>(envoie un sticker en privé ici)</i>\n"+
 			"• Messages perso programmés : <b>%d</b>\n"+
 			"• Code gratuit quotidien : <b>%s</b>\n"+
 			"  └ <b>%s Go</b> · <b>%sh</b> · <b>%d places</b> · à <code>%s</code>\n"+
 			"• Animation (bannière / sticker / sondage) : <b>%s</b>\n"+
 			"  └ Toutes les <b>%s min</b> · <i>%s</i>",
-		divider, len(sel), len(groups), len(stickers), len(customs),
+		divider, len(sel), len(groups), goalLine, len(stickers), len(customs),
 		onTxt(dailyOn), gb, hrs, atoiSafe(maxU, 20), hour,
 		onTxt(promoOn), ivM, promoMode,
 	)
@@ -444,6 +582,10 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 		{
 			{Text: "🎁 Code maintenant", CallbackData: "tga:send:code"},
 			{Text: "🖼️ Bannière + Pub", CallbackData: "tga:send:promo"},
+		},
+		{
+			{Text: "🎯 Objectif membres", CallbackData: "tga:edit:goal"},
+			{Text: "📣 Annoncer objectif", CallbackData: "tga:send:goal"},
 		},
 		{
 			{Text: "📊 Envoyer sondage", CallbackData: "tga:send:poll"},
@@ -505,7 +647,26 @@ func (b *Bot) startTGGroupScheduler(baseCtx context.Context) {
 		now := time.Now()
 		today := now.Format("2006-01-02")
 
-		if b.getSetting(ctx, "tg_daily_enabled") == "1" && len(b.tgTargetGroupIDs(ctx)) > 0 {
+		// Vérification automatique de la règle objectif membres
+		if b.getSetting(ctx, "tg_goal_enabled") == "1" && len(b.tgTargetGroupIDs(ctx)) > 0 {
+			if _, cur, _, target, _, _, ok := b.tgGoalStatus(ctx); ok && target > 0 && cur >= target && b.getSetting(ctx, "tg_goal_triggered") != "1" {
+				_ = b.setSetting(ctx, "tg_goal_triggered", "1")
+				_ = b.setSetting(ctx, "tg_goal_enabled", "0")
+				_ = b.setSetting(ctx, "tg_daily_last_day", today)
+				b.logAudit(ctx, "tg_goal_reached", fmt.Sprintf("%d/%d", cur, target), "déblocage auto du code")
+				if _, codeMsg, err := b.createTGDailySharedCode(ctx); err == nil {
+					header := fmt.Sprintf("<b>🎉 OBJECTIF ATTEINT ! (%d / %d MEMBRES)</b>\n<i>Merci à la team ! Le code est débloqué :</i>\n\n", cur, target)
+					n := b.broadcastTGGroups(ctx, header+codeMsg)
+					log.Printf("[tg goal reached] %d/%d -> sent code to %d group(s)", cur, target, n)
+				}
+				for _, aid := range b.adminID {
+					b.send(aid, fmt.Sprintf("🎉 <b>Objectif membres atteint !</b> (%d / %d)\nLe code a été débloqué et envoyé automatiquement dans tes groupes/canaux.", cur, target), backHomeKB("menu:tgauto"))
+				}
+			}
+		}
+
+		// Code quotidien : bloqué tant qu'un objectif membres est actif
+		if b.getSetting(ctx, "tg_daily_enabled") == "1" && b.getSetting(ctx, "tg_goal_enabled") != "1" && len(b.tgTargetGroupIDs(ctx)) > 0 {
 			hourStr := orDefault(b.getSetting(ctx, "tg_daily_hour"), "09:00")
 			if now.Format("15:04") >= hourStr && b.getSetting(ctx, "tg_daily_last_day") != today {
 				_ = b.setSetting(ctx, "tg_daily_last_day", today)
