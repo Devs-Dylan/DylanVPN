@@ -145,14 +145,21 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 		b.send(m.Chat.ID, v, kb)
 	case "/tggoal":
 		if len(parts) < 2 {
-			en, cur, _, target, rem, _, ok := b.tgGoalStatus(ctx)
-			if !en {
-				b.send(m.Chat.ID, "🎯 <b>OBJECTIF MEMBRES : OFF</b>\n\nUsage :\n• <code>/tggoal +10</code> → ajoute 10 membres à atteindre\n• <code>/tggoal 50</code> → fixe le palier à 50 membres\n• <code>/tggoal off</code> → désactive la règle", backHomeKB("menu:tgauto"))
-			} else if ok {
-				b.send(m.Chat.ID, fmt.Sprintf("🎯 <b>OBJECTIF MEMBRES : ON</b>\n\n• Actuels : <b>%d / %d</b>\n• Restants : <b>+%d membre(s)</b>\n\nChanger : <code>/tggoal +20</code> · <code>/tggoal 100</code> · <code>/tggoal off</code>", cur, target, rem), backHomeKB("menu:tgauto"))
-			} else {
-				b.send(m.Chat.ID, fmt.Sprintf("🎯 <b>OBJECTIF MEMBRES : ON</b> (cible : <b>%d</b>)\n<i>Impossible de lire le compteur actuellement.</i>", target), backHomeKB("menu:tgauto"))
+			b.send(m.Chat.ID, b.tgGoalsOverviewText(ctx), backHomeKB("menu:tgauto"))
+			return
+		}
+		if len(parts) >= 3 && strings.HasPrefix(parts[1], "-") {
+			gid, err := strconv.ParseInt(parts[1], 10, 64)
+			if err != nil || gid >= 0 {
+				b.send(m.Chat.ID, "⚠️ ID de groupe invalide (ex: <code>/tggoal -1001234567890 +10</code>).", backHomeKB("menu:tgauto"))
+				return
 			}
+			res, err := b.applyTGGoalRuleFor(ctx, gid, parts[2])
+			if err != nil {
+				b.send(m.Chat.ID, "⚠️ "+err.Error(), backHomeKB("menu:tgauto"))
+				return
+			}
+			b.send(m.Chat.ID, res, backHomeKB("menu:tgauto"))
 			return
 		}
 		res, err := b.applyTGGoalRule(ctx, parts[1])
@@ -910,8 +917,8 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 			n := b.broadcastTGPoll(ctx)
 			b.answerCB(cq.ID, fmt.Sprintf("📊 Sondage envoyé dans %d groupe(s) !", n), true)
 		case "goal":
-			if msg, ok := b.tgGoalAnnouncementText(ctx); ok {
-				n := b.broadcastTGGroups(ctx, msg)
+			n := b.broadcastTGGoalAnnouncements(ctx)
+			if n > 0 {
 				b.answerCB(cq.ID, fmt.Sprintf("📣 Défi membres annoncé dans %d groupe(s) !", n), true)
 			} else {
 				b.answerCB(cq.ID, "Active d'abord un objectif (ex: /tggoal +10) !", true)
