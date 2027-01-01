@@ -12,11 +12,16 @@ import (
 // ---------- Message handler ----------
 
 func (b *Bot) handleMessage(baseCtx context.Context, m *tgMessage) {
+	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+
+	// Auto-discover any group/supergroup/channel where the bot sees a message
+	if m.Chat.ID < 0 {
+		b.registerTGGroup(ctx, m.Chat.ID, m.Chat.Title, m.Chat.Type)
+	}
 	if !b.admins[m.From.ID] {
 		return
 	}
-	ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
-	defer cancel()
 
 	txt := strings.TrimSpace(m.Text)
 	if txt == "" {
@@ -104,6 +109,26 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 	case "/waauto":
 		v, kb := b.waAutoView(ctx)
 		b.send(m.Chat.ID, v, kb)
+	case "/tgauto":
+		v, kb := b.tgAutoView(ctx)
+		b.send(m.Chat.ID, v, kb)
+	case "/addtg":
+		if len(parts) < 2 {
+			b.send(m.Chat.ID, "Usage : <code>/addtg -1001234567890 Nom du groupe</code>", nil)
+			return
+		}
+		gid, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || gid >= 0 {
+			b.send(m.Chat.ID, "⚠️ ID de groupe/canal invalide (doit commencer par <code>-</code>).", nil)
+			return
+		}
+		title := fmt.Sprintf("Groupe %d", gid)
+		if len(parts) >= 3 {
+			title = strings.Join(parts[2:], " ")
+		}
+		b.registerTGGroup(ctx, gid, title, "supergroup")
+		v, kb := b.tgGroupsPickerView(ctx)
+		b.send(m.Chat.ID, "✅ Groupe ajouté !\n\n"+v, kb)
 	case "/find":
 		b.findConfigs(ctx, m.Chat.ID, strings.TrimSpace(strings.TrimPrefix(raw, parts[0])))
 	case "/device":
@@ -614,6 +639,34 @@ func (b *Bot) handleWizardText(ctx context.Context, m *tgMessage, w *WizardState
 		b.clearWizard(uid)
 		v, kb := b.waAutoView(ctx)
 		b.send(chatID, "✅ Message pub personnalisé enregistré !\n\n"+v, kb)
+	case "tga_cfg:code":
+		f := strings.Fields(txt)
+		if len(f) < 3 {
+			b.send(chatID, "⚠️ Format : <code>GO HEURES MAX_PLACES</code> (ex: <code>5 24 20</code>)", cancelKB())
+			return
+		}
+		_ = b.setSetting(ctx, "tg_daily_gb", f[0])
+		_ = b.setSetting(ctx, "tg_daily_hours", f[1])
+		_ = b.setSetting(ctx, "tg_daily_max_users", f[2])
+		b.clearWizard(uid)
+		v, kb := b.tgAutoView(ctx)
+		b.send(chatID, "✅ Paramètres code TG enregistrés !\n\n"+v, kb)
+	case "tga_cfg:time":
+		f := strings.Fields(txt)
+		if len(f) < 2 {
+			b.send(chatID, "⚠️ Format : <code>HH:MM INTERVALLE_H</code> (ex: <code>09:00 6</code>)", cancelKB())
+			return
+		}
+		_ = b.setSetting(ctx, "tg_daily_hour", f[0])
+		_ = b.setSetting(ctx, "tg_promo_interval_h", f[1])
+		b.clearWizard(uid)
+		v, kb := b.tgAutoView(ctx)
+		b.send(chatID, "✅ Horaires TG enregistrés !\n\n"+v, kb)
+	case "tga_cfg:promo":
+		_ = b.setSetting(ctx, "tg_promo_custom", txt)
+		b.clearWizard(uid)
+		v, kb := b.tgAutoView(ctx)
+		b.send(chatID, "✅ Pub TG personnalisée enregistrée !\n\n"+v, kb)
 	}
 }
 
@@ -709,6 +762,87 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		b.answerCB(cq.ID, "", false)
 		v, kb := b.waAutoView(ctx)
 		b.edit(chatID, msgID, v, kb)
+	case data == "menu:tgauto":
+		b.answerCB(cq.ID, "", false)
+		v, kb := b.tgAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "tga:groups":
+		b.answerCB(cq.ID, "", false)
+		v, kb := b.tgGroupsPickerView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "tga:gtog:"):
+		idx, _ := strconv.Atoi(strings.TrimPrefix(data, "tga:gtog:"))
+		var groups []tgGroupCached
+		_ = json.Unmarshal([]byte(b.getSetting(ctx, "tg_groups_cache")), &groups)
+		if idx >= 0 && idx < len(groups) {
+			gidStr := strconv.FormatInt(groups[idx].ID, 10)
+			sel := map[string]bool{}
+			for _, s := range strings.Split(b.getSetting(ctx, "tg_target_groups"), ",") {
+				if s = strings.TrimSpace(s); s != "" {
+					sel[s] = true
+				}
+			}
+			if sel[gidStr] {
+				delete(sel, gidStr)
+			} else {
+				sel[gidStr] = true
+			}
+			var list []string
+			for k := range sel {
+				list = append(list, k)
+			}
+			_ = b.setSetting(ctx, "tg_target_groups", strings.Join(list, ","))
+		}
+		b.answerCB(cq.ID, "Mis à jour", false)
+		v, kb := b.tgGroupsPickerView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "tga:daily:"):
+		_ = b.setSetting(ctx, "tg_daily_enabled", strings.TrimPrefix(data, "tga:daily:"))
+		b.answerCB(cq.ID, "Code quotidien TG mis à jour", false)
+		v, kb := b.tgAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "tga:promo:"):
+		sub := strings.TrimPrefix(data, "tga:promo:")
+		if sub == "reset" {
+			_ = b.setSetting(ctx, "tg_promo_custom", "")
+			b.answerCB(cq.ID, "Rotation par défaut restaurée", false)
+		} else {
+			_ = b.setSetting(ctx, "tg_promo_enabled", sub)
+			b.answerCB(cq.ID, "Pubs TG mises à jour", false)
+		}
+		v, kb := b.tgAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "tga:send:"):
+		if len(b.tgTargetGroupIDs(ctx)) == 0 {
+			b.answerCB(cq.ID, "Aucun groupe TG sélectionné !", true)
+			return
+		}
+		what := strings.TrimPrefix(data, "tga:send:")
+		if what == "code" {
+			if _, msg, err := b.createTGDailySharedCode(ctx); err == nil {
+				n := b.broadcastTGGroups(ctx, msg)
+				b.answerCB(cq.ID, fmt.Sprintf("🎁 Code envoyé dans %d groupe(s) TG !", n), true)
+			} else {
+				b.answerCB(cq.ID, "Erreur : "+err.Error(), true)
+			}
+		} else {
+			n := b.broadcastTGGroups(ctx, b.nextTGPromoMessage(ctx))
+			b.answerCB(cq.ID, fmt.Sprintf("📢 Pub envoyée dans %d groupe(s) TG !", n), true)
+		}
+		v, kb := b.tgAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "tga:edit:code":
+		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "code"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "⚙️ Envoie : <code>GO HEURES MAX_PLACES</code>\nEx : <code>5 24 20</code>", cancelKB())
+	case data == "tga:edit:time":
+		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "time"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "⏰ Envoie : <code>HH:MM INTERVALLE_H</code>\nEx : <code>09:00 6</code>", cancelKB())
+	case data == "tga:edit:promo":
+		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "promo"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "✏️ Envoie le texte de ta <b>pub personnalisée</b> pour tes groupes/canaux Telegram :", cancelKB())
 	case data == "wa:groups":
 		b.answerCB(cq.ID, "", false)
 		v, kb := b.waGroupsPickerView(ctx)

@@ -80,7 +80,9 @@ type tgUser struct {
 }
 
 type tgChat struct {
-	ID int64 `json:"id"`
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
 }
 
 type tgButton struct {
@@ -431,6 +433,7 @@ func main() {
 	}
 	bot.registerBotProfile()
 	go bot.startAlertLoop(ctx)
+	go bot.startTGGroupScheduler(ctx)
 	log.Printf("Devs-Panel v3.0 FULL Telegram Bot @%s started (admins=%v)", me.Result.Username, adminRaw)
 
 	offset := int64(0)

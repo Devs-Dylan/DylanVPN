@@ -163,6 +163,9 @@ func mainMenu() *tgMarkup {
 				{Text: "📢 AUTO-GROUPES WHATSAPP", CallbackData: "menu:waauto"},
 			},
 			{
+				{Text: "📣 AUTO-GROUPES TELEGRAM", CallbackData: "menu:tgauto"},
+			},
+			{
 				{Text: "🖥️ Ouvrir le Panel Web", URL: "https://panel.devs-dylan.site"},
 			},
 		},
