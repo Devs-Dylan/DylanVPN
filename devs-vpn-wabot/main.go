@@ -223,7 +223,7 @@ func menuText() string {
 		"/resetused <id> | /del <id>\n" +
 		"/resadd <id> <go>\n" +
 		"/kick | /ban | /unban <hwid>```\n\n" +
-		"> _Envoie juste un chiffre (1 à 8) pour naviguer vite !_"
+		"> _Envoie *1*–*8* ou `/all` pour les 50+ commandes !_"
 }
 
 func (b *WABot) statusText(ctx context.Context) string {
@@ -671,34 +671,7 @@ func (b *WABot) handleCmd(ctx context.Context, text string) string {
 	case "8", "/stats":
 		return b.statsText(ctx)
 	case "7", "/urgence", "/emergency":
-		sub := ""
-		if len(parts) >= 2 {
-			sub = strings.ToLower(parts[1])
-		}
-		switch sub {
-		case "npvblock":
-			for _, k := range []string{"npv_global_blocked", "npv_global_blocked_2", "npv_global_blocked_3"} {
-				b.setSetting(ctx, k, "1")
-			}
-			_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.servers SET rev=rev+1`)
-			return "🚨 *Tous les NPV sont bloqués (<15s).*\n> _Débloquer : `/urgence npvunblock`_"
-		case "npvunblock":
-			for _, k := range []string{"npv_global_blocked", "npv_global_blocked_2", "npv_global_blocked_3"} {
-				b.setSetting(ctx, k, "0")
-			}
-			_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.servers SET rev=rev+1`)
-			return "✅ *Tous les NPV sont débloqués (<15s).*"
-		default:
-			blk := b.getSetting(ctx, "npv_global_blocked") == "1" || b.getSetting(ctx, "npv_global_blocked_2") == "1" || b.getSetting(ctx, "npv_global_blocked_3") == "1"
-			st := "🟢 AUTORISÉS"
-			if blk {
-				st = "🔴 BLOQUÉS"
-			}
-			return cardHeader("🚨 URGENCE & MAINTENANCE") + "\n" +
-				fmt.Sprintf("• Utilisateurs NPV : *%s*\n\n", st) +
-				"```/urgence npvblock\n/urgence npvunblock```\n\n" +
-				"> _Pour couper les services VPS #1/#2 et le site de téléchargement, utilise `/urgence` sur @paneldevs_bot (Telegram)._"
-		}
+		return b.handleUrgence(ctx, parts)
 	case "/find":
 		return b.findText(ctx, strings.TrimSpace(strings.TrimPrefix(text, parts[0])))
 	case "/npv":
@@ -791,8 +764,11 @@ func (b *WABot) handleCmd(ctx context.Context, text string) string {
 		_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.devices SET banned=false WHERE hwid=$1`, parts[1])
 		return "✅ Appareil débanni : `" + parts[1] + "`"
 	default:
+		if out, ok := b.handleExtendedCmd(ctx, cmd, parts, text); ok {
+			return out
+		}
 		if strings.HasPrefix(text, "/") {
-			return "⚠️ Commande inconnue. Envoie *0* ou *menu*."
+			return "⚠️ Commande inconnue. Envoie *0* (`menu`) ou `/all` pour toutes les commandes."
 		}
 		return ""
 	}
