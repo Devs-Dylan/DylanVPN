@@ -97,10 +97,15 @@ type tgChat struct {
 	Type  string `json:"type"`
 }
 
+type tgCopyText struct {
+	Text string `json:"text"`
+}
+
 type tgButton struct {
-	Text         string `json:"text"`
-	CallbackData string `json:"callback_data,omitempty"`
-	URL          string `json:"url,omitempty"`
+	Text         string      `json:"text"`
+	CallbackData string      `json:"callback_data,omitempty"`
+	URL          string      `json:"url,omitempty"`
+	CopyText     *tgCopyText `json:"copy_text,omitempty"`
 }
 
 type tgMarkup struct {

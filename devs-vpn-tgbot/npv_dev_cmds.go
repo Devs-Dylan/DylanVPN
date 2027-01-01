@@ -9,6 +9,33 @@ import (
 	"time"
 )
 
+func copyBtn(label, text string) (tgButton, bool) {
+	t := strings.TrimSpace(text)
+	if t == "" || len([]rune(t)) > 256 {
+		return tgButton{}, false
+	}
+	return tgButton{Text: label, CopyText: &tgCopyText{Text: t}}, true
+}
+
+func (b *Bot) npvCopyKB(uri, npvID, uuid string) *tgMarkup {
+	var rows [][]tgButton
+	if btn, ok := copyBtn("📋 Copier vless://", uri); ok {
+		rows = append(rows, []tgButton{btn})
+	}
+	var r2 []tgButton
+	if btn, ok := copyBtn("📋 Copier ID NPV", npvID); ok {
+		r2 = append(r2, btn)
+	}
+	if btn, ok := copyBtn("📋 Copier UUID", uuid); ok {
+		r2 = append(r2, btn)
+	}
+	if len(r2) > 0 {
+		rows = append(rows, r2)
+	}
+	rows = append(rows, []tgButton{{Text: "🏠 Menu", CallbackData: "menu:home"}})
+	return &tgMarkup{InlineKeyboard: rows}
+}
+
 func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 	chatID := m.Chat.ID
 	if len(parts) < 2 {
@@ -108,7 +135,7 @@ func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 		b.send(chatID, fmt.Sprintf(
 			"✅ <b>NPV #%d CRÉÉ</b>\n<code>%s</code>\n\n• Client : <b>%s</b>\n• Serveur : <b>%s</b>\n• Quota : <b>%g Go</b> (%s) · Durée : <b>%s</b> · Max : <b>%d</b>%s\n\n<code>%s</code>",
 			newID, divider, htmlEsc(name), htmlEsc(srvName), gb, qmode, durLbl, maxU, extra, htmlEsc(uri),
-		), backHomeKB(""))
+		), b.npvCopyKB(uri, npvID, uuid))
 
 	case "list":
 		page := 1
@@ -165,13 +192,13 @@ func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 		}
 		cid, _ := strconv.ParseInt(parts[2], 10, 64)
 		var sid int64
-		var uuid, cli string
-		if b.db.QueryRow(ctx, `SELECT server_id, COALESCE(client_uuid,''), COALESCE(NULLIF(client,''),'DevsVpn') FROM devs_vpn.configs WHERE id=$1`, cid).Scan(&sid, &uuid, &cli) != nil || uuid == "" {
+		var uuid, cli, npvID string
+		if b.db.QueryRow(ctx, `SELECT server_id, COALESCE(client_uuid,''), COALESCE(NULLIF(client,''),'DevsVpn'), COALESCE(npv_id,'') FROM devs_vpn.configs WHERE id=$1`, cid).Scan(&sid, &uuid, &cli, &npvID) != nil || uuid == "" {
 			b.send(chatID, "❌ Pas une config NPV.", nil)
 			return
 		}
 		uri, _ := b.buildVLESSURI(ctx, sid, uuid, cli)
-		b.send(chatID, fmt.Sprintf("🔗 <b>VLESS #%d</b>\n<code>%s</code>", cid, htmlEsc(uri)), nil)
+		b.send(chatID, fmt.Sprintf("🔗 <b>VLESS #%d</b>\n<code>%s</code>", cid, htmlEsc(uri)), b.npvCopyKB(uri, npvID, uuid))
 
 	case "regen":
 		if len(parts) < 3 {
@@ -180,15 +207,15 @@ func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 		cid, _ := strconv.ParseInt(parts[2], 10, 64)
 		nu := randUUID()
 		var sid int64
-		var cli string
-		err := b.db.QueryRow(ctx, `UPDATE devs_vpn.configs SET client_uuid=$2, share_alert='', state='actif', revoked=false, rev=rev+1 WHERE id=$1 RETURNING server_id, COALESCE(NULLIF(client,''),'DevsVpn')`, cid, nu).Scan(&sid, &cli)
+		var cli, npvID string
+		err := b.db.QueryRow(ctx, `UPDATE devs_vpn.configs SET client_uuid=$2, share_alert='', state='actif', revoked=false, rev=rev+1 WHERE id=$1 RETURNING server_id, COALESCE(NULLIF(client,''),'DevsVpn'), COALESCE(npv_id,'')`, cid, nu).Scan(&sid, &cli, &npvID)
 		if err != nil {
 			b.send(chatID, "❌ Config introuvable.", nil)
 			return
 		}
 		uri, _ := b.buildVLESSURI(ctx, sid, nu, cli)
 		b.logAudit(ctx, "tg_npv_regen", fmt.Sprintf("#%d", cid), "new_uuid")
-		b.send(chatID, fmt.Sprintf("🔄 <b>Nouvel UUID généré pour #%d</b> (ancien lien coupé &lt;12s)\n\n<code>%s</code>", cid, htmlEsc(uri)), nil)
+		b.send(chatID, fmt.Sprintf("🔄 <b>Nouvel UUID généré pour #%d</b> (ancien lien coupé &lt;12s)\n\n<code>%s</code>", cid, htmlEsc(uri)), b.npvCopyKB(uri, npvID, nu))
 
 	case "max":
 		if len(parts) < 4 {
@@ -352,7 +379,11 @@ func (b *Bot) handleDevCmd(ctx context.Context, m *tgMessage, parts []string) {
 			b.send(chatID, "❌ "+htmlEsc(err.Error()), nil)
 			return
 		}
-		b.send(chatID, fmt.Sprintf("✅ <b>DEV #%d CRÉÉ</b>\n• Serveur : <b>%s</b>\n• Quota : <b>%g Go</b> (%s) · %s · Max: <b>%d</b>\n\n<code>%s</code>", newID, htmlEsc(srvName), gb, qmode, durLbl, maxU, code), nil)
+		devKB := &tgMarkup{InlineKeyboard: [][]tgButton{
+			{{Text: "📋 Copier code Dev", CopyText: &tgCopyText{Text: code}}},
+			{{Text: "🏠 Menu", CallbackData: "menu:home"}},
+		}}
+		b.send(chatID, fmt.Sprintf("✅ <b>DEV #%d CRÉÉ</b>\n• Serveur : <b>%s</b>\n• Quota : <b>%g Go</b> (%s) · %s · Max: <b>%d</b>\n\n<code>%s</code>", newID, htmlEsc(srvName), gb, qmode, durLbl, maxU, code), devKB)
 	case "list":
 		page := 1
 		if len(parts) >= 3 {

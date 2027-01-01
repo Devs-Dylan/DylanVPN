@@ -169,8 +169,26 @@ func (b *Bot) configCard(ctx context.Context, id int64) (string, *tgMarkup, bool
 			{Text: "🗑️ Supprimer", CallbackData: fmt.Sprintf("cfg:delq:%d", id)},
 		},
 	}
+	var copyRow []tgButton
+	if btn, ok := copyBtn("📋 Copier code Dev", code); ok {
+		copyRow = append(copyRow, btn)
+	}
 	if uuid != "" {
-		rows = append(rows, []tgButton{{Text: "🔗 Lien VLESS", CallbackData: fmt.Sprintf("cfg:uri:%d", id)}})
+		if uri, err := b.buildVLESSURI(ctx, srvID, uuid, cli); err == nil {
+			if btn, ok := copyBtn("📋 Copier vless://", uri); ok {
+				rows = append(rows, []tgButton{btn})
+			} else {
+				rows = append(rows, []tgButton{{Text: "🔗 Voir vless://", CallbackData: fmt.Sprintf("cfg:uri:%d", id)}})
+			}
+		}
+		var npvID string
+		_ = b.db.QueryRow(ctx, `SELECT COALESCE(npv_id,'') FROM devs_vpn.configs WHERE id=$1`, id).Scan(&npvID)
+		if btn, ok := copyBtn("📋 Copier ID NPV", npvID); ok {
+			copyRow = append(copyRow, btn)
+		}
+	}
+	if len(copyRow) > 0 {
+		rows = append(rows, copyRow)
 	}
 	rows = append(rows, []tgButton{{Text: "⬅️ Configs", CallbackData: "menu:configs:0"}, {Text: "🏠 Menu", CallbackData: "menu:home"}})
 	return txt, &tgMarkup{InlineKeyboard: rows}, true
