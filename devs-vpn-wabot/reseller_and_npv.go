@@ -188,9 +188,10 @@ func (b *WABot) handleWANPVUnified(ctx context.Context, parts []string) string {
 			return b.createNPV(ctx, gb, days, strings.Join(parts[3:], " "))
 		}
 	}
-	if len(parts) < 2 {
-		return cardHeader("🔗 COMMANDE /npv (TOUT-EN-UN)") + "\n" +
-			"```/npv create <go> <dur> <max> <nom> [npv_id]\n" +
+	if len(parts) < 2 || strings.ToLower(parts[1]) == "help" || strings.ToLower(parts[1]) == "-h" {
+		return cardHeader("🔗 AIDE COMPLÈTE /npv") + "\n" +
+			"```/npv 10 30 Jean  (raccourci rapide)\n" +
+			"/npv create <go> <dur> <max> <nom> [npv_id]\n" +
 			"/npv list [page]\n" +
 			"/npv info <id|nom|npv_id>\n" +
 			"/npv id <cfg_id> <npv_id>\n" +
@@ -198,7 +199,7 @@ func (b *WABot) handleWANPVUnified(ctx context.Context, parts []string) string {
 			"/npv max <id> <n> | /npv mode <id> <shared|individual>\n" +
 			"/npv addgb <id> <go> | /npv ext <id> <dur> | /npv reset <id>\n" +
 			"/npv pause|on|off|del <id>\n" +
-			"/npv block | /npv unblock```"
+			"/npv block | /npv unblock```\n> _Durées : 45m, 12h, 30j, 0_"
 	}
 	sub := strings.ToLower(parts[1])
 	switch sub {
@@ -350,8 +351,8 @@ func (b *WABot) handleWANPVUnified(ctx context.Context, parts []string) string {
 }
 
 func (b *WABot) handleWADevUnified(ctx context.Context, parts []string) string {
-	if len(parts) < 2 {
-		return cardHeader("🔑 COMMANDE /dev (TOUT-EN-UN)") + "\n" +
+	if len(parts) < 2 || strings.ToLower(parts[1]) == "help" || strings.ToLower(parts[1]) == "-h" {
+		return cardHeader("🔑 AIDE COMPLÈTE /dev") + "\n" +
 			"```/dev create <srv_id|auto> <go> <dur> <max> <nom|hwid> [daily]\n" +
 			"/dev list [page]\n" +
 			"/dev info <id|nom|code|hwid>\n" +
@@ -359,7 +360,7 @@ func (b *WABot) handleWADevUnified(ctx context.Context, parts []string) string {
 			"/dev addgb <id> <go> | /dev ext <id> <dur> | /dev reset <id>\n" +
 			"/dev pause|on|off|del <id>\n" +
 			"/dev kick|ban|unban <hwid>\n" +
-			"/dev msg <hwid> <texte>```"
+			"/dev msg <hwid> <texte>```\n> _Durées : 45m, 12h, 30j, 0_"
 	}
 	sub := strings.ToLower(parts[1])
 	switch sub {

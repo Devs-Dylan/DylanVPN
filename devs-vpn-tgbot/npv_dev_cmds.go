@@ -38,18 +38,23 @@ func (b *Bot) npvCopyKB(uri, npvID, uuid string) *tgMarkup {
 
 func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 	chatID := m.Chat.ID
-	if len(parts) < 2 {
+	if len(parts) < 2 || strings.ToLower(parts[1]) == "help" || strings.ToLower(parts[1]) == "-h" {
 		b.send(chatID,
-			"<b>🔗 COMMANDE /npv (TOUT-EN-UN)</b>\n<code>"+divider+"</code>\n\n"+
+			"<b>🔗 AIDE COMPLÈTE /npv</b>\n<code>"+divider+"</code>\n\n"+
 				"• <code>/npv create &lt;go&gt; &lt;dur&gt; &lt;max&gt; &lt;nom&gt; [npv_id]</code>\n"+
-				"• <code>/npv list [page]</code>\n"+
-				"• <code>/npv info &lt;id|nom|npv_id&gt;</code>\n"+
-				"• <code>/npv id &lt;cfg_id&gt; &lt;npv_id&gt;</code>\n"+
-				"• <code>/npv uri &lt;cfg_id&gt;</code> · <code>/npv regen &lt;cfg_id&gt;</code>\n"+
-				"• <code>/npv max &lt;cfg_id&gt; &lt;n&gt;</code> · <code>/npv mode &lt;cfg_id&gt; &lt;shared|individual&gt;</code>\n"+
-				"• <code>/npv addgb &lt;id&gt; &lt;go&gt;</code> · <code>/npv ext &lt;id&gt; &lt;dur&gt;</code> · <code>/npv reset &lt;id&gt;</code>\n"+
-				"• <code>/npv pause|on|off|del &lt;id&gt;</code>\n"+
-				"• <code>/npv block</code> · <code>/npv unblock</code>",
+				"  <i>Ex: <code>/npv create 10 30j 1 Jean</code></i>\n"+
+				"  <i>Auto VPS #2/#3 + anti-doublon + <code>shared</code> si max&gt;1</i>\n"+
+				"• <code>/npv list [page]</code> — Lister les NPV\n"+
+				"• <code>/npv info &lt;id|nom|npv_id&gt;</code> — Fiche + boutons copier\n"+
+				"• <code>/npv id &lt;cfg_id&gt; &lt;npv_id&gt;</code> — Lier/changer clé NPV\n"+
+				"• <code>/npv uri &lt;cfg_id&gt;</code> — Afficher lien vless://\n"+
+				"• <code>/npv regen &lt;cfg_id&gt;</code> — Nouvel UUID (&lt;12s)\n"+
+				"• <code>/npv max &lt;cfg_id&gt; &lt;n&gt;</code> — Max appareils simultanés\n"+
+				"• <code>/npv mode &lt;cfg_id&gt; &lt;shared|individual&gt;</code>\n"+
+				"• <code>/npv addgb &lt;id&gt; &lt;go&gt;</code> · <code>/npv ext &lt;id&gt; &lt;dur&gt;</code>\n"+
+				"• <code>/npv reset &lt;id&gt;</code> · <code>/npv pause|on|off|del &lt;id&gt;</code>\n"+
+				"• <code>/npv block</code> · <code>/npv unblock</code>\n\n"+
+				"<i>Durées : <code>45m</code>, <code>12h</code>, <code>30j</code>, <code>0</code> (illimité).</i>",
 			backHomeKB(""),
 		)
 		return
@@ -300,16 +305,20 @@ func (b *Bot) handleNPVCmd(ctx context.Context, m *tgMessage, parts []string) {
 
 func (b *Bot) handleDevCmd(ctx context.Context, m *tgMessage, parts []string) {
 	chatID := m.Chat.ID
-	if len(parts) < 2 {
+	if len(parts) < 2 || strings.ToLower(parts[1]) == "help" || strings.ToLower(parts[1]) == "-h" {
 		b.send(chatID,
-			"<b>🔑 COMMANDE /dev (TOUT-EN-UN)</b>\n<code>"+divider+"</code>\n\n"+
+			"<b>🔑 AIDE COMPLÈTE /dev</b>\n<code>"+divider+"</code>\n\n"+
 				"• <code>/dev create &lt;srv_id|auto&gt; &lt;go&gt; &lt;dur&gt; &lt;max&gt; &lt;nom|hwid&gt; [daily_go]</code>\n"+
-				"• <code>/dev list [page]</code>\n"+
-				"• <code>/dev info &lt;id|nom|code|hwid&gt;</code>\n"+
+				"  <i>Ex: <code>/dev create auto 10 30j 1 Kevin</code></i>\n"+
+				"  <i>Ex MTN 500Mo/j: <code>/dev create 73 0.5 14j 1 Ali 0.5</code></i>\n"+
+				"• <code>/dev list [page]</code> — Lister configs App\n"+
+				"• <code>/dev info &lt;id|nom|code|hwid&gt;</code> — Fiche + copier\n"+
 				"• <code>/dev max &lt;id&gt; &lt;n&gt;</code> · <code>/dev mode &lt;id&gt; &lt;shared|individual&gt;</code>\n"+
 				"• <code>/dev addgb &lt;id&gt; &lt;go&gt;</code> · <code>/dev ext &lt;id&gt; &lt;dur&gt;</code> · <code>/dev reset &lt;id&gt;</code>\n"+
 				"• <code>/dev pause|on|off|del &lt;id&gt;</code>\n"+
-				"• <code>/dev kick|ban|unban &lt;hwid&gt;</code> · <code>/dev msg &lt;hwid&gt; &lt;txt&gt;</code>",
+				"• <code>/dev kick|ban|unban &lt;hwid&gt;</code>\n"+
+				"• <code>/dev msg &lt;hwid&gt; &lt;texte&gt;</code>\n\n"+
+				"<i>Durées : <code>45m</code>, <code>12h</code>, <code>30j</code>, <code>0</code> (illimité).</i>",
 			backHomeKB(""),
 		)
 		return
