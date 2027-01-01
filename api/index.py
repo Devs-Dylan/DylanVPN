@@ -6151,10 +6151,12 @@ def npv_users():
                 cu_i = str(uuid.uuid4())
                 lbl_i = cname or (f"Groupe {grp['name']} · NPV" if grp else f"Client NPV")
                 picked_relay_n = _validate_srv_relay(srv, f.get("relay_host") or "") or pick_balanced_relay(srv)
+                max_u_n = parse_int(f.get("max_users"), 1, 1, 500)
+                qmode_n = "shared" if (f.get("quota_mode") or "").strip().lower() == "shared" else "individual"
                 db().execute(
                     "INSERT INTO configs(hwid,server_id,server_name,created,expires,gb,plan_name,client,code9,max_users,quota_mode,group_id,group_name,carrier,client_uuid,relay_host,npv_id,admin_id,link_token) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'individual',%s,%s,'orange',%s,%s,%s,%s,%s)",
-                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, picked_relay_n, npv_id_n, cur_aid, tok_i),
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'orange',%s,%s,%s,%s,%s)",
+                    (hwid_n, srv["id"], srv["name"], now_sec(), exp_s, gb, plan_lbl, lbl_i, code_i, max_u_n, qmode_n, grp["id"] if grp else None, grp["name"] if grp else "", cu_i, picked_relay_n, npv_id_n, cur_aid, tok_i),
                 )
                 if hwid_n:
                     device(hwid_n)

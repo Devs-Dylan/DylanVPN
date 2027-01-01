@@ -168,6 +168,16 @@
       <div class="f"><label>🆔 ID NPV du client (pour retrouver facilement son forfait)</label><input name="npv_id" placeholder="Ex. A94MRfm2ePGSRvVyFtWbPYGDiebqm4ZK04oY9QzFC0w1" style="font-family:monospace"></div>
       <div class="f"><label>HWID Devs-Vpn lié (optionnel · si le client a aussi l'app)</label><input name="hwid" placeholder="XXXX-XXXX-XXXX-XXXX" style="font-family:monospace;text-transform:uppercase"></div>
     </div>
+    <div class="grid g2">
+      <div class="f"><label>📱 Appareils / importations max (bloqué auto si dépassé)</label><input name="max_users" type="number" min="1" max="500" value="1"></div>
+      <div class="f">
+        <label>💾 Mode de quota</label>
+        <select name="quota_mode">
+          <option value="individual">Individuel (1 client)</option>
+          <option value="shared">👥 Quota commun partagé (groupe)</option>
+        </select>
+      </div>
+    </div>
     <button class="btn full">Générer le lien NPV Tunnel (vless://)</button>
   </form>
 
