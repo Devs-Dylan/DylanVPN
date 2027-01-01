@@ -98,7 +98,8 @@ func (b *WABot) isAllowed(v *events.Message) bool {
 			strings.HasPrefix(txt, "❌") || strings.HasPrefix(txt, "🚫") || strings.HasPrefix(txt, "⚠️") ||
 			strings.HasPrefix(txt, "🔄") || strings.HasPrefix(txt, "🗑️") || strings.HasPrefix(txt, "💰") ||
 			strings.HasPrefix(txt, "👢") || strings.HasPrefix(txt, "⛔") || strings.HasPrefix(txt, "⏳") ||
-			strings.HasPrefix(txt, "🚨") {
+			strings.HasPrefix(txt, "🚨") || strings.HasPrefix(txt, "🚪") || strings.HasPrefix(txt, "🔗") ||
+			strings.HasPrefix(txt, "🔑") || strings.HasPrefix(txt, "📩") || strings.HasPrefix(txt, "⏸️") {
 			return false
 		}
 		return true
@@ -675,12 +676,9 @@ func (b *WABot) handleCmd(ctx context.Context, text string) string {
 	case "/find":
 		return b.findText(ctx, strings.TrimSpace(strings.TrimPrefix(text, parts[0])))
 	case "/npv":
-		if len(parts) < 4 {
-			return "⚠️ Usage : ```/npv 5 30 ClientX```"
-		}
-		gb, _ := strconv.ParseFloat(parts[1], 64)
-		days, _ := strconv.Atoi(parts[2])
-		return b.createNPV(ctx, gb, days, strings.Join(parts[3:], " "))
+		return b.handleWANPVUnified(ctx, parts)
+	case "/dev":
+		return b.handleWADevUnified(ctx, parts)
 	case "/code":
 		if len(parts) < 5 {
 			return "⚠️ Usage : ```/code orange 2 10 30 Nom```"
@@ -819,18 +817,52 @@ func main() {
 	client.AddEventHandler(func(evt any) {
 		switch v := evt.(type) {
 		case *events.Message:
-			if !bot.isAllowed(v) {
-				return
-			}
 			txt := extractText(v.Message)
 			if txt == "" {
+				return
+			}
+			sender := strings.TrimSpace(v.Info.Sender.User)
+			// Allow admin (IsFromMe / WA_ADMIN_NUMBERS) OR reseller /login & authenticated resellers
+			if bot.isAllowed(v) {
+				go func() {
+					cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					if out := bot.handleCmd(cctx, txt); out != "" {
+						bot.reply(v.Info.Chat, out)
+					}
+				}()
+				return
+			}
+			if v.Info.IsFromMe || v.Info.IsGroup {
 				return
 			}
 			go func() {
 				cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				if out := bot.handleCmd(cctx, txt); out != "" {
-					bot.reply(v.Info.Chat, out)
+				parts := strings.Fields(txt)
+				if len(parts) == 0 {
+					return
+				}
+				if strings.ToLower(parts[0]) == "/login" {
+					if len(parts) < 3 {
+						bot.reply(v.Info.Chat, "Usage : `/login identifiant motdepasse`")
+						return
+					}
+					var rid int64
+					var hash string
+					var en bool
+					if bot.db.QueryRow(cctx, `SELECT id, COALESCE(password_hash,''), COALESCE(enabled,true) FROM devs_vpn.resellers WHERE username=$1`, parts[1]).Scan(&rid, &hash, &en) != nil || !en || !verifyPBKDF2WA(parts[2], hash) {
+						bot.reply(v.Info.Chat, "❌ Identifiants invalides ou compte désactivé.")
+						return
+					}
+					bot.setWAResellerSession(cctx, sender, rid)
+					bot.reply(v.Info.Chat, bot.waResellerMenu(cctx, rid))
+					return
+				}
+				if rid := bot.getWAResellerSession(cctx, sender); rid > 0 {
+					if out := bot.handleWAResellerCmd(cctx, sender, rid, txt); out != "" {
+						bot.reply(v.Info.Chat, out)
+					}
 				}
 			}()
 		}
