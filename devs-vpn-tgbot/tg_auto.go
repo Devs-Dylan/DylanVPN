@@ -119,8 +119,27 @@ func (b *Bot) sendSticker(chatID int64, fileID string) {
 	}, nil)
 }
 
+func (b *Bot) pickBannerPath() string {
+	candidates := []string{}
+	if entries, err := os.ReadDir("/opt/devsvpn-tgbot/banners"); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			nm := strings.ToLower(e.Name())
+			if strings.HasSuffix(nm, ".jpg") || strings.HasSuffix(nm, ".jpeg") || strings.HasSuffix(nm, ".png") {
+				candidates = append(candidates, "/opt/devsvpn-tgbot/banners/"+e.Name())
+			}
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[rand.Intn(len(candidates))]
+	}
+	return "/opt/devsvpn-tgbot/bot-logo.jpg"
+}
+
 func (b *Bot) sendBannerPhoto(chatID int64, caption string, kb *tgMarkup) bool {
-	logoPath := "/opt/devsvpn-tgbot/bot-logo.jpg"
+	logoPath := b.pickBannerPath()
 	f, err := os.Open(logoPath)
 	if err != nil {
 		b.send(chatID, caption, kb)
