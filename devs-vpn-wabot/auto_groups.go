@@ -70,6 +70,50 @@ func (b *WABot) targetGroupJIDs(ctx context.Context) []types.JID {
 }
 
 func (b *WABot) createDailySharedCode(ctx context.Context) (string, string, error) {
+	// Réutiliser le code promo actif tant qu'il n'est ni expiré, ni épuisé, ni révoqué
+	var existingID int64
+	var existingSrv, existingCode, existingExp string
+	var existingGB float64
+	var existingUsed int64
+	var existingMax int
+	err := b.db.QueryRow(ctx, `
+		SELECT id, COALESCE(server_name,''), COALESCE(code9,''), COALESCE(gb,0), COALESCE(used,0), COALESCE(max_users,0), COALESCE(expires,'')
+		FROM devs_vpn.configs
+		WHERE plan_name = 'Promo Quotidienne'
+		  AND state = 'actif'
+		  AND NOT COALESCE(revoked, false)
+		  AND COALESCE(code9, '') <> ''
+		  AND (COALESCE(gb,0) <= 0 OR COALESCE(used,0) < gb * 1073741824)
+		  AND (COALESCE(expires,'') = '' OR expires > to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))
+		ORDER BY id DESC
+		LIMIT 1
+	`).Scan(&existingID, &existingSrv, &existingCode, &existingGB, &existingUsed, &existingMax, &existingExp)
+	if err == nil && existingCode != "" {
+		usedGB := float64(existingUsed) / 1073741824.0
+		remGB := existingGB - usedGB
+		if remGB < 0 {
+			remGB = 0
+		}
+		expTxt := "Illimité"
+		if existingExp != "" {
+			expTxt = existingExp + " UTC"
+		}
+		quotaLine := fmt.Sprintf("*%.2f Go restants* / %g Go", remGB, existingGB)
+		if existingGB <= 0 {
+			quotaLine = "*Illimité*"
+		}
+		msg := cardHeader("🎁 CODE GRATUIT ACTIF") + "\n" +
+			"Voici le code *Devs-Vpn* actuellement actif pour le groupe :\n\n" +
+			fmt.Sprintf("• Quota partagé : %s\n", quotaLine) +
+			fmt.Sprintf("• Expire : *%s*\n", expTxt) +
+			fmt.Sprintf("• Places max : *%d appareils*\n", existingMax) +
+			fmt.Sprintf("• Serveur : *%s*\n\n", existingSrv) +
+			"```" + existingCode + "```\n\n" +
+			"> _♻️ Même code actif tant qu'il n'est pas expiré ou épuisé ! Ouvre Devs-Vpn → Importer un code 🔥_"
+		b.logAudit(ctx, "wa_daily_code_reuse", fmt.Sprintf("#%d", existingID), fmt.Sprintf("%.2f/%gGo max=%d", remGB, existingGB, existingMax))
+		return existingCode, msg, nil
+	}
+
 	gb, err := strconv.ParseFloat(strings.ReplaceAll(b.getSetting(ctx, "wa_daily_gb"), ",", "."), 64)
 	if err != nil || gb <= 0 {
 		gb = 5.0
