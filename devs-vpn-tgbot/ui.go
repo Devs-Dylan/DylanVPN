@@ -160,6 +160,9 @@ func mainMenu() *tgMarkup {
 				{Text: "🚨 URGENCE / MAINTENANCE", CallbackData: "menu:emergency"},
 			},
 			{
+				{Text: "📢 AUTO-GROUPES WHATSAPP", CallbackData: "menu:waauto"},
+			},
+			{
 				{Text: "🖥️ Ouvrir le Panel Web", URL: "https://panel.devs-dylan.site"},
 			},
 		},

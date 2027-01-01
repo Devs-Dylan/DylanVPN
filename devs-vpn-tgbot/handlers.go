@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -99,6 +100,9 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 		b.send(m.Chat.ID, v, kb)
 	case "/urgence", "/emergency":
 		v, kb := b.emergencyView(ctx)
+		b.send(m.Chat.ID, v, kb)
+	case "/waauto":
+		v, kb := b.waAutoView(ctx)
 		b.send(m.Chat.ID, v, kb)
 	case "/find":
 		b.findConfigs(ctx, m.Chat.ID, strings.TrimSpace(strings.TrimPrefix(raw, parts[0])))
@@ -580,6 +584,36 @@ func (b *Bot) handleWizardText(ctx context.Context, m *tgMessage, w *WizardState
 		b.clearWizard(uid)
 		v, kb := b.sniView(ctx)
 		b.send(chatID, v, kb)
+
+	// WA Auto-Groups settings input
+	case "wa_cfg:code":
+		f := strings.Fields(txt)
+		if len(f) < 3 {
+			b.send(chatID, "⚠️ Format : <code>GO HEURES MAX_PLACES</code> (ex: <code>5 24 20</code>)", cancelKB())
+			return
+		}
+		_ = b.setSetting(ctx, "wa_daily_gb", f[0])
+		_ = b.setSetting(ctx, "wa_daily_hours", f[1])
+		_ = b.setSetting(ctx, "wa_daily_max_users", f[2])
+		b.clearWizard(uid)
+		v, kb := b.waAutoView(ctx)
+		b.send(chatID, "✅ Paramètres code quotidien enregistrés !\n\n"+v, kb)
+	case "wa_cfg:time":
+		f := strings.Fields(txt)
+		if len(f) < 2 {
+			b.send(chatID, "⚠️ Format : <code>HH:MM INTERVALLE_H</code> (ex: <code>09:00 6</code>)", cancelKB())
+			return
+		}
+		_ = b.setSetting(ctx, "wa_daily_hour", f[0])
+		_ = b.setSetting(ctx, "wa_promo_interval_h", f[1])
+		b.clearWizard(uid)
+		v, kb := b.waAutoView(ctx)
+		b.send(chatID, "✅ Horaires enregistrés !\n\n"+v, kb)
+	case "wa_cfg:promo":
+		_ = b.setSetting(ctx, "wa_promo_custom", txt)
+		b.clearWizard(uid)
+		v, kb := b.waAutoView(ctx)
+		b.send(chatID, "✅ Message pub personnalisé enregistré !\n\n"+v, kb)
 	}
 }
 
@@ -671,6 +705,74 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 	case data == "menu:audit":
 		b.answerCB(cq.ID, "", false)
 		b.edit(chatID, msgID, b.auditText(ctx), backHomeKB("menu:audit"))
+	case data == "menu:waauto":
+		b.answerCB(cq.ID, "", false)
+		v, kb := b.waAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "wa:groups":
+		b.answerCB(cq.ID, "", false)
+		v, kb := b.waGroupsPickerView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "wa:gtog:"):
+		idx, _ := strconv.Atoi(strings.TrimPrefix(data, "wa:gtog:"))
+		var groups []waGroupCached
+		_ = json.Unmarshal([]byte(b.getSetting(ctx, "wa_groups_cache")), &groups)
+		if idx >= 0 && idx < len(groups) {
+			jid := groups[idx].JID
+			sel := map[string]bool{}
+			for _, s := range strings.Split(b.getSetting(ctx, "wa_target_groups"), ",") {
+				if s = strings.TrimSpace(s); s != "" {
+					sel[s] = true
+				}
+			}
+			if sel[jid] {
+				delete(sel, jid)
+			} else {
+				sel[jid] = true
+			}
+			var list []string
+			for k := range sel {
+				list = append(list, k)
+			}
+			_ = b.setSetting(ctx, "wa_target_groups", strings.Join(list, ","))
+		}
+		b.answerCB(cq.ID, "Mis à jour", false)
+		v, kb := b.waGroupsPickerView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "wa:daily:"):
+		_ = b.setSetting(ctx, "wa_daily_enabled", strings.TrimPrefix(data, "wa:daily:"))
+		b.answerCB(cq.ID, "Code quotidien mis à jour", false)
+		v, kb := b.waAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "wa:promo:"):
+		sub := strings.TrimPrefix(data, "wa:promo:")
+		if sub == "reset" {
+			_ = b.setSetting(ctx, "wa_promo_custom", "")
+			b.answerCB(cq.ID, "Rotation par défaut restaurée", false)
+		} else {
+			_ = b.setSetting(ctx, "wa_promo_enabled", sub)
+			b.answerCB(cq.ID, "Pubs mises à jour", false)
+		}
+		v, kb := b.waAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case strings.HasPrefix(data, "wa:send:"):
+		what := strings.TrimPrefix(data, "wa:send:")
+		_ = b.setSetting(ctx, "wa_trigger_"+what, "1")
+		b.answerCB(cq.ID, "Ordre envoyé au bot WhatsApp (<20s) !", true)
+		v, kb := b.waAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
+	case data == "wa:edit:code":
+		b.setWizard(uid, &WizardState{Flow: "wa_cfg", Step: "code"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "⚙️ Envoie : <code>GO HEURES MAX_PLACES</code>\nEx : <code>5 24 20</code> (5 Go · 24h · 20 appareils max)", cancelKB())
+	case data == "wa:edit:time":
+		b.setWizard(uid, &WizardState{Flow: "wa_cfg", Step: "time"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "⏰ Envoie : <code>HH:MM INTERVALLE_H</code>\nEx : <code>09:00 6</code> (code à 9h · pub toutes les 6h)", cancelKB())
+	case data == "wa:edit:promo":
+		b.setWizard(uid, &WizardState{Flow: "wa_cfg", Step: "promo"})
+		b.answerCB(cq.ID, "", false)
+		b.edit(chatID, msgID, "✏️ Envoie le texte de ta <b>pub personnalisée</b> pour les groupes WhatsApp :", cancelKB())
 	case data == "menu:emergency":
 		b.answerCB(cq.ID, "", false)
 		v, kb := b.emergencyView(ctx)

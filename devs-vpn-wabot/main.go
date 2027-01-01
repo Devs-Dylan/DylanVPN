@@ -859,6 +859,7 @@ func main() {
 		}
 		log.Printf("Devs-Panel WhatsApp Bot v2.0 connected as %s", client.Store.ID.String())
 	}
+	go bot.startGroupScheduler()
 
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)

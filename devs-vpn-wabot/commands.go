@@ -808,6 +808,34 @@ func (b *WABot) handleExtendedCmd(ctx context.Context, cmd string, parts []strin
 			}
 		}
 		return sb.String(), true
+	case "/wagroups":
+		list, err := b.syncJoinedGroups(ctx)
+		if err != nil {
+			return "❌ " + err.Error(), true
+		}
+		var sb strings.Builder
+		sb.WriteString(cardHeader(fmt.Sprintf("👥 GROUPES WHATSAPP (%d)", len(list))) + "\n")
+		for i, g := range list {
+			sb.WriteString(fmt.Sprintf("%d. *%s* (%d membres)\n   `%s`\n", i+1, g.Name, g.Size, g.JID))
+		}
+		sb.WriteString("\n> _Liste synchronisée avec @paneldevs_bot Telegram (`/waauto`)._")
+		return sb.String(), true
+	case "/wacode":
+		if len(b.targetGroupJIDs(ctx)) == 0 {
+			return "⚠️ Aucun groupe sélectionné. Configure-les depuis `/waauto` sur @paneldevs_bot.", true
+		}
+		code, msg, err := b.createDailySharedCode(ctx)
+		if err != nil {
+			return "❌ " + err.Error(), true
+		}
+		n := b.broadcastToTargetGroups(ctx, msg)
+		return fmt.Sprintf("🎁 Code `%s` envoyé dans *%d* groupe(s).", code, n), true
+	case "/wapromo":
+		if len(b.targetGroupJIDs(ctx)) == 0 {
+			return "⚠️ Aucun groupe sélectionné. Configure-les depuis `/waauto` sur @paneldevs_bot.", true
+		}
+		n := b.broadcastToTargetGroups(ctx, b.nextPromoMessage(ctx))
+		return fmt.Sprintf("📢 Pub envoyée dans *%d* groupe(s).", n), true
 	}
 	return "", false
 }
