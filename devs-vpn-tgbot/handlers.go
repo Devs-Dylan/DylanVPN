@@ -143,6 +143,10 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgMessage, cmd string, parts
 	case "/tgauto":
 		v, kb := b.tgAutoView(ctx)
 		b.send(m.Chat.ID, v, kb)
+	case "/npv":
+		b.handleNPVCmd(ctx, m, parts)
+	case "/dev":
+		b.handleDevCmd(ctx, m, parts)
 	case "/addtg":
 		if len(parts) < 2 {
 			b.send(m.Chat.ID, "Usage : <code>/addtg -1001234567890 Nom du groupe</code>", nil)

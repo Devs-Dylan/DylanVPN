@@ -808,6 +808,47 @@ func (b *WABot) handleExtendedCmd(ctx context.Context, cmd string, parts []strin
 			}
 		}
 		return sb.String(), true
+	case "/npvid":
+		if len(parts) < 3 {
+			return "⚠️ Usage : `/npvid <cfg_id> <npv_id>`", true
+		}
+		cid, _ := strconv.ParseInt(parts[1], 10, 64)
+		_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.configs SET npv_id=$2, rev=rev+1 WHERE id=$1`, cid, parts[2])
+		return fmt.Sprintf("✅ ID NPV mis à jour sur *#%d* : `%s`", cid, parts[2]), true
+	case "/npvregen":
+		if len(parts) < 2 {
+			return "⚠️ Usage : `/npvregen <cfg_id>`", true
+		}
+		cid, _ := strconv.ParseInt(parts[1], 10, 64)
+		nu := randUUID()
+		var sid int64
+		var cli string
+		if b.db.QueryRow(ctx, `UPDATE devs_vpn.configs SET client_uuid=$2, share_alert='', state='actif', revoked=false, rev=rev+1 WHERE id=$1 RETURNING server_id, COALESCE(NULLIF(client,''),'DevsVpn')`, cid, nu).Scan(&sid, &cli) != nil {
+			return "❌ Config introuvable.", true
+		}
+		return fmt.Sprintf("🔄 *Nouvel UUID #%d* (ancien lien coupé <12s)\n```%s```", cid, b.buildURI(ctx, sid, nu, cli)), true
+	case "/npvmax":
+		if len(parts) < 3 {
+			return "⚠️ Usage : `/npvmax <cfg_id> <n>`", true
+		}
+		cid, _ := strconv.ParseInt(parts[1], 10, 64)
+		mx, _ := strconv.Atoi(parts[2])
+		if mx < 1 {
+			mx = 1
+		}
+		_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.configs SET max_users=$2, rev=rev+1 WHERE id=$1`, cid, mx)
+		return fmt.Sprintf("✅ Max appareils de *#%d* = *%d*.", cid, mx), true
+	case "/npvmode":
+		if len(parts) < 3 {
+			return "⚠️ Usage : `/npvmode <cfg_id> <shared|individual>`", true
+		}
+		cid, _ := strconv.ParseInt(parts[1], 10, 64)
+		md := "individual"
+		if strings.ToLower(parts[2]) == "shared" {
+			md = "shared"
+		}
+		_, _ = b.db.Exec(ctx, `UPDATE devs_vpn.configs SET quota_mode=$2, rev=rev+1 WHERE id=$1`, cid, md)
+		return fmt.Sprintf("✅ Mode de quota de *#%d* = *%s*.", cid, md), true
 	case "/wagroups":
 		list, err := b.syncJoinedGroups(ctx)
 		if err != nil {
