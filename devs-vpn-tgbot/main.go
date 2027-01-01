@@ -57,7 +57,13 @@ type Bot struct {
 type tgUpdate struct {
 	UpdateID      int64            `json:"update_id"`
 	Message       *tgMessage       `json:"message"`
+	ChannelPost   *tgMessage       `json:"channel_post"`
 	CallbackQuery *tgCallbackQuery `json:"callback_query"`
+	MyChatMember  *tgChatMemberUpd `json:"my_chat_member"`
+}
+
+type tgChatMemberUpd struct {
+	Chat tgChat `json:"chat"`
 }
 
 type tgMessage struct {
@@ -445,7 +451,7 @@ func main() {
 		err := bot.call("getUpdates", map[string]any{
 			"offset":          offset,
 			"timeout":         25,
-			"allowed_updates": []string{"message", "callback_query"},
+			"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member"},
 		}, &resp)
 		if err != nil {
 			log.Printf("[getUpdates err] %v", err)
@@ -455,6 +461,17 @@ func main() {
 		for _, upd := range resp.Result {
 			if upd.UpdateID >= offset {
 				offset = upd.UpdateID + 1
+			}
+			if upd.MyChatMember != nil && upd.MyChatMember.Chat.ID < 0 {
+				cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+				bot.registerTGGroup(cctx, upd.MyChatMember.Chat.ID, upd.MyChatMember.Chat.Title, upd.MyChatMember.Chat.Type)
+				ccancel()
+				log.Printf("[tg group detected] id=%d title=%q type=%s", upd.MyChatMember.Chat.ID, upd.MyChatMember.Chat.Title, upd.MyChatMember.Chat.Type)
+			}
+			if upd.ChannelPost != nil && upd.ChannelPost.Chat.ID < 0 {
+				cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+				bot.registerTGGroup(cctx, upd.ChannelPost.Chat.ID, upd.ChannelPost.Chat.Title, upd.ChannelPost.Chat.Type)
+				ccancel()
 			}
 			if upd.Message != nil {
 				go bot.handleMessage(ctx, upd.Message)
