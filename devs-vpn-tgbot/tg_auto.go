@@ -190,7 +190,6 @@ func (b *Bot) sendPoll(chatID int64, p tgPollSpec) {
 func (b *Bot) promoKB() *tgMarkup {
 	return &tgMarkup{InlineKeyboard: [][]tgButton{
 		{{Text: "📥 Télécharger Devs-Vpn", URL: "https://vpn.devs-dylan.site:8443/"}},
-		{{Text: "⚡ Rejoindre le bot", URL: "https://t.me/paneldevs_bot"}},
 	}}
 }
 
@@ -263,10 +262,30 @@ func (b *Bot) createTGDailySharedCode(ctx context.Context) (string, string, erro
 	return code, msg, nil
 }
 
+func (b *Bot) getCustomPromos(ctx context.Context) []string {
+	var list []string
+	_ = json.Unmarshal([]byte(b.getSetting(ctx, "tg_custom_promos")), &list)
+	return list
+}
+
+func (b *Bot) addCustomPromo(ctx context.Context, msg string) int {
+	list := b.getCustomPromos(ctx)
+	list = append(list, strings.TrimSpace(msg))
+	if len(list) > 30 {
+		list = list[len(list)-30:]
+	}
+	raw, _ := json.Marshal(list)
+	_ = b.setSetting(ctx, "tg_custom_promos", string(raw))
+	return len(list)
+}
+
 func (b *Bot) nextTGPromoMessage(ctx context.Context) string {
-	custom := strings.TrimSpace(b.getSetting(ctx, "tg_promo_custom"))
-	if custom != "" {
-		return custom
+	customs := b.getCustomPromos(ctx)
+	if len(customs) > 0 {
+		idx, _ := strconv.Atoi(b.getSetting(ctx, "tg_promo_idx"))
+		msg := customs[idx%len(customs)]
+		_ = b.setSetting(ctx, "tg_promo_idx", strconv.Itoa((idx+1)%len(customs)))
+		return msg
 	}
 	idx, _ := strconv.Atoi(b.getSetting(ctx, "tg_promo_idx"))
 	msg := tgPromoMessages[idx%len(tgPromoMessages)]
@@ -326,8 +345,8 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 	hrs := orDefault(b.getSetting(ctx, "tg_daily_hours"), "24")
 	maxU := orDefault(b.getSetting(ctx, "tg_daily_max_users"), "20")
 	hour := orDefault(b.getSetting(ctx, "tg_daily_hour"), "09:00")
-	ivH := orDefault(b.getSetting(ctx, "tg_promo_interval_h"), "6")
-	customPromo := b.getSetting(ctx, "tg_promo_custom")
+	ivM := orDefault(b.getSetting(ctx, "tg_promo_interval_m"), "45")
+	customs := b.getCustomPromos(ctx)
 	stickers := b.getStickerIDs(ctx)
 
 	sel := map[string]bool{}
@@ -345,23 +364,24 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 		}
 		return "🔴 OFF"
 	}
-	promoMode := fmt.Sprintf("Rotation auto (%d posts + bannière + sondages)", len(tgPromoMessages))
-	if customPromo != "" {
-		promoMode = "Message perso + bannière"
+	promoMode := fmt.Sprintf("Rotation auto (%d posts + bannières + sondages)", len(tgPromoMessages))
+	if len(customs) > 0 {
+		promoMode = fmt.Sprintf("%d message(s) perso en rotation", len(customs))
 	}
 
 	txt := fmt.Sprintf(
 		"<b>📣 AUTO-GROUPES TELEGRAM</b>\n"+
 			"<code>%s</code>\n\n"+
 			"• Groupes/canaux sélectionnés : <b>%d / %d</b>\n"+
-			"• Stickers enregistrés : <b>%d</b> <i>(envoie n'importe quel sticker ici en privé pour l'ajouter !)</i>\n"+
+			"• Stickers enregistrés : <b>%d</b> <i>(envoie un sticker en privé ici)</i>\n"+
+			"• Messages perso programmés : <b>%d</b>\n"+
 			"• Code gratuit quotidien : <b>%s</b>\n"+
 			"  └ <b>%s Go</b> · <b>%sh</b> · <b>%d places</b> · à <code>%s</code>\n"+
 			"• Animation (bannière / sticker / sondage) : <b>%s</b>\n"+
-			"  └ Toutes les <b>%sh</b> · <i>%s</i>",
-		divider, len(sel), len(groups), len(stickers),
+			"  └ Toutes les <b>%s min</b> · <i>%s</i>",
+		divider, len(sel), len(groups), len(stickers), len(customs),
 		onTxt(dailyOn), gb, hrs, atoiSafe(maxU, 20), hour,
-		onTxt(promoOn), ivH, promoMode,
+		onTxt(promoOn), ivM, promoMode,
 	)
 
 	dBtn := tgButton{Text: "🟢 Activer Code/jour", CallbackData: "tga:daily:1"}
@@ -451,9 +471,9 @@ func (b *Bot) startTGGroupScheduler(baseCtx context.Context) {
 		}
 
 		if b.getSetting(ctx, "tg_promo_enabled") == "1" && len(b.tgTargetGroupIDs(ctx)) > 0 {
-			ivH := atoiSafe(b.getSetting(ctx, "tg_promo_interval_h"), 6)
+			ivM := atoiSafe(b.getSetting(ctx, "tg_promo_interval_m"), 45)
 			lastTs, _ := strconv.ParseInt(b.getSetting(ctx, "tg_promo_last_ts"), 10, 64)
-			if now.Unix()-lastTs >= int64(ivH)*3600 {
+			if now.Unix()-lastTs >= int64(ivM)*60 {
 				_ = b.setSetting(ctx, "tg_promo_last_ts", strconv.FormatInt(now.Unix(), 10))
 				// Alternate between banner promo posts and interactive polls!
 				step, _ := strconv.Atoi(b.getSetting(ctx, "tg_anim_step"))

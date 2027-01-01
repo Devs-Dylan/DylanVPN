@@ -20,6 +20,31 @@ func (b *Bot) handleMessage(baseCtx context.Context, m *tgMessage) {
 		b.registerTGGroup(ctx, m.Chat.ID, m.Chat.Title, m.Chat.Type)
 	}
 	if !b.admins[m.From.ID] {
+		// Allow logged-in resellers (or /login) only!
+		if m.Chat.Type != "private" {
+			return
+		}
+		txt := strings.TrimSpace(m.Text)
+		parts := strings.Fields(txt)
+		if len(parts) == 0 {
+			return
+		}
+		cmd := strings.ToLower(strings.Split(parts[0], "@")[0])
+		if cmd == "/login" {
+			b.handleResellerLogin(ctx, m, parts)
+			return
+		}
+		resID := b.getResellerSession(ctx, m.From.ID)
+		if resID <= 0 {
+			return
+		}
+		if cmd == "/logout" {
+			b.setResellerSession(ctx, m.From.ID, 0)
+			b.send(m.Chat.ID, "🚪 Déconnecté.", nil)
+			return
+		}
+		v, kb := b.resellerHomeView(ctx, resID)
+		b.send(m.Chat.ID, v, kb)
 		return
 	}
 	// If admin sends a sticker in private chat, save it into the auto-animation sticker pool!
@@ -660,26 +685,38 @@ func (b *Bot) handleWizardText(ctx context.Context, m *tgMessage, w *WizardState
 	case "tga_cfg:time":
 		f := strings.Fields(txt)
 		if len(f) < 2 {
-			b.send(chatID, "⚠️ Format : <code>HH:MM INTERVALLE_H</code> (ex: <code>09:00 6</code>)", cancelKB())
+			b.send(chatID, "⚠️ Format : <code>HH:MM INTERVALLE_MINUTES</code> (ex: <code>09:00 45</code>)", cancelKB())
 			return
 		}
 		_ = b.setSetting(ctx, "tg_daily_hour", f[0])
-		_ = b.setSetting(ctx, "tg_promo_interval_h", f[1])
+		_ = b.setSetting(ctx, "tg_promo_interval_m", f[1])
 		b.clearWizard(uid)
 		v, kb := b.tgAutoView(ctx)
-		b.send(chatID, "✅ Horaires TG enregistrés !\n\n"+v, kb)
+		b.send(chatID, "✅ Horaires TG enregistrés (toutes les "+f[1]+" min) !\n\n"+v, kb)
 	case "tga_cfg:promo":
-		_ = b.setSetting(ctx, "tg_promo_custom", txt)
+		n := b.addCustomPromo(ctx, txt)
 		b.clearWizard(uid)
 		v, kb := b.tgAutoView(ctx)
-		b.send(chatID, "✅ Pub TG personnalisée enregistrée !\n\n"+v, kb)
+		b.send(chatID, fmt.Sprintf("✅ Message perso ajouté (#%d en rotation) !\n\n%s", n, v), kb)
 	}
 }
 
 // ---------- Callback query handler ----------
 
 func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
-	if !b.admins[cq.From.ID] || cq.Message == nil {
+	if cq.Message == nil {
+		b.answerCB(cq.ID, "⛔ Accès refusé", true)
+		return
+	}
+	if !b.admins[cq.From.ID] {
+		ctxR, cancelR := context.WithTimeout(baseCtx, 15*time.Second)
+		defer cancelR()
+		if strings.HasPrefix(cq.Data, "rm:") {
+			if resID := b.getResellerSession(ctxR, cq.From.ID); resID > 0 {
+				b.handleResellerCallback(ctxR, cq, resID)
+				return
+			}
+		}
 		b.answerCB(cq.ID, "⛔ Accès refusé", true)
 		return
 	}
@@ -811,6 +848,7 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		sub := strings.TrimPrefix(data, "tga:promo:")
 		if sub == "reset" {
 			_ = b.setSetting(ctx, "tg_promo_custom", "")
+			_ = b.setSetting(ctx, "tg_custom_promos", "[]")
 			b.answerCB(cq.ID, "Rotation par défaut restaurée", false)
 		} else {
 			_ = b.setSetting(ctx, "tg_promo_enabled", sub)
@@ -860,11 +898,11 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 	case data == "tga:edit:time":
 		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "time"})
 		b.answerCB(cq.ID, "", false)
-		b.edit(chatID, msgID, "⏰ Envoie : <code>HH:MM INTERVALLE_H</code>\nEx : <code>09:00 6</code>", cancelKB())
+		b.edit(chatID, msgID, "⏰ Envoie : <code>HH:MM INTERVALLE_MINUTES</code>\nEx : <code>09:00 45</code> (code à 9h · pub toutes les 45 min)", cancelKB())
 	case data == "tga:edit:promo":
 		b.setWizard(uid, &WizardState{Flow: "tga_cfg", Step: "promo"})
 		b.answerCB(cq.ID, "", false)
-		b.edit(chatID, msgID, "✏️ Envoie le texte de ta <b>pub personnalisée</b> pour tes groupes/canaux Telegram :", cancelKB())
+		b.edit(chatID, msgID, "✏️ Envoie un <b>message perso à ajouter</b> à la rotation (tu peux en ajouter plusieurs, un par un) :", cancelKB())
 	case data == "wa:groups":
 		b.answerCB(cq.ID, "", false)
 		v, kb := b.waGroupsPickerView(ctx)
