@@ -22,6 +22,12 @@ func (b *Bot) handleMessage(baseCtx context.Context, m *tgMessage) {
 	if !b.admins[m.From.ID] {
 		return
 	}
+	// If admin sends a sticker in private chat, save it into the auto-animation sticker pool!
+	if m.Sticker != nil && m.Sticker.FileID != "" && m.Chat.ID > 0 {
+		cnt := b.saveStickerID(ctx, m.Sticker.FileID)
+		b.send(m.Chat.ID, fmt.Sprintf("🎭 <b>Sticker ajouté au pool d'animation !</b>\nTotal enregistré : <b>%d</b> sticker(s).\n<i>Il sera utilisé automatiquement avec tes pubs et codes du jour.</i>", cnt), backHomeKB("menu:tgauto"))
+		return
+	}
 
 	txt := strings.TrimSpace(m.Text)
 	if txt == "" {
@@ -812,22 +818,38 @@ func (b *Bot) handleCallback(baseCtx context.Context, cq *tgCallbackQuery) {
 		}
 		v, kb := b.tgAutoView(ctx)
 		b.edit(chatID, msgID, v, kb)
+	case data == "tga:stickers:clear":
+		_ = b.setSetting(ctx, "tg_sticker_ids", "[]")
+		b.answerCB(cq.ID, "Stickers vidés", false)
+		v, kb := b.tgAutoView(ctx)
+		b.edit(chatID, msgID, v, kb)
 	case strings.HasPrefix(data, "tga:send:"):
 		if len(b.tgTargetGroupIDs(ctx)) == 0 {
 			b.answerCB(cq.ID, "Aucun groupe TG sélectionné !", true)
 			return
 		}
 		what := strings.TrimPrefix(data, "tga:send:")
-		if what == "code" {
+		switch what {
+		case "code":
 			if _, msg, err := b.createTGDailySharedCode(ctx); err == nil {
 				n := b.broadcastTGGroups(ctx, msg)
-				b.answerCB(cq.ID, fmt.Sprintf("🎁 Code envoyé dans %d groupe(s) TG !", n), true)
+				b.answerCB(cq.ID, fmt.Sprintf("🎁 Code + bannière envoyés dans %d groupe(s) !", n), true)
 			} else {
 				b.answerCB(cq.ID, "Erreur : "+err.Error(), true)
 			}
-		} else {
+		case "poll":
+			n := b.broadcastTGPoll(ctx)
+			b.answerCB(cq.ID, fmt.Sprintf("📊 Sondage envoyé dans %d groupe(s) !", n), true)
+		case "sticker":
+			n := b.broadcastTGSticker(ctx)
+			if n == 0 {
+				b.answerCB(cq.ID, "Envoie d'abord un sticker ici en privé !", true)
+			} else {
+				b.answerCB(cq.ID, fmt.Sprintf("🎭 Sticker envoyé dans %d groupe(s) !", n), true)
+			}
+		default:
 			n := b.broadcastTGGroups(ctx, b.nextTGPromoMessage(ctx))
-			b.answerCB(cq.ID, fmt.Sprintf("📢 Pub envoyée dans %d groupe(s) TG !", n), true)
+			b.answerCB(cq.ID, fmt.Sprintf("🖼️ Bannière + pub envoyées dans %d groupe(s) !", n), true)
 		}
 		v, kb := b.tgAutoView(ctx)
 		b.edit(chatID, msgID, v, kb)

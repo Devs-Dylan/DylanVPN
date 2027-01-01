@@ -67,10 +67,16 @@ type tgChatMemberUpd struct {
 }
 
 type tgMessage struct {
-	MessageID int64  `json:"message_id"`
-	From      tgUser `json:"from"`
-	Chat      tgChat `json:"chat"`
-	Text      string `json:"text"`
+	MessageID int64      `json:"message_id"`
+	From      tgUser     `json:"from"`
+	Chat      tgChat     `json:"chat"`
+	Text      string     `json:"text"`
+	Sticker   *tgSticker `json:"sticker"`
+}
+
+type tgSticker struct {
+	FileID string `json:"file_id"`
+	Emoji  string `json:"emoji"`
 }
 
 type tgCallbackQuery struct {

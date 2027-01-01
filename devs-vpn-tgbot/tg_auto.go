@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"math/rand"
+	"mime/multipart"
+	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +23,26 @@ type tgGroupCached struct {
 }
 
 var tgPromoMessages = []string{
-	"<b>🚀 DEVS-VPN · CONNEXION RAPIDE &amp; STABLE</b>\n<code>" + divider + "</code>\n\nProfite d'une connexion fluide pour le streaming, les téléchargements et tes apps quotidiennes.\n\n📱 Android (32 &amp; 64 bits) · 💻 Windows · 🐧 Linux · 🍓 Raspberry Pi\n\n<i>Besoin d'un forfait privé ou d'un compte revendeur ? Contacte l'admin !</i>",
-	"<b>🔥 ASTUCE DEVS-VPN</b>\n<code>" + divider + "</code>\n\nPense à appuyer sur <b>Synchroniser</b> dans l'application pour recevoir tes nouvelles configs et profiter des routes de secours automatiques.\n\n⚡ Basculement multi-SNI intelligent · Protection anti-coupure.",
-	"<b>💼 DEVENIR REVENDEUR DEVS-VPN</b>\n<code>" + divider + "</code>\n\nTu veux générer tes propres codes et liens NPV avec ton crédit dédié ?\n\n✅ Portail revendeur en ligne\n✅ Solde Go temps réel\n✅ Support rapide\n\n<i>Écris en privé à l'admin pour ouvrir ton accès !</i>",
-	"<b>🎁 RESTE ACTIF DANS LE GROUPE !</b>\n<code>" + divider + "</code>\n\nChaque jour, un code <b>Devs-Vpn</b> à quota partagé est offert ici (nombre de places limité — premier arrivé, premier servi !).\n\n⏱️ Active les notifications du groupe pour ne rien rater !",
-	"<b>🛡️ POURQUOI CHOISIR DEVS-VPN ?</b>\n<code>" + divider + "</code>\n\n• Serveurs multi-VPS équilibrés\n• Application légère avec moteur Go haute vitesse\n• Partage local Wi-Fi / port dédié sur PC\n• Mises à jour régulières\n\n<i>Bonne navigation à tous !</i>",
+	"<b>🚀 DEVS-VPN · VITESSE &amp; STABILITÉ</b>\n<code>" + divider + "</code>\n\nStreaming HD, téléchargements rapides, jeux en ligne et réseaux sociaux sans coupure.\n\n📱 Android (32 &amp; 64 bits) · 💻 Windows · 🐧 Linux · 🍓 Raspberry Pi\n\n<i>Besoin d'un forfait privé ? Contacte l'admin !</i>",
+	"<b>🔥 ASTUCE DU JOUR · DEVS-VPN</b>\n<code>" + divider + "</code>\n\nAppuie sur <b>Synchroniser</b> dans l'application pour récupérer tes dernières configs et activer le basculement multi-SNI automatique.\n\n⚡ Si une route ralentit, l'app change toute seule !",
+	"<b>💼 DEVIENS REVENDEUR DEVS-VPN</b>\n<code>" + divider + "</code>\n\nCrée tes propres codes et liens NPV en toute autonomie :\n✅ Portail revendeur 24/7\n✅ Solde Go temps réel\n✅ Support rapide &amp; fiable\n\n<i>Écris en privé à l'admin pour ouvrir ton accès !</i>",
+	"<b>🎁 CODE GRATUIT CHAQUE JOUR !</b>\n<code>" + divider + "</code>\n\nReste actif dans le canal : un code <b>Devs-Vpn à quota partagé</b> tombe tous les jours !\n\n⏱️ Premier arrivé, premier servi — active les notifications !",
+	"<b>🛡️ POURQUOI DEVS-VPN ?</b>\n<code>" + divider + "</code>\n\n• Serveurs multi-VPS équilibrés\n• Moteur Go haute performance\n• Partage local Wi-Fi / port dédié sur PC\n• Mises à jour régulières\n\n<i>Bonne navigation à la team !</i>",
+	"<b>⚡ CHALLENGE VITESSE</b>\n<code>" + divider + "</code>\n\nBalance ta capture de Speedtest Devs-Vpn dans le groupe / commentaires ! Qui a le meilleur débit aujourd'hui ? 🏆",
+	"<b>💻 ASTUCE PC &amp; PARTAGE</b>\n<code>" + divider + "</code>\n\nSur Devs-Vpn Windows &amp; Linux, active le <b>partage local</b> pour ouvrir un port dédié : tous tes appareils connectés passent directement par le tunnel VPN !",
+	"<b>👑 OFFRE SPÉCIALE TEAM</b>\n<code>" + divider + "</code>\n\nPlus on est nombreux, plus les codes gratuits quotidiens sont gros ! Partage le canal avec tes amis pour débloquer des drops de <b>10 Go+</b> 🔥",
+}
+
+type tgPollSpec struct {
+	Question string
+	Options  []string
+}
+
+var tgPolls = []tgPollSpec{
+	{"📶 Quel opérateur utilises-tu le plus ?", []string{"🟠 Orange", "🟡 MTN", "🔵 Les deux"}},
+	{"🎁 Quel code gratuit veux-tu demain ?", []string{"🟠 Orange 5 Go", "🟡 MTN 1 Go", "⚡ Partagé 10 Go (team)"}},
+	{"⚡ Comment trouves-tu la vitesse Devs-Vpn ?", []string{"🔥 Ultra rapide", "👍 Très stable", "🙂 Correcte"}},
+	{"📱 Tu utilises Devs-Vpn sur quel appareil ?", []string{"Android", "Windows PC", "Linux / Raspberry", "Plusieurs"}},
 }
 
 func (b *Bot) registerTGGroup(ctx context.Context, chatID int64, title, chatType string) {
@@ -33,7 +54,6 @@ func (b *Bot) registerTGGroup(ctx context.Context, chatID int64, title, chatType
 	}
 	var list []tgGroupCached
 	_ = json.Unmarshal([]byte(b.getSetting(ctx, "tg_groups_cache")), &list)
-	found := false
 	for i := range list {
 		if list[i].ID == chatID {
 			if list[i].Title == title && list[i].Type == chatType {
@@ -41,13 +61,12 @@ func (b *Bot) registerTGGroup(ctx context.Context, chatID int64, title, chatType
 			}
 			list[i].Title = title
 			list[i].Type = chatType
-			found = true
-			break
+			raw, _ := json.Marshal(list)
+			_ = b.setSetting(ctx, "tg_groups_cache", string(raw))
+			return
 		}
 	}
-	if !found {
-		list = append(list, tgGroupCached{ID: chatID, Title: title, Type: chatType})
-	}
+	list = append(list, tgGroupCached{ID: chatID, Title: title, Type: chatType})
 	raw, _ := json.Marshal(list)
 	_ = b.setSetting(ctx, "tg_groups_cache", string(raw))
 }
@@ -64,6 +83,96 @@ func (b *Bot) tgTargetGroupIDs(ctx context.Context) []int64 {
 		}
 	}
 	return out
+}
+
+func (b *Bot) saveStickerID(ctx context.Context, fileID string) int {
+	fileID = strings.TrimSpace(fileID)
+	if fileID == "" {
+		return 0
+	}
+	var list []string
+	_ = json.Unmarshal([]byte(b.getSetting(ctx, "tg_sticker_ids")), &list)
+	for _, id := range list {
+		if id == fileID {
+			return len(list)
+		}
+	}
+	list = append(list, fileID)
+	if len(list) > 50 {
+		list = list[len(list)-50:]
+	}
+	raw, _ := json.Marshal(list)
+	_ = b.setSetting(ctx, "tg_sticker_ids", string(raw))
+	return len(list)
+}
+
+func (b *Bot) getStickerIDs(ctx context.Context) []string {
+	var list []string
+	_ = json.Unmarshal([]byte(b.getSetting(ctx, "tg_sticker_ids")), &list)
+	return list
+}
+
+func (b *Bot) sendSticker(chatID int64, fileID string) {
+	_ = b.call("sendSticker", map[string]any{
+		"chat_id": chatID,
+		"sticker": fileID,
+	}, nil)
+}
+
+func (b *Bot) sendBannerPhoto(chatID int64, caption string, kb *tgMarkup) bool {
+	logoPath := "/opt/devsvpn-tgbot/bot-logo.jpg"
+	f, err := os.Open(logoPath)
+	if err != nil {
+		b.send(chatID, caption, kb)
+		return false
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+	_ = mw.WriteField("caption", caption)
+	_ = mw.WriteField("parse_mode", "HTML")
+	if kb != nil {
+		kbRaw, _ := json.Marshal(kb)
+		_ = mw.WriteField("reply_markup", string(kbRaw))
+	}
+	part, err := mw.CreateFormFile("photo", "devsvpn.jpg")
+	if err != nil {
+		b.send(chatID, caption, kb)
+		return false
+	}
+	_, _ = io.Copy(part, f)
+	_ = mw.Close()
+
+	req, err := http.NewRequest("POST", b.apiBase+"/sendPhoto", &buf)
+	if err != nil {
+		b.send(chatID, caption, kb)
+		return false
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := b.client.Do(req)
+	if err != nil {
+		b.send(chatID, caption, kb)
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode < 300
+}
+
+func (b *Bot) sendPoll(chatID int64, p tgPollSpec) {
+	_ = b.call("sendPoll", map[string]any{
+		"chat_id":      chatID,
+		"question":     p.Question,
+		"options":      p.Options,
+		"is_anonymous": true,
+	}, nil)
+}
+
+func (b *Bot) promoKB() *tgMarkup {
+	return &tgMarkup{InlineKeyboard: [][]tgButton{
+		{{Text: "📥 Télécharger Devs-Vpn", URL: "https://vpn.devs-dylan.site:8443/"}},
+		{{Text: "⚡ Rejoindre le bot", URL: "https://t.me/paneldevs_bot"}},
+	}}
 }
 
 func (b *Bot) createTGDailySharedCode(ctx context.Context) (string, string, error) {
@@ -148,14 +257,45 @@ func (b *Bot) nextTGPromoMessage(ctx context.Context) string {
 
 func (b *Bot) broadcastTGGroups(ctx context.Context, text string) int {
 	ids := b.tgTargetGroupIDs(ctx)
-	kb := &tgMarkup{InlineKeyboard: [][]tgButton{
-		{{Text: "📥 Télécharger Devs-Vpn", URL: "https://vpn.devs-dylan.site:8443/"}},
-	}}
+	kb := b.promoKB()
+	stickers := b.getStickerIDs(ctx)
 	sent := 0
 	for _, id := range ids {
-		b.send(id, text, kb)
+		if len(stickers) > 0 {
+			b.sendSticker(id, stickers[rand.Intn(len(stickers))])
+			time.Sleep(250 * time.Millisecond)
+		}
+		b.sendBannerPhoto(id, text, kb)
 		sent++
 		time.Sleep(300 * time.Millisecond)
+	}
+	return sent
+}
+
+func (b *Bot) broadcastTGPoll(ctx context.Context) int {
+	ids := b.tgTargetGroupIDs(ctx)
+	p := tgPolls[rand.Intn(len(tgPolls))]
+	sent := 0
+	for _, id := range ids {
+		b.sendPoll(id, p)
+		sent++
+		time.Sleep(300 * time.Millisecond)
+	}
+	return sent
+}
+
+func (b *Bot) broadcastTGSticker(ctx context.Context) int {
+	stickers := b.getStickerIDs(ctx)
+	if len(stickers) == 0 {
+		return 0
+	}
+	ids := b.tgTargetGroupIDs(ctx)
+	s := stickers[rand.Intn(len(stickers))]
+	sent := 0
+	for _, id := range ids {
+		b.sendSticker(id, s)
+		sent++
+		time.Sleep(250 * time.Millisecond)
 	}
 	return sent
 }
@@ -169,6 +309,7 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 	hour := orDefault(b.getSetting(ctx, "tg_daily_hour"), "09:00")
 	ivH := orDefault(b.getSetting(ctx, "tg_promo_interval_h"), "6")
 	customPromo := b.getSetting(ctx, "tg_promo_custom")
+	stickers := b.getStickerIDs(ctx)
 
 	sel := map[string]bool{}
 	for _, s := range strings.Split(b.getSetting(ctx, "tg_target_groups"), ",") {
@@ -185,21 +326,21 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 		}
 		return "🔴 OFF"
 	}
-	promoMode := "Rotation auto (5 messages)"
+	promoMode := fmt.Sprintf("Rotation auto (%d posts + bannière + sondages)", len(tgPromoMessages))
 	if customPromo != "" {
-		promoMode = "Message perso"
+		promoMode = "Message perso + bannière"
 	}
 
 	txt := fmt.Sprintf(
 		"<b>📣 AUTO-GROUPES TELEGRAM</b>\n"+
 			"<code>%s</code>\n\n"+
 			"• Groupes/canaux sélectionnés : <b>%d / %d</b>\n"+
+			"• Stickers enregistrés : <b>%d</b> <i>(envoie n'importe quel sticker ici en privé pour l'ajouter !)</i>\n"+
 			"• Code gratuit quotidien : <b>%s</b>\n"+
 			"  └ <b>%s Go</b> · <b>%sh</b> · <b>%d places</b> · à <code>%s</code>\n"+
-			"• Pubs &amp; animation : <b>%s</b>\n"+
-			"  └ Toutes les <b>%sh</b> · <i>%s</i>\n\n"+
-			"<i>Pour détecter un groupe : ajoute <b>@paneldevs_bot</b> au groupe (admin si canal) ou tape <code>/addtg -100XXXX Nom</code>.</i>",
-		divider, len(sel), len(groups),
+			"• Animation (bannière / sticker / sondage) : <b>%s</b>\n"+
+			"  └ Toutes les <b>%sh</b> · <i>%s</i>",
+		divider, len(sel), len(groups), len(stickers),
 		onTxt(dailyOn), gb, hrs, atoiSafe(maxU, 20), hour,
 		onTxt(promoOn), ivH, promoMode,
 	)
@@ -208,19 +349,24 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 	if dailyOn {
 		dBtn = tgButton{Text: "🔴 Couper Code/jour", CallbackData: "tga:daily:0"}
 	}
-	pBtn := tgButton{Text: "🟢 Activer Pubs", CallbackData: "tga:promo:1"}
+	pBtn := tgButton{Text: "🟢 Activer Animation", CallbackData: "tga:promo:1"}
 	if promoOn {
-		pBtn = tgButton{Text: "🔴 Couper Pubs", CallbackData: "tga:promo:0"}
+		pBtn = tgButton{Text: "🔴 Couper Animation", CallbackData: "tga:promo:0"}
 	}
 
 	kb := &tgMarkup{InlineKeyboard: [][]tgButton{
 		{dBtn, pBtn},
 		{
-			{Text: "🎁 Envoyer code maintenant", CallbackData: "tga:send:code"},
-			{Text: "📢 Envoyer pub maintenant", CallbackData: "tga:send:promo"},
+			{Text: "🎁 Code maintenant", CallbackData: "tga:send:code"},
+			{Text: "🖼️ Bannière + Pub", CallbackData: "tga:send:promo"},
+		},
+		{
+			{Text: "📊 Envoyer sondage", CallbackData: "tga:send:poll"},
+			{Text: "🎭 Envoyer sticker", CallbackData: "tga:send:sticker"},
 		},
 		{
 			{Text: "👥 Choisir les groupes TG", CallbackData: "tga:groups"},
+			{Text: "🗑️ Vider stickers", CallbackData: "tga:stickers:clear"},
 		},
 		{
 			{Text: "⚙️ Régler code (Go/h/max)", CallbackData: "tga:edit:code"},
@@ -228,7 +374,7 @@ func (b *Bot) tgAutoView(ctx context.Context) (string, *tgMarkup) {
 		},
 		{
 			{Text: "✏️ Pub personnalisée", CallbackData: "tga:edit:promo"},
-			{Text: "🔁 Reset rotation pubs", CallbackData: "tga:promo:reset"},
+			{Text: "🔁 Reset rotation", CallbackData: "tga:promo:reset"},
 		},
 		{{Text: "🔄 Actualiser", CallbackData: "menu:tgauto"}, {Text: "🏠 Menu", CallbackData: "menu:home"}},
 	}}
@@ -290,8 +436,16 @@ func (b *Bot) startTGGroupScheduler(baseCtx context.Context) {
 			lastTs, _ := strconv.ParseInt(b.getSetting(ctx, "tg_promo_last_ts"), 10, 64)
 			if now.Unix()-lastTs >= int64(ivH)*3600 {
 				_ = b.setSetting(ctx, "tg_promo_last_ts", strconv.FormatInt(now.Unix(), 10))
-				n := b.broadcastTGGroups(ctx, b.nextTGPromoMessage(ctx))
-				log.Printf("[tg scheduled promo] sent to %d group(s)", n)
+				// Alternate between banner promo posts and interactive polls!
+				step, _ := strconv.Atoi(b.getSetting(ctx, "tg_anim_step"))
+				_ = b.setSetting(ctx, "tg_anim_step", strconv.Itoa(step+1))
+				if step%3 == 2 {
+					n := b.broadcastTGPoll(ctx)
+					log.Printf("[tg scheduled poll] sent to %d group(s)", n)
+				} else {
+					n := b.broadcastTGGroups(ctx, b.nextTGPromoMessage(ctx))
+					log.Printf("[tg scheduled banner promo] sent to %d group(s)", n)
+				}
 			}
 		}
 		cancel()
