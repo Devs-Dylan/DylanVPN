@@ -11,8 +11,8 @@ android {
         applicationId = "com.devsdylan.devsvpn"
         minSdk = 24
         targetSdk = 34
-        versionCode = 36
-        versionName = "3.4.14"
+        versionCode = 37
+        versionName = "3.4.15"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

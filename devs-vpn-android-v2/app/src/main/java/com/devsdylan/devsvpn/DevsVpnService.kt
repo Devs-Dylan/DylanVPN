@@ -81,6 +81,7 @@ class DevsVpnService : VpnService() {
         var onStats: ((Long, Long, Long, Long) -> Unit)? = null
         var onUsageTick: ((Long, Long) -> Unit)? = null
         var onQuotaSync: ((Long, JSONObject) -> Unit)? = null
+        var onDisconnectReason: ((String) -> Unit)? = null
     }
 
     private val gen = AtomicLong(0L)
@@ -1025,14 +1026,27 @@ class DevsVpnService : VpnService() {
                         }
                     }
                     if (data != null && data.optBoolean("force_disconnect", false)) {
-                        log(data.optString("error", "Déconnexion demandée par le serveur"), "warn")
+                        val rawErr = data.optString("error", "").trim()
+                        val upper = rawErr.uppercase()
+                        val humanReason = when {
+                            upper.contains("QUOTA") -> "⛔ Quota épuisé — Recharge ou change de config"
+                            upper.contains("EXPIR") -> "⛔ Config expirée — Demande un renouvellement"
+                            upper.contains("REVOQ") || upper.contains("RÉVOQ") || upper.contains("ANNUL") -> "⛔ Config annulée par le revendeur"
+                            upper.contains("SUSPEND") -> "⛔ Compte ou appareil suspendu"
+                            rawErr.isNotEmpty() -> "⛔ $rawErr"
+                            else -> "⛔ Connexion arrêtée par le serveur"
+                        }
+                        log(humanReason, "err")
+                        onDisconnectReason?.invoke(humanReason)
                         manualStop.set(true)
                         teardown(stopSelfNow = true)
                     }
                     return data?.optBoolean("ok", true) ?: true
                 }
                 if (code == 403) {
-                    log("Appareil bloqué par le serveur", "err")
+                    val humanReason = "⛔ Appareil bloqué par l'administrateur"
+                    log(humanReason, "err")
+                    onDisconnectReason?.invoke(humanReason)
                     manualStop.set(true)
                     teardown(stopSelfNow = true)
                     return true

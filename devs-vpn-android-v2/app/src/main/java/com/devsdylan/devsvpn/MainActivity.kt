@@ -120,6 +120,13 @@ class MainActivity : AppCompatActivity() {
                 put("connectedAt", DevsVpnService.connectedAt)
             })
         }
+        DevsVpnService.onDisconnectReason = { reason ->
+            runOnUiThread {
+                emit("toast", JSONObject().put("msg", reason))
+                emit("log", JSONObject().put("msg", reason).put("level", "err"))
+                android.widget.Toast.makeText(this, reason, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         DevsVpnService.onQuotaSync = { cid, q ->
             io.execute {
                 try {
@@ -173,6 +180,7 @@ class MainActivity : AppCompatActivity() {
         DevsVpnService.onStats = null
         DevsVpnService.onUsageTick = null
         DevsVpnService.onQuotaSync = null
+        DevsVpnService.onDisconnectReason = null
         io.shutdownNow()
         super.onDestroy()
     }
@@ -591,10 +599,11 @@ class MainActivity : AppCompatActivity() {
                             })
                         } catch (_: Exception) {}
                     }
-                    val syncMsg = if (removedCount > 0) {
-                        "Synchronisé ($count active(s), $removedCount obsolète(s) retirée(s))"
-                    } else {
-                        "Synchronisé ($count config(s))"
+                    val syncMsg = when {
+                        count == 0 && removedCount > 0 -> "⚠️ $removedCount config(s) expirée(s)/épuisée(s) retirée(s). Importe une nouvelle config !"
+                        count == 0 -> "Aucune config active — importe un code ou contacte ton revendeur"
+                        removedCount > 0 -> "Mise à jour : $count active(s) · $removedCount obsolète(s) retirée(s)"
+                        else -> "Synchronisé ✓ ($count config(s) active(s))"
                     }
                     emit("log", JSONObject().put("msg", syncMsg).put("level", "ok"))
                     emit("toast", JSONObject().put("msg", syncMsg))
