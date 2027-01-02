@@ -378,6 +378,7 @@
     </div>
     <div class="top-actions">
       <span class="status-pill" id="st-pill"><i></i><span id="st-pill-txt">Hors ligne</span></span>
+      <button class="icon-btn" id="hdr-help" onclick="showQuickHelp()" aria-label="Aide rapide" style="font-weight:800;font-size:15px">?</button>
       <button class="icon-btn" id="hdr-sync" onclick="syncNow()" aria-label="Synchroniser">
         <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
       </button>
@@ -453,6 +454,7 @@
         <div id="p-left" style="font-size:20px;font-weight:700;margin-top:10px;color:var(--pri-2)">—</div>
         <div class="progress" id="p-bar"><i id="p-fill" style="width:0%"></i></div>
         <div style="font-size:12px;color:var(--mut)" id="p-meta">Sélectionnez ou synchronisez une configuration.</div>
+        <div id="sim-hint" style="display:none;margin-top:8px;padding:7px 10px;border-radius:9px;font-size:12px;font-weight:600;background:rgba(255,255,255,.06);color:#e5e7eb"></div>
       </div>
 
       <div class="comm-card">
@@ -982,10 +984,16 @@ function render() {
   const cur = cfgs.find(c => Number(c.cid) === Number(S.activeCid)) || cfgs[0];
   if ($("onboarding-card")) $("onboarding-card").style.display = cur ? "none" : "block";
   if (cur) {
-    $("ac-name").textContent = cur.name || "Config";
+    const rawName = String(cur.name || cur.plan || "").trim();
+    const carLow = String(cur.carrier || "").toLowerCase();
+    const opLabel = carLow.includes("mtn") ? "MTN" : (carLow.includes("orange") ? "Orange" : "");
+    const gbNum = Number(cur.gb || 0);
+    const niceAuto = opLabel ? `${opLabel} · ${gbNum > 0 ? gbNum.toFixed(gbNum % 1 === 0 ? 0 : 1) + " Go" : "Illimité"}` : (gbNum > 0 ? `Config ${gbNum.toFixed(0)} Go` : "Config illimitée");
+    const displayName = (!rawName || ["config", "forfait", "client", "devs-vpn"].includes(rawName.toLowerCase())) ? niceAuto : rawName;
+    $("ac-name").textContent = displayName;
     $("ac-logo").innerHTML = carrierLogo(cur.carrier);
-    $("p-name").textContent = cur.plan || cur.name || "Forfait";
-    const limB = Number(cur.gb || 0) * 1073741824, used = Number(cur.used || 0);
+    $("p-name").textContent = (!cur.plan || ["config", "forfait", "client", "devs-vpn"].includes(String(cur.plan).trim().toLowerCase())) ? displayName : cur.plan;
+    const limB = gbNum * 1073741824, used = Number(cur.used || 0);
     if (limB > 0) {
       const left = Math.max(0, limB - used), pct = Math.max(0, Math.min(100, Math.round(left / limB * 100)));
       $("ac-sub").textContent = `${fmtB(left)} restants · Exp. ${fmtExp(cur.exp)}`;
@@ -994,17 +1002,31 @@ function render() {
       $("p-fill").style.width = pct + "%";
       $("p-bar").className = "progress" + (pct < 15 ? " bad" : (pct < 35 ? " warn" : ""));
       $("p-meta").textContent = `Utilisé : ${fmtB(used)} / ${fmtB(limB)} · Exp. ${fmtExp(cur.exp)}`;
+      if (!on && !busy) {
+        $("st-sub").textContent = left > 0 ? `🟢 Prêt${opLabel ? " · " + opLabel : ""} (${fmtB(left)} restants)` : "🟠 Forfait épuisé — change ou recharge";
+      }
     } else {
       $("ac-sub").textContent = `Illimité · Exp. ${fmtExp(cur.exp)}`;
       $("p-pct").textContent = "∞"; $("p-left").textContent = "Illimité";
       $("p-fill").style.width = "100%"; $("p-bar").className = "progress";
       $("p-meta").textContent = `Exp. ${fmtExp(cur.exp)} · ${cur.state || "actif"}`;
+      if (!on && !busy) {
+        $("st-sub").textContent = `🟢 Prêt${opLabel ? " · " + opLabel : ""} (Illimité)`;
+      }
+    }
+    const sh = $("sim-hint");
+    if (sh) {
+      if (opLabel === "Orange") { sh.style.display = "block"; sh.textContent = "📶 Utilise ta SIM Orange pour cette config."; sh.style.borderLeft = "3px solid #f97316"; }
+      else if (opLabel === "MTN") { sh.style.display = "block"; sh.textContent = "📶 Utilise ta SIM MTN pour cette config."; sh.style.borderLeft = "3px solid #eab308"; }
+      else { sh.style.display = "none"; }
     }
   } else {
     $("ac-name").textContent = "Aucune configuration"; $("ac-sub").textContent = "Appuyez pour importer ou synchroniser";
     $("ac-logo").innerHTML = ""; $("p-name").textContent = "Aucun forfait";
     $("p-pct").textContent = "—"; $("p-left").textContent = "—"; $("p-fill").style.width = "0%";
     $("p-meta").textContent = "Importe un code reçu de ton revendeur ou appuie sur ↻.";
+    if ($("sim-hint")) $("sim-hint").style.display = "none";
+    if (!on && !busy) $("st-sub").textContent = "🔴 Aucun forfait — appuie sur Importer un code";
   }
   renderConfigs();
   renderSettings();
@@ -1021,6 +1043,9 @@ function syncNow() {
   const b = $("hdr-sync"); b.classList.add("spin");
   setTimeout(() => b.classList.remove("spin"), 2200);
   toast("Synchronisation…"); AndroidVpn.syncNow();
+}
+function showQuickHelp() {
+  alert("Aide rapide · Devs-Vpn\n\n• ↻ (en haut) : récupère tes configs déjà attribuées.\n• Importer : colle un nouveau code ou lien reçu.\n• Changer : choisis entre tes configs Orange / MTN.\n• Pense à utiliser la SIM qui correspond au badge affiché !");
 }
 function checkOta() { $("ota-sub").textContent = "Vérification en cours…"; AndroidVpn.checkOtaUpdate(); }
 function doImport() {
