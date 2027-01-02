@@ -780,21 +780,10 @@ def _pick_vps3_npv_server(batch_counts=None):
 
 
 def _find_duplicate_active_client(cname, hwid="", npv_only=False):
-    """Bloque les doublons : vérifie si une config active/en pause existe déjà avec le même nom client (ou HWID)."""
-    cn = (cname or "").strip()
+    """Autorise plusieurs configs avec le même nom client (chaque revendeur a son espace).
+    Vérifie uniquement les doublons sur le HWID lorsqu'il est fourni."""
     hw = (hwid or "").strip().upper()
-    generic = {"", "client", "client npv", "broadcast", "tg-bot", "devs-vpn"}
     npv_sql = " AND COALESCE(client_uuid, '') <> ''" if npv_only else ""
-    if cn and cn.lower() not in generic:
-        row = query_one(
-            f"SELECT id, client, server_name, state FROM configs "
-            f"WHERE revoked=FALSE AND state IN ('actif','pause') "
-            f"AND LOWER(TRIM(COALESCE(client,''))) = LOWER(%s){npv_sql} "
-            f"ORDER BY id DESC LIMIT 1",
-            (cn,),
-        )
-        if row:
-            return row
     if hw:
         row = query_one(
             f"SELECT id, client, server_name, state FROM configs "
