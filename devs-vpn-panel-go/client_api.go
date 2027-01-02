@@ -239,6 +239,10 @@ func registerClientAPI(mux *http.ServeMux, db *pgxpool.Pool) {
 					continue
 				}
 				expTS := parseExpTS(expStr)
+				// Ne plus envoyer aux appareils les configs expirées, épuisées ou inactives
+				if state != "actif" || (expTS > 0 && time.Now().Unix() >= expTS) || (gb > 0 && used >= int64(gb*1073741824)) {
+					continue
+				}
 				eps, srvCar, _ := buildServerEndpoints(ctx, db, srvID, cUUID, rHost)
 				// Owner custom SNI/Host priority: reseller -> admin -> super admin
 				var ownerSNI, ownerHost string
