@@ -3153,12 +3153,25 @@ def api_vps_npv_sync():
             if not r_hit:
                 continue
             ips_raw = info.get("ips") if isinstance(info, dict) else []
-            # Ignore les IPs d'infrastructure Google Cloud Run (34.* / 35.*) lors des bascules port 8081/8082
+            # Ignore les IPs privées / boucle locale / Google Cloud Run (34.* / 35.*) lors des bascules port 8081/8082
+            def _is_ignored_ip(ip_val):
+                lo = ip_val.lower()
+                if lo.startswith(("127.", "::1", "34.", "35.", "10.", "192.168.", "fe80:", "fc", "fd")):
+                    return True
+                if lo.startswith("172."):
+                    try:
+                        oct2 = int(lo.split(".")[1])
+                        if 16 <= oct2 <= 31:
+                            return True
+                    except Exception:
+                        pass
+                return False
+
             clean_ips = [
                 ip_c for ip_c in (
                     re.sub(r"[^0-9a-fA-F:.]", "", str(x))[:45] for x in (ips_raw or []) if str(x).strip()
                 )
-                if ip_c and not ip_c.startswith(("127.", "::1", "34.", "35."))
+                if ip_c and not _is_ignored_ip(ip_c)
             ][:8]
             max_ip_v = parse_int(info.get("max_ip") if isinstance(info, dict) else 1, 1, 1, 50)
             # Regroupe par sous-réseau CGNAT /20 (ex: 102.244.43.x et 102.244.45.x = même opérateur 4G)
@@ -3167,6 +3180,36 @@ def api_vps_npv_sync():
                 continue
             cnt_ips = len(distinct_buckets)
             ts_v = parse_int(info.get("ts") if isinstance(info, dict) else now_ts, now_ts)
+            # Tolérance anti faux-positif (bascule 3G/4G/Wi-Fi) :
+            # exige 2 détections consécutives en moins de 5 min avant de suspendre automatiquement la config.
+            prev_strikes = 0
+            prev_ts = 0
+            try:
+                prev_raw = json.loads(r_hit.get("share_alert") or "{}")
+                if isinstance(prev_raw, dict) and prev_raw.get("pending"):
+                    prev_strikes = int(prev_raw.get("strikes") or 0)
+                    prev_ts = int(prev_raw.get("ts") or 0)
+            except Exception:
+                prev_strikes = 0
+            if now_ts - prev_ts > 300:
+                prev_strikes = 0
+            new_strikes = prev_strikes + 1
+            if new_strikes < 2:
+                warn_payload = json.dumps({
+                    "ips": clean_ips,
+                    "count": cnt_ips,
+                    "max_ip": max_ip_v,
+                    "ts": ts_v,
+                    "at": now_sec(),
+                    "pending": True,
+                    "strikes": new_strikes,
+                }, separators=(",", ":"))
+                db().execute(
+                    "UPDATE configs SET share_alert=%s WHERE id=%s AND revoked=FALSE AND state='actif'",
+                    (warn_payload, r_hit["id"]),
+                )
+                r_hit["share_alert"] = warn_payload
+                continue
             alert_payload = json.dumps({
                 "ips": clean_ips,
                 "count": cnt_ips,
@@ -3184,7 +3227,7 @@ def api_vps_npv_sync():
             cname_a = (r_hit.get("client") or f"NPV #{r_hit['id']}")[:60]
             db().execute(
                 "INSERT INTO audit_logs(action,target,detail,admin_id,created) VALUES(%s,%s,%s,%s,%s)",
-                ("Partage NPV détecté", cname_a, f"Auto-bloqué ({cnt_ips} IPs simultanées : {', '.join(clean_ips[:4])})", int(r_hit.get("admin_id") or 0), now_sec()),
+                ("Partage NPV détecté", cname_a, f"Auto-bloqué après 2 vérifications ({cnt_ips} IPs simultanées : {', '.join(clean_ips[:4])})", int(r_hit.get("admin_id") or 0), now_sec()),
             )
             alerts_processed += 1
 
