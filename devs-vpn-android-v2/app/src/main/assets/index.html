@@ -426,6 +426,19 @@
         </div>
       </div>
 
+      <div class="card" id="onboarding-card" style="display:none;border:1px solid rgba(139,92,246,.45);background:linear-gradient(145deg,rgba(139,92,246,.16),rgba(17,12,28,.92))">
+        <div style="font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--pri-2);margin-bottom:6px">👋 Premiers pas · Devs-Vpn</div>
+        <div style="font-size:12.5px;line-height:1.55;color:#e5e7eb;margin-bottom:10px">
+          <b>1.</b> Appuie sur <b>Importer</b> pour coller ton code ou lien.<br>
+          <b>2.</b> Ou appuie sur <b>Synchroniser (↻)</b> si ton compte est déjà attribué.<br>
+          <b>3.</b> Appuie ensuite sur le gros bouton central pour te connecter.
+        </div>
+        <div style="display:flex;gap:8px">
+          <button type="button" onclick="go('play')" style="flex:1;padding:9px 10px;border:0;border-radius:10px;background:var(--pri);color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">📥 Importer un code</button>
+          <button type="button" onclick="syncNow()" style="flex:1;padding:9px 10px;border:1px solid rgba(255,255,255,.18);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;font-weight:600;font-size:12.5px;cursor:pointer">↻ Synchroniser</button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="row">
           <div class="row-l">
@@ -461,7 +474,7 @@
     <!-- 2. ACTIVITÉ -->
     <section id="p-act" class="pane">
       <div class="sec-label">Activité en direct</div>
-      <div class="card">
+      <div class="card" id="activity-card">
         <div class="row">
           <b style="font-size:15.5px">Trafic réseau</b>
           <span class="status-pill" id="obs-pill"><i></i><span id="obs-txt">EN VEILLE</span></span>
@@ -967,6 +980,7 @@ function render() {
 
   const cfgs = S.configs || [];
   const cur = cfgs.find(c => Number(c.cid) === Number(S.activeCid)) || cfgs[0];
+  if ($("onboarding-card")) $("onboarding-card").style.display = cur ? "none" : "block";
   if (cur) {
     $("ac-name").textContent = cur.name || "Config";
     $("ac-logo").innerHTML = carrierLogo(cur.carrier);
@@ -987,9 +1001,10 @@ function render() {
       $("p-meta").textContent = `Exp. ${fmtExp(cur.exp)} · ${cur.state || "actif"}`;
     }
   } else {
-    $("ac-name").textContent = "Aucune configuration"; $("ac-sub").textContent = "Appuyez pour synchroniser";
+    $("ac-name").textContent = "Aucune configuration"; $("ac-sub").textContent = "Appuyez pour importer ou synchroniser";
     $("ac-logo").innerHTML = ""; $("p-name").textContent = "Aucun forfait";
     $("p-pct").textContent = "—"; $("p-left").textContent = "—"; $("p-fill").style.width = "0%";
+    $("p-meta").textContent = "Importe un code reçu de ton revendeur ou appuie sur ↻.";
   }
   renderConfigs();
   renderSettings();
