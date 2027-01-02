@@ -551,6 +551,16 @@ class MainActivity : AppCompatActivity() {
                     var count = 0
                     val ackedCids = JSONArray()
                     val validCids = HashSet<Long>()
+                    val prevCids = HashSet<Long>()
+                    run {
+                        val existing = ConfigStore.load(this@MainActivity).optJSONArray("configs") ?: JSONArray()
+                        for (i in 0 until existing.length()) {
+                            val ec = existing.optJSONObject(i) ?: continue
+                            val ecid = ec.optLong("cid", 0L)
+                            if (ecid > 0L) prevCids.add(ecid)
+                        }
+                    }
+                    val newItems = ArrayList<Pair<String, String>>() // (name, carrier)
                     for (i in 0 until assigned.length()) {
                         val item = assigned.optJSONObject(i) ?: continue
                         val blob = item.optString("blob", "")
@@ -560,8 +570,44 @@ class MainActivity : AppCompatActivity() {
                             if (savedCid > 0L) {
                                 ackedCids.put(savedCid)
                                 validCids.add(savedCid)
+                                if (!prevCids.contains(savedCid)) {
+                                    val nm = saved.optString("name", saved.optString("plan", "Config #$savedCid"))
+                                    val car = saved.optString("carrier", item.optString("carrier", "")).lowercase()
+                                    newItems.add(Pair(nm, car))
+                                }
                             }
                             count++
+                        }
+                    }
+                    if (newItems.isNotEmpty()) {
+                        val orangeCnt = newItems.count { it.second.contains("orange") }
+                        val mtnCnt = newItems.count { it.second.contains("mtn") }
+                        val otherCnt = newItems.size - orangeCnt - mtnCnt
+                        val title = if (newItems.size == 1) "🎉 Nouvelle config reçue !" else "🎉 ${newItems.size} nouvelles configs reçues !"
+                        val sb = StringBuilder()
+                        if (orangeCnt > 0) sb.append("🟠 $orangeCnt config(s) Orange\n")
+                        if (mtnCnt > 0) sb.append("🟡 $mtnCnt config(s) MTN\n")
+                        if (otherCnt > 0) sb.append("🔵 $otherCnt autre(s) config(s)\n")
+                        sb.append("\n")
+                        newItems.take(6).forEach { (nm, car) ->
+                            val tag = when {
+                                car.contains("orange") -> "Orange"
+                                car.contains("mtn") -> "MTN"
+                                else -> "Autre"
+                            }
+                            sb.append("• $nm ($tag)\n")
+                        }
+                        if (newItems.size > 6) sb.append("… et ${newItems.size - 6} autre(s)\n")
+                        sb.append("\nAppuie sur Connecter pour en profiter !")
+                        val bodyTxt = sb.toString().trim()
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                                    .setTitle(title)
+                                    .setMessage(bodyTxt)
+                                    .setPositiveButton("Compris", null)
+                                    .show()
+                            }
                         }
                     }
                     // Purge automatique des configs panel expirées, épuisées ou révoquées (absentes de assigned_configs)
