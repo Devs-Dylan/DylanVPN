@@ -514,14 +514,44 @@ class MainActivity : AppCompatActivity() {
                     }
                     var count = 0
                     val ackedCids = JSONArray()
+                    val validCids = HashSet<Long>()
                     for (i in 0 until assigned.length()) {
                         val item = assigned.optJSONObject(i) ?: continue
                         val blob = item.optString("blob", "")
                         if (blob.isNotEmpty()) {
                             val saved = ConfigStore.upsertConfig(this@MainActivity, blob, hwid, item)
                             val savedCid = saved.optLong("cid", 0L)
-                            if (savedCid > 0L) ackedCids.put(savedCid)
+                            if (savedCid > 0L) {
+                                ackedCids.put(savedCid)
+                                validCids.add(savedCid)
+                            }
                             count++
+                        }
+                    }
+                    // Purge automatique des configs panel expirées, épuisées ou révoquées (absentes de assigned_configs)
+                    var removedCount = 0
+                    run {
+                        val st = ConfigStore.load(this@MainActivity)
+                        val arr = st.optJSONArray("configs") ?: JSONArray()
+                        val kept = JSONArray()
+                        var activeCid = st.optLong("activeCid", 0L)
+                        for (i in 0 until arr.length()) {
+                            val c = arr.optJSONObject(i) ?: continue
+                            val cid = c.optLong("cid", 0L)
+                            if (cid > 0L && !validCids.contains(cid)) {
+                                removedCount++
+                                if (cid == activeCid) activeCid = 0L
+                                continue
+                            }
+                            kept.put(c)
+                        }
+                        if (removedCount > 0) {
+                            st.put("configs", kept)
+                            if (activeCid == 0L && kept.length() > 0) {
+                                activeCid = kept.optJSONObject(0)?.optLong("cid", 0L) ?: 0L
+                            }
+                            st.put("activeCid", activeCid)
+                            ConfigStore.save(this@MainActivity, st)
                         }
                     }
                     if (ackedCids.length() > 0) {
@@ -533,8 +563,13 @@ class MainActivity : AppCompatActivity() {
                             })
                         } catch (_: Exception) {}
                     }
-                    emit("log", JSONObject().put("msg", "Synchronisé ($count config(s))").put("level", "ok"))
-                    emit("toast", JSONObject().put("msg", "Synchronisé ✓ ($count)"))
+                    val syncMsg = if (removedCount > 0) {
+                        "Synchronisé ($count active(s), $removedCount obsolète(s) retirée(s))"
+                    } else {
+                        "Synchronisé ($count config(s))"
+                    }
+                    emit("log", JSONObject().put("msg", syncMsg).put("level", "ok"))
+                    emit("toast", JSONObject().put("msg", syncMsg))
                     emitState()
                 } catch (e: Exception) {
                     emit("log", JSONObject().put("msg", "Sync impossible : ${e.message}").put("level", "err"))

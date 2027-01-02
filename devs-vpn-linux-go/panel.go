@@ -69,6 +69,7 @@ func panelSync(hwid string) (int, error) {
 		s.Socials = soc
 	}
 	count := 0
+	validCids := map[int64]bool{}
 	if arr, ok := data["assigned_configs"].([]any); ok {
 		for _, item := range arr {
 			m, ok := item.(map[string]any)
@@ -77,10 +78,29 @@ func panelSync(hwid string) (int, error) {
 			}
 			blob := toStr(m["blob"])
 			if blob != "" {
-				if _, err := upsertConfig(s, blob, hwid, m); err == nil {
+				if saved, err := upsertConfig(s, blob, hwid, m); err == nil {
+					if cid := toInt64(saved["cid"]); cid > 0 {
+						validCids[cid] = true
+					}
 					count++
 				}
 			}
+		}
+		// Purge automatique des configs panel expirées, épuisées ou révoquées
+		kept := make([]map[string]any, 0, len(s.Configs))
+		for _, c := range s.Configs {
+			cid := toInt64(c["cid"])
+			if cid > 0 && !validCids[cid] {
+				if s.ActiveCID == cid {
+					s.ActiveCID = 0
+				}
+				continue
+			}
+			kept = append(kept, c)
+		}
+		s.Configs = kept
+		if s.ActiveCID == 0 && len(s.Configs) > 0 {
+			s.ActiveCID = toInt64(s.Configs[0]["cid"])
 		}
 	}
 	_ = saveStore(s)
