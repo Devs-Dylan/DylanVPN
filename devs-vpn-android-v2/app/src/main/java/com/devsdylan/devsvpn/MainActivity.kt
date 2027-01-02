@@ -120,6 +120,33 @@ class MainActivity : AppCompatActivity() {
                 put("connectedAt", DevsVpnService.connectedAt)
             })
         }
+        DevsVpnService.onQuotaSync = { cid, q ->
+            io.execute {
+                try {
+                    val st = ConfigStore.load(this)
+                    val arr = st.optJSONArray("configs") ?: return@execute
+                    var changed = false
+                    for (i in 0 until arr.length()) {
+                        val c = arr.optJSONObject(i) ?: continue
+                        if (c.optLong("cid", 0L) != cid) continue
+                        val unlimited = q.optBoolean("unlimited", false)
+                        val realTotal = q.optLong("real_total_bytes", q.optLong("total_bytes", 0L))
+                        val realUsed = q.optLong("real_used_bytes", q.optLong("used_bytes", 0L))
+                        val newGb = if (unlimited) 0.0 else (realTotal.toDouble() / 1073741824.0)
+                        if (c.optLong("used", -1L) != realUsed || kotlin.math.abs(c.optDouble("gb", -1.0) - newGb) > 0.0001) {
+                            c.put("used", realUsed)
+                            if (unlimited || realTotal > 0L) c.put("gb", newGb)
+                            changed = true
+                        }
+                        break
+                    }
+                    if (changed) {
+                        ConfigStore.save(this, st)
+                        emitState()
+                    }
+                } catch (_: Exception) {}
+            }
+        }
         DevsVpnService.onUsageTick = { cid, total ->
             io.execute {
                 val exhausted = ConfigStore.persistLocalUsed(this, cid, total)
@@ -145,6 +172,7 @@ class MainActivity : AppCompatActivity() {
         DevsVpnService.onState = null
         DevsVpnService.onStats = null
         DevsVpnService.onUsageTick = null
+        DevsVpnService.onQuotaSync = null
         io.shutdownNow()
         super.onDestroy()
     }

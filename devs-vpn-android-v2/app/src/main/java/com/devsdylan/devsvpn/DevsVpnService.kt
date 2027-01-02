@@ -80,6 +80,7 @@ class DevsVpnService : VpnService() {
         var onState: (() -> Unit)? = null
         var onStats: ((Long, Long, Long, Long) -> Unit)? = null
         var onUsageTick: ((Long, Long) -> Unit)? = null
+        var onQuotaSync: ((Long, JSONObject) -> Unit)? = null
     }
 
     private val gen = AtomicLong(0L)
@@ -942,8 +943,8 @@ class DevsVpnService : VpnService() {
                             onUsageTick?.invoke(cid, rx + tx)
                         }
                     }
-                    // Live panel telemetry & traffic sync (immediately at 3s, then every 20s)
-                    if (tickCount == 3 || tickCount % 20 == 0) {
+                    // Live panel telemetry, traffic & quota sync (at 3s, then every 5s)
+                    if (tickCount == 3 || tickCount % 5 == 0) {
                         val totalNow = rxBytes + txBytes
                         val delta = maxOf(0L, totalNow - reportedBytes)
                         val prevReported = reportedBytes
@@ -1018,6 +1019,11 @@ class DevsVpnService : VpnService() {
                 } catch (_: Exception) { "" }
                 if (code == 200) {
                     val data = try { JSONObject(body) } catch (_: Exception) { null }
+                    if (data != null) {
+                        data.optJSONObject("quotas")?.optJSONObject(cid.toString())?.let { q ->
+                            onQuotaSync?.invoke(cid, q)
+                        }
+                    }
                     if (data != null && data.optBoolean("force_disconnect", false)) {
                         log(data.optString("error", "Déconnexion demandée par le serveur"), "warn")
                         manualStop.set(true)
